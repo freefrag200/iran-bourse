@@ -7575,6 +7575,8 @@ const JALALI_MONTHS = [
 
 function normalizeFaText(raw: unknown): string {
   return String(raw ?? '')
+    .normalize('NFKC')
+    .replace(/[\u06BE\u06C1\u06D5]/g, 'ه')
     .replace(/\u200c/g, ' ')
     .replace(/\u200f/g, '')
     .replace(/\u200e/g, '')
@@ -10838,6 +10840,7 @@ function parseCodalPdfPagesToFinancials(
 
   const byYear = new Map<string, FinancialYearData>();
   const matchPriority = new Map<string, number>();
+  const mainFields = new Set<string>();
 
   // Remember latest active statement context so continuation pages without repeated headers stay parsed
   let lastCategory: CodalSheetCategory | null = null;
@@ -10846,15 +10849,20 @@ function parseCodalPdfPagesToFinancials(
   let lastScope: 'main' | 'consolidated' = 'main';
   let lastDescCol = 0;
 
-  for (const page of pages) {
+  for (const page of splitPdfStatementSegments(pages)) {
+    if (page.reset) {
+      lastCategory = null;
+      lastAccepted = [];
+    }
     const matrix = page.rows.filter((r) => r.some((c) => String(c ?? '').trim().length > 0));
     if (!matrix.length) continue;
 
     const topLines = matrix.slice(0, 12).map((r) => r.join(' ')).join(' ');
     const pageTitle = normalizeFaText(topLines).slice(0, 140);
     const detectedCat = classifySheet(pageTitle, matrix);
-    const category: CodalSheetCategory | null =
-      detectedCat === 'balance' || detectedCat === 'income' || detectedCat === 'cashflow'
+    const category: CodalSheetCategory | null = page.cat
+      ? page.cat
+      : detectedCat === 'balance' || detectedCat === 'income' || detectedCat === 'cashflow'
         ? detectedCat
         : lastCategory;
 
@@ -10881,8 +10889,9 @@ function parseCodalPdfPagesToFinancials(
     const effectiveDescCol = pageAccepted.length > 0 ? descCol : lastDescCol;
 
     const scopeCorpus = topLines.replace(/غیر\s*تلفیقی/g, '').replace(/منفرد/g, '');
-    const tableScope: 'main' | 'consolidated' =
-      pageAccepted.length > 0
+    const tableScope: 'main' | 'consolidated' = page.scope
+      ? page.scope
+      : pageAccepted.length > 0
         ? (normalizeFaText(scopeCorpus).includes('تلفیقی') ? 'consolidated' : 'main')
         : lastScope;
 
@@ -11026,17 +11035,18 @@ function parseCodalPdfPagesToFinancials(
         const existing = byYear.get(yc.year) ?? emptyYear(yc.year);
         const pKey = `${yc.year}:${rule.field}`;
         const prevTier = matchPriority.get(pKey);
-        if (existing.statementScope === 'main' && tableScope === 'consolidated' && prevTier !== undefined) {
+        if (mainFields.has(pKey) && tableScope === 'consolidated') {
           continue;
         }
         if (
           prevTier === undefined ||
-          (existing.statementScope === 'consolidated' && tableScope === 'main') ||
+          (tableScope === 'main' && !mainFields.has(pKey)) ||
           tier < prevTier ||
           (tier === prevTier && (existing[rule.field] === 0 || existing[rule.field] === undefined))
         ) {
           (existing as unknown as Record<string, number>)[rule.field] = scaled;
           matchPriority.set(pKey, tier);
+          if (tableScope === 'main') mainFields.add(pKey);
           if (yc.fiscalPeriodEnd && !existing.fiscalPeriodEnd) existing.fiscalPeriodEnd = yc.fiscalPeriodEnd;
           existing.periodMonths = yc.periodMonths ?? (existing.periodMonths === 6 ? 6 : 12);
           existing.statementScope = tableScope === 'main' ? 'main' : existing.statementScope === 'main' ? 'main' : 'consolidated';
@@ -11086,10 +11096,123 @@ function parseCodalPdfPagesToFinancials(
   return { financials, diagnostics: emptyDiag };
 }
 
+// Build tokens from positioned glyphs (visual order), then restore logical RTL order
+async function extractPdfGlyphTokens(page: any, OPS: Record<string, number>): Promise<PdfTextToken[]> {
+  if (!OPS || typeof page.getOperatorList !== 'function') return [];
+  const ops = await page.getOperatorList();
+  const mul = (m: number[], n: number[]) => [
+    m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1],
+    m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
+    m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5],
+  ];
+  let st = { ctm: [1, 0, 0, 1, 0, 0], size: 1, cs: 0, ws: 0, h: 1, lead: 0 };
+  const stack: Array<typeof st> = [];
+  let tm = [1, 0, 0, 1, 0, 0];
+  let line = [1, 0, 0, 1, 0, 0];
+  const move = (x: number, y: number) => { line = mul(line, [1, 0, 0, 1, x, y]); tm = line; };
+  const glyphs: Array<{ ch: string; x: number; y: number; w: number; size: number }> = [];
+  for (let i = 0; i < ops.fnArray.length && glyphs.length < 60_000; i++) {
+    const f = ops.fnArray[i];
+    const a = ops.argsArray[i];
+    if (f === OPS.save) stack.push({ ...st });
+    else if (f === OPS.restore || f === OPS.paintFormXObjectEnd) st = stack.pop() ?? st;
+    else if (f === OPS.paintFormXObjectBegin) { stack.push({ ...st }); if (a?.[0]) st.ctm = mul(st.ctm, Array.from(a[0] as number[])); }
+    else if (f === OPS.transform) st.ctm = mul(st.ctm, a);
+    else if (f === OPS.beginText) { tm = [1, 0, 0, 1, 0, 0]; line = tm; }
+    else if (f === OPS.setFont) st.size = a[1];
+    else if (f === OPS.setCharSpacing) st.cs = a[0];
+    else if (f === OPS.setWordSpacing) st.ws = a[0];
+    else if (f === OPS.setHScale) st.h = a[0] / 100;
+    else if (f === OPS.setLeading) st.lead = -a[0];
+    else if (f === OPS.setTextMatrix) { tm = Array.from((a.length === 1 ? a[0] : a) as number[]); line = tm; }
+    else if (f === OPS.moveText) move(a[0], a[1]);
+    else if (f === OPS.setLeadingMoveText) { st.lead = a[1]; move(a[0], a[1]); }
+    else if (f === OPS.nextLine) move(0, st.lead);
+    else if (f === OPS.showText) {
+      for (const g of a[0]) {
+        const isNum = typeof g === 'number';
+        const adv = isNum ? (-g * st.size) / 1000 : (g.width * st.size) / 1000 + st.cs + (g.isSpace ? st.ws : 0);
+        if (!isNum) {
+          const m = mul(st.ctm, tm);
+          const scale = Math.hypot(m[0], m[1]);
+          if (String(g.unicode).trim()) glyphs.push({ ch: g.unicode, x: m[4], y: m[5], w: Math.abs(adv * st.h * scale), size: Math.abs(st.size * scale) });
+        }
+        tm = mul(tm, [1, 0, 0, 1, adv * st.h, 0]);
+      }
+    }
+  }
+  glyphs.sort((p, q) => (Math.abs(q.y - p.y) > 2 ? q.y - p.y : p.x - q.x));
+  const runs: Array<typeof glyphs> = [];
+  for (const g of glyphs) {
+    const run = runs[runs.length - 1];
+    const prev = run?.[run.length - 1];
+    if (prev && Math.abs(prev.y - g.y) <= 2 && g.x - (prev.x + prev.w) < g.size * 0.9) run.push(g);
+    else runs.push([g]);
+  }
+  const LTR = /[0-9A-Za-z\u0660-\u0669\u06F0-\u06F9]/;
+  return runs.map((run) => {
+    let text = '';
+    let right: number | null = null;
+    for (let i = run.length - 1; i >= 0; i--) {
+      let start = i;
+      let chunk = run[i].ch;
+      if (LTR.test(run[i].ch) || run[i].ch === ')' || run[i].ch === '%') {
+        // keep numbers / latin words left-to-right, including separators and parentheses
+        while (start > 0 && /[0-9A-Za-z\u0660-\u0669\u06F0-\u06F9,.\/:%()\-٬٫@_]/.test(run[start - 1].ch) && run[start].x - (run[start - 1].x + run[start - 1].w) < run[start].size * 0.2) start--;
+        chunk = run.slice(start, i + 1).map((g) => g.ch).join('');
+      } else if (chunk === '(') chunk = ')';
+      if (right !== null && right - (run[i].x + run[i].w) > run[i].size * 0.18) text += ' ';
+      text += chunk;
+      right = run[start].x;
+      i = start;
+    }
+    const last = run[run.length - 1];
+    return { text: text.normalize('NFKC'), x: run[0].x, y: run[0].y, width: last.x + last.w - run[0].x };
+  });
+}
+
+// Codal web prints put several statements on one page: split pages at statement titles
+function splitPdfStatementSegments(pages: ParsedPdfPageInput[]) {
+  type Seg = ParsedPdfPageInput & { cat?: CodalSheetCategory; scope?: 'main' | 'consolidated'; reset?: boolean };
+  const out: Seg[] = [];
+  let cur: Omit<Seg, 'pageNumber' | 'rows'> | null = null;
+  let found = false;
+  for (const page of pages) {
+    let seg: Seg | null = null;
+    for (const row of page.rows) {
+      const t = normalizeFaText(row.join(' '));
+      const isTitle = t.startsWith('اطلاعات این فرم') || (row.length === 1 && t.length < 60 && /^(صورت (سود|وضعیت|تغییرات|جریان)|ترازنامه)/.test(t));
+      if (isTitle) {
+        found = true;
+        const cat: CodalSheetCategory | null = /جامع|تغییرات|اطلاعات/.test(t)
+          ? null
+          : /جریان/.test(t) ? 'cashflow' : /وضعیت|ترازنامه/.test(t) ? 'balance' : 'income';
+        cur = cat ? { cat, scope: /تلفیقی/.test(t) ? 'consolidated' : 'main' } : null;
+        seg = null;
+      }
+      if (!cur) continue;
+      if (!seg) {
+        seg = { pageNumber: page.pageNumber, rows: [], ...cur, reset: isTitle };
+        out.push(seg);
+      }
+      // سرستون دوخطی: تاریخ‌ها را به عنوان ناتمام «... منتهی به» در سطر قبل بچسبان
+      const prev = seg.rows[seg.rows.length - 1];
+      if (prev && row.every((c) => /^\s*[\d۰-۹٠-٩]{4}\/[\d۰-۹٠-٩]{2}\/[\d۰-۹٠-٩]{2}\s*$/.test(c))) {
+        let k = 0;
+        const merged = prev.map((c) => (/به\s*$/.test(c) && k < row.length ? `${c} ${row[k++]}` : c));
+        if (k === row.length) { seg.rows[seg.rows.length - 1] = merged; continue; }
+      }
+      seg.rows.push(row);
+    }
+  }
+  return found ? out : (pages as Seg[]);
+}
+
 // Server-side multi-page PDF reader using pdfjs-dist legacy build (stubbed out in browser bundle)
 async function extractPdfTableRows(buffer: Buffer | ArrayBuffer): Promise<ParsedPdfPageInput[]> {
   const bytes = buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-  const pdfjsMod = (await import('pdfjs-dist/legacy/build/pdf.mjs')) as {
+  const pdfjsMod = (await import('pdfjs-dist/legacy/build/pdf.mjs')) as unknown as {
+    OPS: Record<string, number>;
     getDocument: (params: {
       data: Uint8Array;
       verbosity?: number;
@@ -11123,8 +11246,9 @@ async function extractPdfTableRows(buffer: Buffer | ArrayBuffer): Promise<Parsed
     const pages: ParsedPdfPageInput[] = [];
     for (let pageNo = 1; pageNo <= pageLimit; pageNo++) {
       const page = await doc.getPage(pageNo);
-      const tc = await page.getTextContent();
-      const tokens: PdfTextToken[] = [];
+      // حروف را به ترتیب دیداری می‌خوانیم؛ الگوریتم bidi کتابخانه ترتیب ارقام فارسی/عربی را خراب می‌کند
+      const tokens: PdfTextToken[] = await extractPdfGlyphTokens(page, pdfjsMod.OPS);
+      const tc = tokens.length ? { items: [] as Array<{ str?: string; transform?: number[]; width?: number }> } : await page.getTextContent();
       for (let idx = 0; idx < tc.items.length && tokens.length < MAX_PDF_TOKENS_PER_PAGE; idx++) {
         const item = tc.items[idx];
         if (!item.str || !item.str.trim()) continue;
@@ -53678,6 +53802,7 @@ function updateHostHealthOnFailure(
     st.strikes += 1;
     const waitMs = retryAfterMs ?? Math.min(60_000 * 2 ** (st.strikes - 1), 600_000);
     st.retryAfterUntil = Math.max(st.retryAfterUntil, Date.now() + waitMs);
+    setCodalCooldown(host, st.retryAfterUntil);
     st.healthScore = Math.max(0, st.healthScore - 32);
     st.currentGapMs = Math.min(st.maxGapMs, Math.max(st.currentGapMs * 1.8, st.baseGapMs * 2));
     rotateHostSession(host, 'http-429');
@@ -53846,6 +53971,7 @@ function resetEngineState(action: string, targetHost?: string) {
     }
   }
   if (action === 'pacing' || action === 'all') {
+    clearCodalGuard(targetHost);
     if (targetHost) {
       hostPacingMap.delete(targetHost);
       if (targetHost === 'search.codal.ir') {
@@ -53860,6 +53986,135 @@ function resetEngineState(action: string, targetHost?: string) {
   }
 }
 
+// ============ Codal Guard: request budget, persisted cooldown, on-disk raw cache ============
+const CODAL_GUARD_HOSTS: Record<string, { perMin: number; perHour: number }> = {
+  // Conservative estimates (Codal publishes no limits). Lower them if 429/captcha still appears.
+  'search.codal.ir': { perMin: 15, perHour: 200 },
+  'codal.ir': { perMin: 8, perHour: 90 },
+  'www.codal.ir': { perMin: 8, perHour: 90 },
+  'excel.codal.ir': { perMin: 20, perHour: 240 },
+};
+const CODAL_GUARD_MAX_WAIT_MS = 30_000; // longer waits fail fast instead of hanging the UI
+const CODAL_CAPTCHA_BASE_MS = 5 * 60_000;
+const CODAL_CAPTCHA_MAX_MS = 30 * 60_000;
+
+interface CodalGuardRecord { hits: number[]; blockedUntil: number; captchaStrikes: number; }
+let codalGuardState: Record<string, CodalGuardRecord> | null = null;
+const codalGuardFile = () => path.join(CODAL_CACHE_DIR, 'guard.json');
+
+function codalGuardRecord(host: string): CodalGuardRecord {
+  if (!codalGuardState) {
+    try {
+      codalGuardState = JSON.parse(fs.readFileSync(codalGuardFile(), 'utf-8')) as Record<string, CodalGuardRecord>;
+    } catch {
+      codalGuardState = {};
+    }
+  }
+  return (codalGuardState[host] ??= { hits: [], blockedUntil: 0, captchaStrikes: 0 });
+}
+
+function saveCodalGuard(): void {
+  try {
+    fs.mkdirSync(CODAL_CACHE_DIR, { recursive: true });
+    fs.writeFileSync(codalGuardFile(), JSON.stringify(codalGuardState ?? {}), 'utf-8');
+  } catch {
+    // Persistence is best-effort
+  }
+}
+
+function setCodalCooldown(host: string, until: number): void {
+  if (!CODAL_GUARD_HOSTS[host]) return;
+  const rec = codalGuardRecord(host);
+  rec.blockedUntil = Math.max(rec.blockedUntil, until);
+  saveCodalGuard();
+}
+
+function clearCodalGuard(host?: string): void {
+  for (const h of host ? [host] : Object.keys(CODAL_GUARD_HOSTS)) {
+    const rec = codalGuardRecord(h);
+    rec.blockedUntil = 0;
+    rec.captchaStrikes = 0;
+  }
+  saveCodalGuard();
+}
+
+/** Waits for a free slot in the sliding window; throws a "Retry-After" error when blocked. */
+async function reserveCodalSlot(host: string): Promise<void> {
+  const limit = CODAL_GUARD_HOSTS[host];
+  if (!limit) return;
+  const rec = codalGuardRecord(host);
+  for (;;) {
+    const now = Date.now();
+    rec.hits = rec.hits.filter((t) => now - t < 3_600_000);
+    const lastMin = rec.hits.filter((t) => now - t < 60_000);
+    let waitMs = Math.max(0, rec.blockedUntil - now);
+    if (lastMin.length >= limit.perMin) waitMs = Math.max(waitMs, lastMin[lastMin.length - limit.perMin] + 60_000 - now);
+    if (rec.hits.length >= limit.perHour) waitMs = Math.max(waitMs, rec.hits[rec.hits.length - limit.perHour] + 3_600_000 - now);
+    if (waitMs <= 0) break;
+    if (waitMs > CODAL_GUARD_MAX_WAIT_MS) {
+      throw new Error(`HTTP 429 (Retry-After ${Math.ceil(waitMs / 1000)}s)`);
+    }
+    await sleepMs(waitMs + 50);
+  }
+  rec.hits.push(Date.now());
+  saveCodalGuard();
+}
+
+const isCaptchaText = (text: string) => !/var\s+datasource\s*=/.test(text) && /کد\s*امنیتی|captcha/i.test(text);
+
+/** Codal showed a captcha: stop asking that host for a while (5, 10, 20, 30 min). */
+function registerCodalCaptcha(host: string): void {
+  if (!CODAL_GUARD_HOSTS[host]) return;
+  const rec = codalGuardRecord(host);
+  if (Date.now() < rec.blockedUntil) return;
+  rec.captchaStrikes += 1;
+  setCodalCooldown(host, Date.now() + Math.min(CODAL_CAPTCHA_BASE_MS * 2 ** (rec.captchaStrikes - 1), CODAL_CAPTCHA_MAX_MS));
+}
+
+function registerCodalOk(host: string): void {
+  if (CODAL_GUARD_HOSTS[host]) codalGuardRecord(host).captchaStrikes = 0;
+}
+
+// Published Codal letters are immutable (amendments get a new tracing number), so keep their raw bytes.
+function codalRawPath(url: string): string | null {
+  try {
+    const u = new URL(url);
+    const isAsset = u.hostname === 'excel.codal.ir';
+    const isReport = (u.hostname === 'codal.ir' || u.hostname === 'www.codal.ir') && /\/(reports|downloadfile\.aspx)/i.test(u.pathname);
+    if (!isAsset && !isReport) return null;
+    return path.join(CODAL_CACHE_DIR, 'raw', nodeCrypto.createHash('sha256').update(url).digest('hex').slice(0, 40));
+  } catch {
+    return null;
+  }
+}
+
+function readCodalRaw(url: string): Buffer | null {
+  const file = codalRawPath(url);
+  if (!file) return null;
+  try {
+    return fs.readFileSync(file);
+  } catch {
+    return null;
+  }
+}
+
+function writeCodalRaw(url: string, body: Buffer): void {
+  const file = codalRawPath(url);
+  if (!file) return;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, body);
+    fs.renameSync(`${file}.tmp`, file);
+  } catch {
+    // Persistence is best-effort
+  }
+}
+
+function deleteCodalRaw(url?: string): void {
+  const file = url ? codalRawPath(url) : null;
+  if (file) fs.rmSync(file, { force: true });
+}
+
 async function scheduleHostSlot<T>(host: string, serialize: boolean, fn: () => Promise<T>): Promise<T> {
   const st = getOrCreateHostPacing(host);
   const runWithGap = async (): Promise<T> => {
@@ -53872,6 +54127,7 @@ async function scheduleHostSlot<T>(host: string, serialize: boolean, fn: () => P
     const jitter = serialize ? Math.floor(Math.random() * 550) : Math.floor(Math.random() * 45);
     const waitMs = Math.max(0, st.lastDispatchAt + st.currentGapMs + jitter - Date.now());
     if (waitMs > 0) await sleepMs(waitMs);
+    await reserveCodalSlot(host);
     st.lastDispatchAt = Date.now();
     return fn();
   };
@@ -53941,6 +54197,14 @@ function fetchAllowlistedText(
       };
       void bgPromise.then(cleanupBg, cleanupBg);
       return Promise.resolve({ text: cached.text, sourceHost: cached.sourceHost });
+    }
+  }
+
+  if (!options?.bypassCache) {
+    const raw = readCodalRaw(rawUrl)?.toString('utf-8');
+    if (raw && !isCodalCaptchaOrEmptyHtml(rawUrl, raw)) {
+      httpCacheMetrics.hits += 1;
+      return Promise.resolve({ text: raw, sourceHost: 'disk' });
     }
   }
 
@@ -54136,7 +54400,12 @@ async function fetchUpstreamText(
             });
           }
 
+          if (isCaptchaText(text)) registerCodalCaptcha(upstreamHost);
+          // Only real report pages (with datasource) are stored permanently
+          if (!isCaptchaHtml && /var\s+datasource\s*=/.test(text)) writeCodalRaw(rawUrl, Buffer.from(text, 'utf-8'));
+
           if (!isCaptchaHtml) {
+            registerCodalOk(upstreamHost);
             recordCircuitSuccess(circuitKey, latencyMs, attempt.label, circuitGroup);
             updateHostHealthOnSuccess(upstreamHost, latencyMs, response.status);
           }
@@ -54215,6 +54484,11 @@ async function fetchAllowlistedBuffer(
     const memHit = bufferCache.get(rawUrl);
     if (memHit && Date.now() - memHit.storedAt < 30 * 60_000) {
       return { buffer: memHit.buffer, sourceHost: memHit.sourceHost };
+    }
+    const disk = readCodalRaw(rawUrl);
+    if (disk) {
+      const buffer = new Uint8Array(disk).buffer;
+      return { buffer, sourceHost: 'disk' };
     }
   }
 
@@ -54319,6 +54593,17 @@ async function fetchAllowlistedBuffer(
           lastErr = new Error('Empty Excel payload');
           break;
         }
+        // A captcha/error page served instead of the file must not be cached or counted as success
+        const head = Buffer.from(buffer, 0, Math.min(buffer.byteLength, 200_000)).toString('utf-8');
+        const looksHtml = /^\s*(<!doctype|<html)/i.test(head);
+        if (looksHtml && buffer.byteLength < 200_000 && isCaptchaText(head)) {
+          registerCodalCaptcha(upstreamHost);
+          lastErr = new Error('Codal captcha page received instead of the file');
+          break;
+        }
+        registerCodalOk(upstreamHost);
+        // HTML-as-.xls is normal on Codal, but only keep it if it really contains a table
+        if (!looksHtml || /<table|var\s+datasource/i.test(head)) writeCodalRaw(rawUrl, Buffer.from(buffer));
         recordCircuitSuccess(circuitKey, latencyMs, attempt.label, circuitGroup);
         updateHostHealthOnSuccess(upstreamHost, latencyMs, status);
         if (bufferCache.size >= 40) {
@@ -54341,6 +54626,10 @@ async function fetchAllowlistedBuffer(
         const latencyMs = Date.now() - started;
         const errObj = err as Error & { cause?: { code?: string } };
         const code = errObj?.cause?.code || errObj?.name || 'Error';
+        if (errObj?.message?.includes('Retry-After')) {
+          lastErr = errObj;
+          break;
+        }
         updateHostHealthOnFailure(upstreamHost, latencyMs, code);
         recordCircuitFailure(circuitKey, latencyMs, code, attempt.label, circuitGroup);
         pushServerDebug({
@@ -56099,7 +56388,7 @@ async function createServer() {
           }
           evaluated = evaluateLetters();
         }
-      } else if (allLetters.length > 0 && !freshDiskLetters) {
+      } else if (allLetters.length > 0 && !freshDiskLetters && !isCodalRateLimited()) {
         writeCodalDiskCache('search', searchDiskKey, allLetters);
       }
 
@@ -56170,6 +56459,7 @@ async function createServer() {
 
         if (resetCache) {
           deleteCodalDiskCache('report', cacheReportKey);
+          [letter.url, letter.excelUrl, letter.pdfUrl].forEach(deleteCodalRaw);
         } else {
           const cachedReport = readCodalDiskCache<DiskReportEntry>('report', cacheReportKey);
           if (cachedReport && cachedReport.financials.length > 0) {
@@ -56353,7 +56643,8 @@ async function createServer() {
 
           extractedGroups.push(combinedYearRows);
           // Persist immutable audited annual report to disk cache (.codal-cache/report/)
-          writeCodalDiskCache<DiskReportEntry>('report', cacheReportKey, {
+          // Incomplete rows are not persisted, so a later run can finish them after a rate limit
+          if (hasCoreStatements(combinedYearRows, allowSemiAnnual || localProfile === 'fund')) writeCodalDiskCache<DiskReportEntry>('report', cacheReportKey, {
             year,
             method,
             parserVersion: CODAL_PARSER_SCHEMA_VERSION,
