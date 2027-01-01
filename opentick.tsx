@@ -35,7 +35,7 @@ interface SymbolSyncMeta {
   updatedAt?: string;
 }
 
-type NavSection = 'overview' | 'market' | 'codal' | 'strategies' | 'dcf' | 'nav' | 'ratios' | 'risk' | 'models3d' | 'quantlab' | 'advanced' | 'report' | 'research';
+type NavSection = 'overview' | 'market' | 'funds' | 'options' | 'codal' | 'strategies' | 'dcf' | 'nav' | 'ratios' | 'risk' | 'models3d' | 'quantlab' | 'advanced' | 'report' | 'research';
 
 type QuantRangeKey = '6M' | '1Y' | '3Y' | '5Y' | 'ALL';
 
@@ -5006,7 +5006,7 @@ function pickSafeHeaders(headers: Headers): Record<string, string> {
 }
 
 // ============ Permanent Client Cache (IndexedDB + Memory Mirror + In-Flight Dedupe) ============
-type OtCacheScope = 'tsetmc' | 'codal' | 'indices' | 'market' | 'macro';
+type OtCacheScope = 'tsetmc' | 'codal' | 'indices' | 'market' | 'funds' | 'options' | 'macro';
 const OT_CACHE_DB_NAME = 'boursnegar_permanent_cache_v1';
 const OT_CACHE_STORE = 'responses';
 const otMemCache = new Map<string, { scope: OtCacheScope; body: string; status: number; contentType: string; bytes: number; savedAt: number }>();
@@ -5041,6 +5041,8 @@ function otInferCacheScope(url: string): OtCacheScope | null {
   }
   if (url.includes('/api/codal/')) return 'codal';
   if (url.includes('/api/tsetmc/indices') || url.includes('/api/market/benchmark')) return 'indices';
+  if (url.includes('/api/market/funds')) return 'funds';
+  if (url.includes('/api/market/options')) return 'options';
   if (url.includes('/api/market/board')) return 'market';
   if (url.includes('/api/macro/') || url.includes('/api/market/akhza')) return 'macro';
   if (url.includes('/api/market/') || url.includes('/api/tsetmc/')) return 'tsetmc';
@@ -5094,6 +5096,8 @@ async function otGetClientCacheStats(): Promise<Record<string, { count: number; 
     codal: { count: 0, bytes: 0 },
     indices: { count: 0, bytes: 0 },
     market: { count: 0, bytes: 0 },
+    funds: { count: 0, bytes: 0 },
+    options: { count: 0, bytes: 0 },
     macro: { count: 0, bytes: 0 },
   };
   const db = await otOpenCacheDb();
@@ -5405,8 +5409,8 @@ const THEME_PRESETS: ThemePreset[] = [
       warning: '#F59E0B',
       warningBg: '#241806',
       info: '#38BDF8',
-      text: '#E5EEF7',
-      textMuted: '#7E91A8',
+      text: '#EDF3FA',
+      textMuted: '#94A6BC',
     },
   },
   {
@@ -17075,10 +17079,22 @@ const TAB_TOOLTIPS: Record<NavSection, GlassTooltipContent> = {
     example: 'نمای چندگانه ۴‌تایی هم‌زمان Treemap ترازنامه، Sunburst ساختار، Heatmap فاکتورها و شمعی/OHLC واقعی نماد را نشان می‌دهد.',
   },
   market: {
-    title: 'بازار و صنعت‌ها',
-    summary: 'نقشهٔ بازار، مقایسهٔ صنعت‌ها، غربال و امتیاز نمادها.',
-    usage: 'از نقشه یا جدول صنعت شروع کنید و با کلیک روی نماد، آن را بارگذاری کنید.',
-    example: 'مثال: در تب صنعت‌ها روی میلهٔ «فلزات اساسی» بزنید تا نمادهایش را ببینید.',
+    title: 'داشبورد و نقشه بازار حرفه‌ای',
+    summary: 'نمای کل بازار، پهنای بازار، شاخص‌های کلیدی، نقشه درختی و حبابی بر اساس تغییر قیمت، پول حقیقی، قدرت خریدار و عمق صف.',
+    usage: 'بین نقشه درختی، نمودار حبابی و جدول مرتب‌شدنی جابه‌جا شوید یا روی هر صنعت/نماد کلیک کنید.',
+    example: 'مثال: معیار رنگ را روی «عمق صف» یا «پول حقیقی» بگذارید تا جریان نقدینگی لحظه‌ای را ببینید.',
+  },
+  funds: {
+    title: 'دیده‌بان تخصصی صندوق‌های سرمایه‌گذاری',
+    summary: 'رصد زندهٔ صندوق‌های سهامی، اهرمی، طلا و سکه، درآمد ثابت، شاخصی و مختلط با داده ۱۰۰٪ زنده TSETMC.',
+    usage: 'دسته مورد نظر را انتخاب کنید و برای محاسبه حباب واقعی قیمتی، دکمه دریافت NAV ابطال را بزنید.',
+    example: 'مثال: صندوق‌های اهرمی را بر اساس «حباب (%)» یا «خالص پول حقیقی» مرتب کنید.',
+  },
+  options: {
+    title: 'آپشن آرنا (اختیار معامله و استراتژی‌ساز)',
+    summary: 'زنجیرهٔ زندهٔ Call/Put، محاسبه یونانی‌های Black-Scholes و نوسان‌پذیری ضمنی (IV)، Max Pain، غربالگر و استراتژی‌ساز تعاملی.',
+    usage: 'دارایی پایه و سررسید را انتخاب کنید، از زنجیره قرارداد را با دکمه + به استراتژی‌ساز بفرستید و نمودار سود/زیان را بررسی کنید.',
+    example: 'مثال: با الگوی آماده Bull Call Spread یا Covered Call نقاط سربه‌سر و سود/زیان بیشینه را محاسبه کنید.',
   },
   overview: {
     title: 'نمای کلی و چارت زنده',
@@ -18185,7 +18201,7 @@ interface HeaderProps {
   probing?: boolean;
   probeCheckedAt?: string | null;
   onRunProbe?: () => void;
-  onClearCacheScope?: (scope: 'tsetmc' | 'codal' | 'indices' | 'market' | 'macro' | 'all') => Promise<void> | void;
+  onClearCacheScope?: (scope: 'tsetmc' | 'codal' | 'indices' | 'market' | 'funds' | 'options' | 'macro' | 'all') => Promise<void> | void;
   onForceRefreshAll?: () => Promise<void> | void;
   searchSlot?: React.ReactNode;
 }
@@ -18193,6 +18209,8 @@ interface HeaderProps {
 const SECTION_TITLES: Record<NavSection, string> = {
   overview: 'نمودار و قیمت',
   market: 'نقشه بازار و صنایع',
+  funds: 'صندوق‌های سرمایه‌گذاری',
+  options: 'آپشن آرنا',
   codal: 'صورت‌های مالی',
   strategies: 'روند ۵ ساله',
   dcf: 'تنزیل جریان نقد (DCF)',
@@ -18276,7 +18294,7 @@ const Header: React.FC<HeaderProps> = ({
     }
   }, []);
 
-  const handleClearScope = useCallback(async (scope: 'tsetmc' | 'codal' | 'indices' | 'market' | 'macro' | 'all') => {
+  const handleClearScope = useCallback(async (scope: 'tsetmc' | 'codal' | 'indices' | 'market' | 'funds' | 'options' | 'macro' | 'all') => {
     setCacheBusyScope(scope);
     try {
       if (onClearCacheScope) {
@@ -18401,46 +18419,6 @@ const Header: React.FC<HeaderProps> = ({
 
       {/* Zone 3: Rial/Toman + Theme + Settings Popover + Single Primary CTA */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        {/* Rial / Toman / Hemat segmented switch */}
-        <div
-          className="hidden sm:flex items-center p-0.5 border rounded-[3px]"
-          style={{
-            backgroundColor: 'var(--term-elevated)',
-            borderColor: 'var(--term-border-strong)',
-          }}
-          role="group"
-          aria-label="واحد پول"
-          title="صورت‌های مالی و ارزش بازار بر اساس واحد انتخابی (ریال / تومان / همت) و قیمت هر سهم در حالت همت به تومان نمایش داده می‌شود."
-        >
-          {([
-            ['rial', 'ریال'],
-            ['toman', 'تومان'],
-            ['hemat', 'همت'],
-          ] as Array<[CurrencyUnit, string]>).map(([u, lbl]) => (
-            <button
-              key={u}
-              type="button"
-              onClick={() => onChangeCurrencyUnit(u)}
-              className="px-2 py-0.5 text-[11px] rounded-[2px] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              style={
-                currencyUnit === u
-                  ? {
-                      backgroundColor: 'var(--term-accent)',
-                      color: 'var(--term-bg)',
-                      fontWeight: 700,
-                    }
-                  : {
-                      backgroundColor: 'transparent',
-                      color: 'var(--term-muted)',
-                      fontWeight: 500,
-                    }
-              }
-            >
-              {lbl}
-            </button>
-          ))}
-        </div>
-
         {/* Settings Popover */}
         <div className="relative" ref={menuWrapRef}>
           <button
@@ -18497,7 +18475,7 @@ const Header: React.FC<HeaderProps> = ({
           )}
           {menuOpen && (
             <div
-              className="ot-glass-popover absolute left-0 top-9 w-80 max-w-[calc(100vw-24px)] p-2 space-y-1.5 z-50"
+              className="ot-glass-popover ot-header-popover absolute left-0 top-9 w-80 max-w-[calc(100vw-24px)] p-2 space-y-1.5 z-50"
               style={{
                 backgroundColor: 'var(--term-panel)',
                 borderColor: 'var(--term-border-strong)',
@@ -18770,6 +18748,8 @@ const Header: React.FC<HeaderProps> = ({
                         { scope: 'codal', label: 'کدال (صورت‌های مالی و فروش)' },
                         { scope: 'indices', label: 'شاخص‌های بورس و فرابورس' },
                         { scope: 'market', label: 'نقشه بازار و تابلو' },
+                        { scope: 'funds', label: 'صندوق‌های سرمایه‌گذاری و NAV' },
+                        { scope: 'options', label: 'آپشن آرنا (زنجیره اختیار)' },
                         { scope: 'macro', label: 'کلان‌اقتصاد (دلار، طلا، اخزا)' },
                       ] as const).map((item) => {
                         const srv = cacheStats?.server?.[item.scope];
@@ -18886,6 +18866,8 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'overview', label: 'نمودار و قیمت', shortcut: '1', icon: CandlestickChart, group: 'market' },
   { id: 'market', label: 'نقشه بازار و صنایع', shortcut: 'M', icon: BarChart3, group: 'market' },
+  { id: 'funds', label: 'صندوق‌ها (ETF)', shortcut: 'E', icon: Layers, group: 'market' },
+  { id: 'options', label: 'آپشن آرنا', shortcut: 'O', icon: Activity, group: 'market' },
   { id: 'research', label: 'پژوهش بنیادی', shortcut: 'F', icon: SearchCheck, group: 'fundamentals' },
   { id: 'codal', label: 'صورت‌های مالی', shortcut: '2', icon: FileSpreadsheet, group: 'fundamentals' },
   { id: 'ratios', label: 'نسبت‌های مالی', shortcut: '3', icon: Scale, group: 'fundamentals' },
@@ -18902,6 +18884,8 @@ const NAV_ITEMS: Array<{
 const NAV_SHORT_LABELS: Record<NavSection, string> = {
   overview: 'نمودار',
   market: 'بازار',
+  funds: 'صندوق‌ها',
+  options: 'آپشن',
   research: 'پژوهش',
   codal: 'صورت مالی',
   ratios: 'نسبت‌ها',
@@ -18922,7 +18906,7 @@ const NAV_GROUPS: Array<{
   icon: React.ComponentType<{ className?: string }>;
   items: NavSection[];
 }> = [
-  { id: 'market', label: 'بازار', accent: '#38bdf8', icon: CandlestickChart, items: ['overview', 'market'] },
+  { id: 'market', label: 'بازار', accent: '#38bdf8', icon: CandlestickChart, items: ['overview', 'market', 'funds', 'options'] },
   { id: 'fundamentals', label: 'بنیادی', accent: '#10b981', icon: FileSpreadsheet, items: ['research', 'codal', 'ratios', 'report', 'strategies'] },
   { id: 'valuation', label: 'ارزش‌گذاری', accent: '#f59e0b', icon: Calculator, items: ['dcf', 'nav'] },
   { id: 'quant', label: 'ریسک و سناریو', accent: '#a78bfa', icon: ShieldAlert, items: ['risk', 'advanced', 'models3d'] },
@@ -18930,8 +18914,10 @@ const NAV_GROUPS: Array<{
 ];
 
 const NAV_ITEM_DESCRIPTIONS: Record<NavSection, string> = {
-  overview: 'چارت تکنیکال، اردرفلو، قیمت زنده و آمار کلیدی نماد',
-  market: 'نقشهٔ بازار، صنعت‌ها، غربال، امتیاز نماد و کارنامه',
+  overview: 'چارت تکنیکال، مولتی‌چارت، اردرفلو، تمام‌صفحه و آمار کلیدی',
+  market: 'داشبورد و نقشهٔ بازار، عمق صف، صنعت‌ها، غربال و کارنامه',
+  funds: 'دیده‌بان تخصصی صندوق‌های سهامی، اهرمی، طلا، ثابت و شاخصی با حباب NAV',
+  options: 'زنجیره اختیار معامله، یونانی‌ها، IV، Max Pain و استراتژی‌ساز تعاملی',
   research: '۱۰۶ شاخص، کنترل حسابداری، بنیش/آلتمن/مرتون، ارزش‌گذاری چندمدلی، ۹ صنعت، اقتصادسنجی و امتیاز ۸‌بعدی',
   codal: 'سود و زیان، ترازنامه، جریان نقد و فروش ماهانه کدال',
   ratios: '۸ دسته نسبت بنیادی CFA و مقایسه هم‌گروهی دیده‌بان',
@@ -19763,7 +19749,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative w-72 max-w-[85vw] h-full z-10 bg-white dark:bg-[#12161c] border-l border-[#d2d7df] dark:border-[#232a35]">
+          <aside className="relative w-72 max-w-[85vw] h-full z-10 overflow-y-auto overscroll-contain bg-white dark:bg-[#12161c] border-l border-[#d2d7df] dark:border-[#232a35]">
             {renderContent(false)}
           </aside>
         </div>
@@ -29740,7 +29726,7 @@ const OrderFlowDrawer: React.FC<OrderFlowDrawerProps> = ({
 
             {depth.rows.length > 0 ? (
               <div className="border border-slate-200 dark:border-[#0f2e38] rounded overflow-hidden bg-white dark:bg-[#020c10]">
-                <div className="grid grid-cols-6 text-[9px] font-semibold text-slate-500 dark:text-[#6e93a0] px-1 py-1 border-b border-slate-200 dark:border-[#0f2e38] bg-slate-50 dark:bg-[#04151c] text-center">
+                <div className="ot-keep-cols grid grid-cols-6 text-[9px] font-semibold text-slate-500 dark:text-[#6e93a0] px-1 py-1 border-b border-slate-200 dark:border-[#0f2e38] bg-slate-50 dark:bg-[#04151c] text-center">
                   <span>Δ صف</span>
                   <span>حجم</span>
                   <span>خرید</span>
@@ -29756,9 +29742,9 @@ const OrderFlowDrawer: React.FC<OrderFlowDrawerProps> = ({
                   return (
                     <div
                       key={r.rank}
-                      className="grid grid-cols-6 text-[9.5px] font-numeric relative border-b last:border-b-0 border-slate-100 dark:border-[#0c232b] text-center"
+                      className="ot-keep-cols grid grid-cols-6 text-[9.5px] font-numeric relative border-b last:border-b-0 border-slate-100 dark:border-[#0c232b] text-center"
                     >
-                      <div className="relative col-span-3 grid grid-cols-3 py-1.5 px-1 overflow-hidden">
+                      <div className="ot-keep-cols relative col-span-3 grid grid-cols-3 py-1.5 px-1 overflow-hidden">
                         <div
                           className="absolute inset-y-0 left-0 bg-emerald-500/18 dark:bg-[#00e676]/15 pointer-events-none"
                           style={{ width: `${r.bidPctOfMax}%` }}
@@ -29778,7 +29764,7 @@ const OrderFlowDrawer: React.FC<OrderFlowDrawerProps> = ({
                           {formatP(r.bidPrice)}
                         </button>
                       </div>
-                      <div className="relative col-span-3 grid grid-cols-3 py-1.5 px-1 overflow-hidden border-r border-slate-100 dark:border-[#0c232b]">
+                      <div className="ot-keep-cols relative col-span-3 grid grid-cols-3 py-1.5 px-1 overflow-hidden border-r border-slate-100 dark:border-[#0c232b]">
                         <div
                           className="absolute inset-y-0 right-0 bg-rose-500/18 dark:bg-[#ff4d4f]/15 pointer-events-none"
                           style={{ width: `${r.askPctOfMax}%` }}
@@ -29886,7 +29872,7 @@ const OrderFlowDrawer: React.FC<OrderFlowDrawerProps> = ({
               setFrozenTrades(null);
             }}
           >
-            <div className="grid grid-cols-3 gap-1 font-numeric text-[9.5px]">
+            <div className="ot-keep-cols grid grid-cols-3 gap-1 font-numeric text-[9.5px]">
               <div className="p-1.5 rounded border border-slate-200 dark:border-[#0f2e38] bg-white dark:bg-[#020c10]">
                 <div className="font-sans text-[9px] text-slate-500">خرید</div>
                 <div className="font-bold text-emerald-700 dark:text-[#00e676]">{formatVolume(tape.buyVolume, digitLocale)}</div>
@@ -29951,7 +29937,7 @@ const OrderFlowDrawer: React.FC<OrderFlowDrawerProps> = ({
 
             {visibleTrades.length > 0 ? (
               <div className="border border-slate-200 dark:border-[#0f2e38] rounded overflow-hidden bg-white dark:bg-[#020c10]">
-                <div className="grid grid-cols-4 px-2 py-1 text-[9.5px] font-semibold text-slate-500 dark:text-[#6e93a0] border-b border-slate-200 dark:border-[#0f2e38] bg-slate-50 dark:bg-[#04151c]">
+                <div className="ot-keep-cols grid grid-cols-4 px-2 py-1 text-[9.5px] font-semibold text-slate-500 dark:text-[#6e93a0] border-b border-slate-200 dark:border-[#0f2e38] bg-slate-50 dark:bg-[#04151c]">
                   <span>زمان</span>
                   <span>قیمت</span>
                   <span>حجم</span>
@@ -29961,7 +29947,7 @@ const OrderFlowDrawer: React.FC<OrderFlowDrawerProps> = ({
                   {visibleTrades.map((tr) => (
                     <div
                       key={`${tr.id}-${tr.timeNum}`}
-                      className={`grid grid-cols-4 px-2 py-1 items-center ${
+                      className={`ot-keep-cols grid grid-cols-4 px-2 py-1 items-center ${
                         tr.isWhale ? 'bg-amber-50/70 dark:bg-[#241a05]/60 font-semibold' : ''
                       }`}
                     >
@@ -30044,7 +30030,7 @@ const OrderFlowDrawer: React.FC<OrderFlowDrawerProps> = ({
                 {[1, 5, 10, 50, 100].map((v) => <option key={v} value={v}>گام: {v}</option>)}
               </select>
             </div>
-            <div className="grid grid-cols-3 gap-1 text-[9.5px]">
+            <div className="ot-keep-cols grid grid-cols-3 gap-1 text-[9.5px]">
               {([['bidask', 'Bid×Ask'], ['delta', 'دلتا'], ['volpct', 'حجم+%']] as Array<[FootprintCellMode, string]>).map(([cm, lbl]) => (
                 <button
                   key={cm}
@@ -30082,7 +30068,7 @@ const OrderFlowDrawer: React.FC<OrderFlowDrawerProps> = ({
                       {fp.levels.map((lvl) => (
                         <div
                           key={lvl.price}
-                          className={`grid grid-cols-3 px-2 py-0.5 items-center ${
+                          className={`ot-keep-cols grid grid-cols-3 px-2 py-0.5 items-center ${
                             lvl.price === fp.pocPrice
                               ? 'bg-amber-50 dark:bg-[#261a05]/70 outline outline-1 outline-amber-400/60'
                               : lvl.isStackedAsk
@@ -30148,7 +30134,7 @@ const OrderFlowDrawer: React.FC<OrderFlowDrawerProps> = ({
             )}
             {!optionsLoading && !optionsError && optionsData?.summary && (
               <>
-                <div className="grid grid-cols-3 gap-1 font-numeric text-[9.5px]">
+                <div className="ot-keep-cols grid grid-cols-3 gap-1 font-numeric text-[9.5px]">
                   <div className="p-1.5 rounded border border-slate-200 dark:border-[#0f2e38] bg-white dark:bg-[#020c10]">
                     <div className="font-sans text-[9px] text-slate-500">P/C OI</div>
                     <div className="font-bold text-slate-900 dark:text-white">{optionsData.summary.putCallOiRatio ?? '—'}</div>
@@ -30235,7 +30221,7 @@ const OrderFlowDrawer: React.FC<OrderFlowDrawerProps> = ({
             )}
             {!shLoading && !shError && shData?.summary && (
               <>
-                <div className="grid grid-cols-3 gap-1 font-numeric text-[9.5px]">
+                <div className="ot-keep-cols grid grid-cols-3 gap-1 font-numeric text-[9.5px]">
                   <div className="p-1.5 rounded border border-slate-200 dark:border-[#0f2e38] bg-white dark:bg-[#020c10]">
                     <div className="font-sans text-[9px] text-slate-500">شناور تخمینی</div>
                     <div className="font-bold text-teal-700 dark:text-[#00e5ff]">{shData.summary.freeFloatEstimatePct}%</div>
@@ -35704,7 +35690,7 @@ const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
             onChange={(e) => setExpr(e.target.value)}
             placeholder="فیلتر فرمولی… مثلاً: cagr > 30 and std_yoy < 50"
             aria-label="فیلتر فرمولی تحلیل افقی"
-            className="ot-input flex-1 min-w-[260px] font-numeric"
+            className="ot-input ot-flex-input-safe flex-1 font-numeric"
           />
           {(['cagr > 25', 'last_yoy > avg_yoy', 'abs(last_yoy) >= 40', 'delta_pct > 100'] as const).map((preset) => (
             <button key={preset} type="button" className="ot-btn text-[11px]" dir="ltr" onClick={() => setExpr(preset)}>{preset}</button>
@@ -36025,7 +36011,7 @@ const VerticalAnalysisTab: React.FC<SharedChartProps> = ({
             onChange={(e) => setExpr(e.target.value)}
             placeholder="فیلتر فرمولی… مثلاً: abs(delta_pp) >= 3 and share >= 5"
             aria-label="فیلتر فرمولی تحلیل عمودی"
-            className="ot-input flex-1 min-w-[260px] font-numeric"
+            className="ot-input ot-flex-input-safe flex-1 font-numeric"
           />
           {(['abs(delta_pp) >= 3', 'share >= 20', 'delta_pp > 0', 'share > avg_share'] as const).map((preset) => (
             <button key={preset} type="button" className="ot-btn text-[11px]" dir="ltr" onClick={() => setExpr(preset)}>{preset}</button>
@@ -40120,7 +40106,7 @@ function NumField({ label, value, onChange }: { label: string; value: number; on
   return (
     <label style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 6 }}>
       <span>{label}</span>
-      <input type="number" dir="ltr" value={value} onChange={(e) => onChange(Number(e.target.value) || 0)} style={{ width: 110, background: 'transparent', border: '1px solid #8884', borderRadius: 4, padding: '2px 6px' }} />
+      <input type="number" dir="ltr" value={value} onChange={(e) => onChange(Number(e.target.value) || 0)} style={{ width: 'min(110px, 45%)', maxWidth: 110, background: 'transparent', border: '1px solid #8884', borderRadius: 4, padding: '2px 6px' }} />
     </label>
   );
 }
@@ -41025,7 +41011,7 @@ function ReportChart({ data, keys, sideways = false, unitSuffix = '' }: { data: 
           {data.map((row) => (
             <div
               key={String(row.name)}
-              className="grid gap-2 items-center"
+              className="ot-hbar-row grid gap-2 items-center"
               style={{
                 gridTemplateColumns: 'minmax(115px, 185px) 1fr',
                 paddingBottom: '8px',
@@ -41599,7 +41585,7 @@ function ReportView({
                   </div>
                   <span style={pillBox(`نوع ناشر: ${issuerBadge}`, isNonInd(last) ? 'warn' : 'info')}>{issuerBadge}</span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8, marginTop: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', gap: 8, marginTop: 10 }}>
                   <div style={{ padding: 8, borderRadius: 'var(--ot-radius-sm)', backgroundColor: 'var(--term-elevated)', border: '1px solid var(--term-border)' }}>
                     <div style={{ fontSize: 10, color: 'var(--term-muted)' }}>هزینه حقوق صاحبان سهام (Ke)</div>
                     <div className="font-numeric" style={{ fontSize: 14, fontWeight: 700, color: 'var(--term-accent)' }}>{f(kePct)}٪</div>
@@ -41641,7 +41627,7 @@ function ReportView({
                 {pio.items.length === 0 ? (
                   <p style={{ fontSize: 11.5, color: 'var(--term-muted)', marginTop: 8 }}>برای محاسبه مقایسه سال‌به‌سال پیوتروسکی حداقل دو سال مالی لازم است.</p>
                 ) : (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8, marginTop: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 8, marginTop: 8 }}>
                     {pio.items.map((it) => (
                       <div key={it.label} style={{ padding: '7px 9px', borderRadius: 'var(--ot-radius-sm)', backgroundColor: 'var(--term-elevated)', border: `1px solid ${it.pass === true ? 'rgba(16,185,129,0.35)' : it.pass === false ? 'rgba(239,68,68,0.3)' : 'var(--term-border)'}` }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontSize: 11.5 }}>
@@ -41674,7 +41660,7 @@ function ReportView({
                 <div style={formulaBox}>M = -4.84 + 0.92·DSRI + 0.528·GMI + 0.404·AQI + 0.892·SGI + 0.115·DEPI - 0.172·SGAI + 4.679·TATA - 0.327·LVGI</div>
                 <p style={{ fontSize: 11.5, color: ben.status === 'warning' ? 'var(--term-warning)' : 'var(--term-muted)', margin: '6px 0' }}>{ben.note}</p>
                 {ben.indices.length > 0 && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 8 }}>
                     {ben.indices.map((ix) => (
                       <div key={ix.code} style={{ padding: 8, borderRadius: 'var(--ot-radius-sm)', backgroundColor: 'var(--term-elevated)', border: `1px solid ${ix.flag ? 'rgba(239,68,68,0.35)' : 'var(--term-border)'}` }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -41697,7 +41683,7 @@ function ReportView({
                 <p style={{ fontSize: 11, color: 'var(--term-muted)', marginBottom: 8 }}>
                   این مدل‌ها برای شرکت‌های تولیدی و خدماتی طراحی شده‌اند و در بانک‌ها، بیمه‌ها و صندوق‌ها به‌دلیل ساختار ترازنامه متفاوت غیرفعال می‌شوند.
                 </p>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: 10 }}>
                   {[
                     {
                       title: 'Altman Z (سهامی عام تولیدی)',
@@ -41769,7 +41755,7 @@ function ReportView({
                     مناسب شرکت‌های بالغ و سودمحور با تقسیم سود پایدار (پالایشی، پتروشیمی بالغ، بانک‌های تقسیم‌محور).
                   </p>
                   <div style={formulaBox}>P₀ = D₁ / (Ke − g) &nbsp;|&nbsp; Two-Stage: Σ[t=1..5] Dₜ/(1+Ke)ᵗ + TV₅/(1+Ke)⁵</div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginTop: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 135px), 1fr))', gap: 8, marginTop: 8 }}>
                     <div style={{ padding: 8, borderRadius: 'var(--ot-radius-sm)', backgroundColor: 'var(--term-elevated)', border: '1px solid var(--term-border)' }}>
                       <div style={{ fontSize: 10, color: 'var(--term-muted)' }}>ارزش گوردون</div>
                       <div className="font-numeric" style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--term-text)' }}>{fmtPriceUnit(ddm.gordonValue)}</div>
@@ -41830,7 +41816,7 @@ function ReportView({
                       مناسب شرکت‌هایی با سود نقدی پایین یا بانک‌ها/بیمه‌ها؛ ارزش ذاتی = ارزش دفتری + ارزش فعلی بازده مازاد بر Ke.
                     </p>
                     <div style={formulaBox}>V₀ = BVPS₀ + Σ[(ROEₜ − Ke)·BVₜ₋₁ / (1+Ke)ᵗ] + PV(TV_RI)</div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginTop: 8 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 135px), 1fr))', gap: 8, marginTop: 8 }}>
                       <div style={{ padding: 8, borderRadius: 'var(--ot-radius-sm)', backgroundColor: 'var(--term-elevated)', border: '1px solid var(--term-border)' }}>
                         <div style={{ fontSize: 10, color: 'var(--term-muted)' }}>ارزش دفتری هر سهم</div>
                         <div className="font-numeric" style={{ fontSize: 12, fontWeight: 700 }}>{fmtPriceUnit(rim.bvpsRial)}</div>
@@ -41855,7 +41841,7 @@ function ReportView({
                       اندازه‌گیری دقیق خلق یا تخریب ثروت واقعی: آیا بازده سرمایه به‌کاررفته (ROIC) از هزینه سرمایه (WACC) بیشتر است؟
                     </p>
                     <div style={formulaBox}>EVA = (ROIC − WACC) × IC &nbsp;|&nbsp; MVA = MarketCap − IC</div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginTop: 8 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 135px), 1fr))', gap: 8, marginTop: 8 }}>
                       <div style={{ padding: 8, borderRadius: 'var(--ot-radius-sm)', backgroundColor: 'var(--term-elevated)', border: '1px solid var(--term-border)' }}>
                         <div style={{ fontSize: 10, color: 'var(--term-muted)' }}>ROIC / WACC</div>
                         <div className="font-numeric" style={{ fontSize: 12, fontWeight: 700 }}>
@@ -41885,7 +41871,7 @@ function ReportView({
               {/* 7. Iran Bourse Analytical Interpretation Guide */}
               <section style={{ ...card, backgroundColor: 'var(--term-elevated)' }}>
                 <h4 style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>راهنمای تفسیر اختصاصی بورس ایران (چرا عددها گاهی متفاوت‌اند؟)</h4>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 10, fontSize: 11.5, color: 'var(--term-text)' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 230px), 1fr))', gap: 10, fontSize: 11.5, color: 'var(--term-text)' }}>
                   <div><strong style={{ color: 'var(--term-accent)' }}>تفاوت ریال، تومان و همت:</strong> هر همت برابر ۱,۰۰۰ میلیارد تومان (۱۰,۰۰۰ میلیارد ریال) است. در تمام سایت ارقام کلان صورت‌های مالی بر حسب همت/میلیارد ریال و قیمت هر سهم/EPS/DPS بر حسب تومان یا ریال نمایش داده می‌شوند تا هرگز مقیاس‌ها قاطی نشوند.</div>
                   <div><strong style={{ color: 'var(--term-accent)' }}>مالیات صفر در شرکت‌های بورسی:</strong> در ایران درآمد صادراتی، معافیت ماده ۱۳۲ یا اعتبار مالیاتی می‌تواند مالیات واقعی را صفر یا منفی کند؛ اگر اختلاف EBT و سود خالص معنادار باشد، سامانه هشدار حسابرسی می‌دهد تا ردیف کدال بازبینی شود.</div>
                   <div><strong style={{ color: 'var(--term-accent)' }}>چرا DPS گاهی «—» است؟</strong> برای سال جاری تا پیش از برگزاری مجمع عمومی عادی سالانه، سود مصوب اعلام نشده است. موتور محاسبه به‌ترتیب از «سود مصوب مجمع»، «سود نقدی پرداختی» و در نهایت «سود سال قبل» استفاده می‌کند.</div>
@@ -42588,7 +42574,7 @@ const DcfModelView: React.FC<DcfModelViewProps> = ({
             <h2 className="text-sm font-bold text-slate-900 dark:text-[#00e5ff] border-b border-slate-100 dark:border-[#0d2933] pb-2">
               ۰۲. محرک‌های عملیاتی (۵ ساله)
             </h2>
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="ot-dcf-years grid grid-cols-5 gap-1.5">
               {([
                 { key: 'revenueGrowthYear1Pct', label: 'سال ۱' },
                 { key: 'revenueGrowthYear2Pct', label: 'سال ۲' },
@@ -43208,7 +43194,7 @@ const NavModelView: React.FC<NavModelViewProps> = ({
             تغییر همزمان قیمت شرکت‌های بورسی زیرمجموعه را شبیه‌سازی کنید و اثر آن بر NAV و P/NAV را ببینید
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3 min-w-[240px]">
+        <div className="ot-flex-input-safe flex flex-wrap items-center gap-3 w-full">
           <label className="text-xs text-slate-600 dark:text-[#8fb8c2] whitespace-nowrap">درصد شوک پرتفوی (-30 تا +30):</label>
           <div className="flex items-center gap-1.5" dir="ltr">
             <input
@@ -45785,7 +45771,7 @@ const RiskCapmView: React.FC<RiskCapmViewProps> = ({
 // ============ نوار تب مشترک (ماوس، لمس و کلیدهای جهت) ============
 function TabBar<T extends string>({ label, tabs, value, onChange }: { label: string; tabs: Array<[T, string, React.ComponentType<{ className?: string }>]>; value: T; onChange: (id: T) => void }) {
   return (
-    <div role="tablist" aria-label={label} dir="rtl" className="flex gap-1 overflow-x-auto no-scrollbar p-1 rounded-xl border border-slate-500/25 bg-slate-500/5"
+    <div role="tablist" aria-label={label} dir="rtl" className="ot-tablist flex gap-1 overflow-x-auto no-scrollbar max-w-full p-1 rounded-xl border border-slate-500/25 bg-slate-500/5"
       onKeyDown={(e) => {
         // راست‌به‌چپ: جهت چپ یعنی تب بعدی
         const step = e.key === 'ArrowLeft' ? 1 : e.key === 'ArrowRight' ? -1 : 0;
@@ -45797,7 +45783,7 @@ function TabBar<T extends string>({ label, tabs, value, onChange }: { label: str
       }}>
       {tabs.map(([id, text, Icon]) => (
         <button key={id} type="button" role="tab" aria-selected={value === id} tabIndex={value === id ? 0 : -1} onClick={() => onChange(id)}
-          className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 ${value === id ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300' : 'opacity-65 hover:opacity-100 hover:bg-slate-500/10'}`}>
+          className={`shrink-0 flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 ${value === id ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300' : 'opacity-65 hover:opacity-100 hover:bg-slate-500/10'}`}>
           <Icon className="w-4 h-4" />
           {text}
         </button>
@@ -45813,6 +45799,9 @@ interface MarketRow {
   buyVolI: number | null; sellVolI: number | null; buyCountI: number | null; sellCountI: number | null;
   first?: number; last?: number; high?: number; low?: number;
   volume?: number; baseVol?: number; trades?: number; tmax?: number; tmin?: number;
+  bidPrice?: number; bidQty?: number; askPrice?: number; askQty?: number;
+  depthBuyValue?: number; depthSellValue?: number;
+  buyQueueValue?: number; sellQueueValue?: number;
 }
 interface SectorRow {
   sector: string; count: number; marketValue: number; tradeValue: number;
@@ -45836,6 +45825,14 @@ function computeRowPower(r: MarketRow): number | null {
 function computeRowNetMoney(r: MarketRow): number | null {
   if (r.buyVolI === null || r.sellVolI === null || !(r.price > 0)) return null;
   return (r.buyVolI - r.sellVolI) * r.price;
+}
+
+function computeRowDepthImbalance(r: MarketRow): number | null {
+  const bv = Number(r.depthBuyValue ?? 0);
+  const sv = Number(r.depthSellValue ?? 0);
+  const tot = bv + sv;
+  if (!(tot > 0)) return null;
+  return ((bv - sv) / tot) * 100;
 }
 
 function sectorSummaries(rows: MarketRow[]): SectorRow[] {
@@ -45873,7 +45870,7 @@ function sectorSummaries(rows: MarketRow[]): SectorRow[] {
   }).sort((a, b) => b.marketValue - a.marketValue);
 }
 
-type MapColorMetric = 'chg' | 'netflow' | 'power' | 'pe_diff';
+type MapColorMetric = 'chg' | 'netflow' | 'power' | 'depth' | 'pe_diff';
 type MapSizeMetric = 'mcap' | 'value';
 
 const mapColorScale = (val: number | null, metric: MapColorMetric): string => {
@@ -45887,6 +45884,11 @@ const mapColorScale = (val: number | null, metric: MapColorMetric): string => {
     const t = Math.min(Math.abs(val), 25) / 25;
     const a = (0.24 + t * 0.64).toFixed(2);
     return val > 0.01 ? `rgba(16,185,129,${a})` : val < -0.01 ? `rgba(239,68,68,${a})` : 'rgba(100,116,139,0.28)';
+  }
+  if (metric === 'depth') {
+    const t = Math.min(Math.abs(val), 85) / 85;
+    const a = (0.24 + t * 0.64).toFixed(2);
+    return val > 4 ? `rgba(16,185,129,${a})` : val < -4 ? `rgba(239,68,68,${a})` : 'rgba(100,116,139,0.28)';
   }
   if (metric === 'power') {
     const delta = val - 1;
@@ -46431,10 +46433,13 @@ const MarketHubPanel: React.FC<{
   const [query, setQuery] = useState('');
   const [colorMetric, setColorMetric] = useState<MapColorMetric>('chg');
   const [sizeMetric, setSizeMetric] = useState<MapSizeMetric>('mcap');
-  const [mapViewMode, setMapViewMode] = useState<'treemap' | 'bubbles'>(() => {
-    try { return safeStorage.get('boursnegar_market_map_mode_v1') === 'bubbles' ? 'bubbles' : 'treemap'; } catch { return 'treemap'; }
+  const [mapViewMode, setMapViewMode] = useState<'treemap' | 'bubbles' | 'table'>(() => {
+    try {
+      const m = safeStorage.get('boursnegar_market_map_mode_v1');
+      return m === 'bubbles' || m === 'table' ? m : 'treemap';
+    } catch { return 'treemap'; }
   });
-  const handleMapModeChange = (mode: 'treemap' | 'bubbles') => {
+  const handleMapModeChange = (mode: 'treemap' | 'bubbles' | 'table') => {
     setMapViewMode(mode);
     try { safeStorage.set('boursnegar_market_map_mode_v1', mode); } catch { /* ignore */ }
   };
@@ -46442,10 +46447,10 @@ const MarketHubPanel: React.FC<{
   const [sectorSort, setSectorSort] = useState<{ key: keyof SectorRow; dir: number }>({ key: 'marketValue', dir: -1 });
   const [stockSort, setStockSort] = useState<{ key: 'marketValue' | 'tradeValue' | 'changePct' | 'pe' | 'power' | 'netMoney'; dir: number }>({ key: 'marketValue', dir: -1 });
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const res = await trackedFetch('/api/market/board', undefined, 'MARKET_BOARD');
+      const res = await trackedFetch(force ? '/api/market/board?force=1' : '/api/market/board', undefined, 'MARKET_BOARD');
       const data = (await res.json()) as { ok?: boolean; rows?: MarketRow[]; fetchedAt?: string; error?: string };
       if (data.ok && data.rows?.length) {
         setRemote(data.rows);
@@ -46544,19 +46549,21 @@ const MarketHubPanel: React.FC<{
   const treemapData = useMemo(() => {
     const metricLabelOf = (val: number | null, m: MapColorMetric) => {
       if (val === null || !Number.isFinite(val)) return '—';
-      if (m === 'chg' || m === 'pe_diff') return `${val > 0 ? '+' : ''}${val.toFixed(1)}%`;
-      if (m === 'netflow') return `${val > 0 ? '+' : ''}${val.toFixed(1)} همت/م`;
+      if (m === 'chg' || m === 'pe_diff' || m === 'depth') return `${val > 0 ? '+' : ''}${val.toFixed(1)}%`;
+      if (m === 'netflow') return `${val > 0 ? '+' : ''}${val.toFixed(1)} م.ت`;
       return `${val.toFixed(2)}×`;
     };
     if (sector) {
       return inSector.slice(0, 80).map((r) => {
         const netB = computeRowNetMoney(r);
+        const depthPct = computeRowDepthImbalance(r);
         const secPe = sectorPeMap.get(r.sector) ?? null;
         const peDiff = r.pe && r.pe > 0 && secPe && secPe > 0 ? ((r.pe - secPe) / secPe) * 100 : null;
         const rawColor = colorMetric === 'chg' ? r.changePct
           : colorMetric === 'netflow' ? (netB !== null ? netB / 1e10 : null)
             : colorMetric === 'power' ? computeRowPower(r)
-              : peDiff;
+              : colorMetric === 'depth' ? depthPct
+                : peDiff;
         const rawSize = sizeMetric === 'value' ? Math.max(r.tradeValue, 1) : Math.max(r.marketValue, 1);
         return {
           name: r.symbol,
@@ -46577,10 +46584,15 @@ const MarketHubPanel: React.FC<{
       });
     }
     return sectors.slice(0, 36).map((s) => {
+      const secRows = rows.filter((rr) => rr.sector === s.sector);
+      const secBuyD = secRows.reduce((a, rr) => a + (rr.depthBuyValue ?? 0), 0);
+      const secSellD = secRows.reduce((a, rr) => a + (rr.depthSellValue ?? 0), 0);
+      const secDepthPct = secBuyD + secSellD > 0 ? ((secBuyD - secSellD) / (secBuyD + secSellD)) * 100 : null;
       const rawColor = colorMetric === 'chg' ? s.changePct
         : colorMetric === 'netflow' ? (s.netMoney !== null ? s.netMoney / 1e11 : null)
           : colorMetric === 'power' ? s.power
-            : s.pe !== null && s.pe > 0 ? ((s.pe - 8) / 8) * 100 : null;
+            : colorMetric === 'depth' ? secDepthPct
+              : s.pe !== null && s.pe > 0 ? ((s.pe - 8) / 8) * 100 : null;
       const rawSize = sizeMetric === 'value' ? Math.max(s.tradeValue, 1) : Math.max(s.marketValue, 1);
       return {
         name: s.sector,
@@ -46601,7 +46613,7 @@ const MarketHubPanel: React.FC<{
         fullName: s.sector,
       };
     });
-  }, [sector, inSector, sectors, colorMetric, sizeMetric, sectorPeMap]);
+  }, [sector, inSector, sectors, rows, colorMetric, sizeMetric, sectorPeMap]);
 
   const handleTileClick = (name: string) => {
     if (sector) {
@@ -46722,11 +46734,11 @@ const MarketHubPanel: React.FC<{
               حذف دیده‌بان
             </button>
           )}
-          <div className="flex-1 min-w-[180px]">
+          <div className="flex-1 ot-flex-input-safe">
             <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setSector(''); }} aria-label="جست‌وجوی نماد یا صنعت" placeholder="جست‌وجوی نماد، شرکت یا صنعت…" className="ot-input w-full" />
           </div>
-          <button type="button" className="ot-btn" onClick={() => void load()} disabled={loading} data-tip="دریافت لحظه‌ای جدیدترین تابلوی معاملات از TSETMC">
-            {loading ? 'در حال دریافت…' : 'تازه‌سازی'}
+          <button type="button" className="ot-btn" onClick={() => void load(true)} disabled={loading} data-tip="دریافت لحظه‌ای جدیدترین تابلوی معاملات از TSETMC (بدون کش)">
+            {loading ? 'در حال دریافت…' : 'تازه‌سازی زنده'}
           </button>
         </div>
 
@@ -46755,6 +46767,9 @@ const MarketHubPanel: React.FC<{
               <button type="button" aria-pressed={mapViewMode === 'bubbles'} onClick={() => handleMapModeChange('bubbles')}>
                 حبابی تعاملی
               </button>
+              <button type="button" aria-pressed={mapViewMode === 'table'} onClick={() => handleMapModeChange('table')}>
+                جدول زنده
+              </button>
             </div>
             <div className="fw-chips items-center">
               <span className="text-[12px] ml-1" style={{ color: 'var(--term-muted)' }}>رنگ بر اساس:</span>
@@ -46762,6 +46777,7 @@ const MarketHubPanel: React.FC<{
                 ['chg', 'تغییر قیمت', 'رنگ هر خانه درصد تغییر پایانی را نشان می‌دهد (سبز=مثبت، قرمز=منفی)'],
                 ['netflow', 'پول حقیقی', 'رنگ هر خانه خالص ورود یا خروج پول حقیقی را نشان می‌دهد'],
                 ['power', 'قدرت خریدار', 'سبز برای قدرت خریدار بالای ۱ و قرمز برای پایین‌تر از ۱'],
+                ['depth', 'عمق صف', 'عدم تعادل ۵ خط سفارش خرید و فروش (سبز=برتری تقاضا، قرمز=برتری عرضه)'],
                 ['pe_diff', 'ارزانی P/E', 'سبز برای P/E پایین‌تر از میانه صنعت (ارزان‌تر) و قرمز برای گران‌تر'],
               ] as const).map(([id, label, tip]) => (
                 <button key={id} type="button" aria-pressed={colorMetric === id} data-tip={tip} onClick={() => setColorMetric(id)}>{label}</button>
@@ -46788,7 +46804,54 @@ const MarketHubPanel: React.FC<{
 
       {tab === 'map' && rows.length > 0 && (
         <div className="ot-panel space-y-2.5 ot-view-enter" key={`${mapViewMode}-${sector || 'all'}`}>
-          {mapViewMode === 'bubbles' ? (
+          {mapViewMode === 'table' ? (
+            <div className="overflow-x-auto max-h-[540px] border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
+              <table className="w-full text-right text-[11.5px] border-collapse">
+                <thead className="sticky top-0 z-10" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                  <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                    <th className="py-2 px-2.5 font-semibold">نماد</th>
+                    <th className="py-2 px-2.5 font-semibold">صنعت</th>
+                    <th className="py-2 px-2.5 font-semibold">قیمت پایانی</th>
+                    <th className="py-2 px-2.5 font-semibold">تغییر (%)</th>
+                    <th className="py-2 px-2.5 font-semibold">ارزش معاملات (م.ت)</th>
+                    <th className="py-2 px-2.5 font-semibold">پول حقیقی (م.ت)</th>
+                    <th className="py-2 px-2.5 font-semibold">قدرت خریدار</th>
+                    <th className="py-2 px-2.5 font-semibold">عدم تعادل عمق</th>
+                    <th className="py-2 px-2.5 font-semibold">P/E</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(sector ? inSector : [...rows].sort((a, b) => b.tradeValue - a.tradeValue).slice(0, 120)).map((r) => {
+                    const nm = computeRowNetMoney(r);
+                    const pw = computeRowPower(r);
+                    const dp = computeRowDepthImbalance(r);
+                    return (
+                      <tr
+                        key={r.insCode || r.symbol}
+                        onClick={() => onOpen(r)}
+                        className="border-b cursor-pointer transition-colors hover:bg-white/[0.04]"
+                        style={{ borderColor: 'var(--term-border)' }}
+                      >
+                        <td className="py-1.5 px-2.5 font-bold whitespace-nowrap" style={{ color: 'var(--term-text)' }}>
+                          {r.symbol}
+                          {isBuyQueueRow(r) && <span className="mr-1.5 text-[9.5px] px-1 rounded bg-emerald-500/20 text-emerald-400">صف خرید</span>}
+                          {isSellQueueRow(r) && <span className="mr-1.5 text-[9.5px] px-1 rounded bg-rose-500/20 text-rose-400">صف فروش</span>}
+                        </td>
+                        <td className="py-1.5 px-2.5 whitespace-nowrap" style={{ color: 'var(--term-muted)' }}>{r.sector}</td>
+                        <td className="py-1.5 px-2.5 font-numeric tabular-nums"><bdi dir="ltr">{num(r.price, 0)}</bdi></td>
+                        <td className="py-1.5 px-2.5 font-numeric tabular-nums font-semibold" style={{ color: r.changePct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}><bdi dir="ltr">{pct(r.changePct)}</bdi></td>
+                        <td className="py-1.5 px-2.5 font-numeric tabular-nums"><bdi dir="ltr">{num(r.tradeValue / 1e10, 1)}</bdi></td>
+                        <td className="py-1.5 px-2.5 font-numeric tabular-nums font-semibold" style={{ color: nm === null ? 'var(--term-muted)' : nm >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}><bdi dir="ltr">{nm === null ? '—' : `${nm >= 0 ? '+' : ''}${num(nm / 1e10, 1)}`}</bdi></td>
+                        <td className="py-1.5 px-2.5 font-numeric tabular-nums"><bdi dir="ltr">{pw === null ? '—' : `${num(pw, 2)}×`}</bdi></td>
+                        <td className="py-1.5 px-2.5 font-numeric tabular-nums font-semibold" style={{ color: dp === null ? 'var(--term-muted)' : dp >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}><bdi dir="ltr">{dp === null ? '—' : `${dp >= 0 ? '+' : ''}${dp.toFixed(0)}%`}</bdi></td>
+                        <td className="py-1.5 px-2.5 font-numeric tabular-nums"><bdi dir="ltr">{r.pe ? num(r.pe, 1) : '—'}</bdi></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : mapViewMode === 'bubbles' ? (
             <MarketBubbleCanvas
               data={treemapData}
               isSectorView={!sector}
@@ -47790,6 +47853,814 @@ const FilterWriter: React.FC<{ onOpen: (row: MarketRow) => void }> = ({ onOpen }
   );
 };
 
+// ============ دیده‌بان تخصصی صندوق‌های سرمایه‌گذاری (Funds Arena) ============
+type FundCategoryId = 'all' | 'leveraged' | 'gold' | 'equity' | 'fixed' | 'index' | 'mixed';
+interface LiveFundRow {
+  insCode: string; symbol: string; name: string; category: Exclude<FundCategoryId, 'all'>; subCode: string;
+  price: number; last: number; prevClose: number; changePct: number; lastChangePct: number;
+  volume: number; tradeValue: number; trades: number; marketValue: number;
+  netMoney: number | null; power: number | null;
+  navPrice: number | null; bubblePct: number | null;
+  bidPrice: number; bidQty: number; askPrice: number; askQty: number;
+  depthBuyValue: number; depthSellValue: number;
+}
+const FUND_CATEGORIES: Array<{ id: FundCategoryId; label: string }> = [
+  { id: 'all', label: 'همه صندوق‌ها' },
+  { id: 'leveraged', label: 'اهرمی' },
+  { id: 'gold', label: 'طلا و سکه' },
+  { id: 'equity', label: 'سهامی' },
+  { id: 'fixed', label: 'درآمد ثابت' },
+  { id: 'index', label: 'شاخصی' },
+  { id: 'mixed', label: 'مختلط و بخشی' },
+];
+const FUND_CAT_LABELS: Record<Exclude<FundCategoryId, 'all'>, string> = {
+  leveraged: 'اهرمی',
+  gold: 'طلا',
+  equity: 'سهامی',
+  fixed: 'درآمد ثابت',
+  index: 'شاخصی',
+  mixed: 'مختلط',
+};
+
+const FundsArenaView: React.FC<{
+  digitLocale: DigitLocale;
+  onOpenFund: (item: { insCode: string; symbol: string; name: string; market: string }) => void;
+}> = ({ digitLocale, onOpenFund }) => {
+  const [rows, setRows] = useState<LiveFundRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [navLoading, setNavLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [fetchedAt, setFetchedAt] = useState('');
+  const [category, setCategory] = useState<FundCategoryId>('all');
+  const [query, setQuery] = useState('');
+  const [sortKey, setSortKey] = useState<'tradeValue' | 'changePct' | 'bubblePct' | 'netMoney' | 'power' | 'volume'>('tradeValue');
+  const [sortDir, setSortDir] = useState<-1 | 1>(-1);
+
+  const loadFunds = useCallback(async (opts?: { force?: boolean; enrichNav?: boolean }) => {
+    const enrich = Boolean(opts?.enrichNav);
+    if (enrich) setNavLoading(true);
+    else setLoading(true);
+    setError('');
+    try {
+      const qs = new URLSearchParams();
+      if (opts?.force) qs.set('force', '1');
+      if (enrich) qs.set('enrichNav', '1');
+      const url = `/api/market/funds${qs.toString() ? `?${qs.toString()}` : ''}`;
+      const res = await trackedFetch(url, undefined, 'FUNDS_LIVE');
+      const data = (await res.json()) as { ok?: boolean; rows?: LiveFundRow[]; fetchedAt?: string; error?: string };
+      if (data.ok && Array.isArray(data.rows)) {
+        setRows(data.rows);
+        setFetchedAt(data.fetchedAt ?? '');
+      } else {
+        setError(data.error ?? 'دریافت فهرست صندوق‌ها از TSETMC ناموفق بود.');
+      }
+    } catch {
+      setError('خطا در ارتباط با سرور برای دریافت صندوق‌های زنده.');
+    } finally {
+      setLoading(false);
+      setNavLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void loadFunds(); }, [loadFunds]);
+
+  const countsByCat = useMemo(() => {
+    const c: Record<FundCategoryId, number> = { all: rows.length, leveraged: 0, gold: 0, equity: 0, fixed: 0, index: 0, mixed: 0 };
+    for (const r of rows) c[r.category] = (c[r.category] ?? 0) + 1;
+    return c;
+  }, [rows]);
+
+  const filtered = useMemo(() => {
+    const q = normalizeFaText(fixKeyboardLayout(query)).replace(/\s+/g, '');
+    return rows
+      .filter((r) => (category === 'all' || r.category === category)
+        && (!q || normalizeFaText(`${r.symbol}${r.name}`).replace(/\s+/g, '').includes(q)))
+      .sort((a, b) => {
+        const av = a[sortKey];
+        const bv = b[sortKey];
+        const an = typeof av === 'number' && Number.isFinite(av) ? av : -Infinity;
+        const bn = typeof bv === 'number' && Number.isFinite(bv) ? bv : -Infinity;
+        return (an > bn ? 1 : an < bn ? -1 : 0) * sortDir;
+      });
+  }, [rows, category, query, sortKey, sortDir]);
+
+  const kpis = useMemo(() => {
+    const totalVal = filtered.reduce((s, r) => s + r.tradeValue, 0);
+    const netFlows = filtered.map((r) => r.netMoney).filter((v): v is number => v !== null);
+    const netSum = netFlows.length ? netFlows.reduce((a, b) => a + b, 0) : null;
+    const bubbles = filtered.map((r) => r.bubblePct).filter((v): v is number => v !== null && Number.isFinite(v));
+    const avgBubble = bubbles.length ? bubbles.reduce((a, b) => a + b, 0) / bubbles.length : null;
+    const up = filtered.filter((r) => r.changePct > 0.05).length;
+    const down = filtered.filter((r) => r.changePct < -0.05).length;
+    return { totalVal, netSum, avgBubble, bubbleCount: bubbles.length, up, down };
+  }, [filtered]);
+
+  const toggleSort = (k: typeof sortKey) => {
+    if (sortKey === k) setSortDir((d) => (d === -1 ? 1 : -1));
+    else { setSortKey(k); setSortDir(-1); }
+  };
+  const num = (v: number | null | undefined, d = 0) => formatNumber(v ?? null, { decimals: d, locale: digitLocale });
+  const pct = (v: number | null | undefined) => (v === null || v === undefined ? '—' : formatPercent(v, { locale: digitLocale, signed: true }));
+
+  return (
+    <section dir="rtl" className="space-y-3 ot-view-enter">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-base font-bold" style={{ color: 'var(--term-text)' }}>دیده‌بان تخصصی صندوق‌های سرمایه‌گذاری (ETF)</h2>
+          <p className="text-[11px] mt-0.5" style={{ color: 'var(--term-muted)' }}>
+            داده ۱۰۰٪ زنده از TSETMC با کش دائمی محلی · {fetchedAt ? `آخرین دریافت: ${formatFaDateTime(fetchedAt)}` : 'در حال دریافت…'}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={navLoading || loading}
+            onClick={() => void loadFunds({ enrichNav: true })}
+            className="ot-btn"
+            style={{ borderColor: 'var(--term-accent)', color: 'var(--term-accent)' }}
+          >
+            {navLoading ? 'در حال محاسبه NAV…' : 'دریافت NAV و حباب زنده'}
+          </button>
+          <button
+            type="button"
+            disabled={loading || navLoading}
+            onClick={() => void loadFunds({ force: true })}
+            className="ot-btn"
+          >
+            {loading ? 'در حال دریافت…' : 'تازه‌سازی زنده'}
+          </button>
+        </div>
+      </header>
+
+      <div className="ot-kpi-strip">
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">تعداد صندوق / پهنا</span>
+          <div className="text-xs font-numeric font-bold mt-0.5 flex items-center gap-2">
+            <span style={{ color: 'var(--term-text)' }}>{num(filtered.length)}</span>
+            <span style={{ color: 'var(--term-positive)' }}>{num(kpis.up)}▲</span>
+            <span style={{ color: 'var(--term-negative)' }}>{num(kpis.down)}▼</span>
+          </div>
+        </div>
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">ارزش معاملات (م.ت)</span>
+          <div className="text-xs font-numeric font-bold mt-0.5" style={{ color: 'var(--term-text)' }}>
+            <bdi dir="ltr">{num(kpis.totalVal / 1e10, 1)}</bdi>
+          </div>
+        </div>
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">خالص پول حقیقی (م.ت)</span>
+          <div className="text-xs font-numeric font-bold mt-0.5" style={{ color: kpis.netSum === null ? 'var(--term-muted)' : kpis.netSum >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+            <bdi dir="ltr">{kpis.netSum === null ? '—' : `${kpis.netSum >= 0 ? '+' : ''}${num(kpis.netSum / 1e10, 1)}`}</bdi>
+          </div>
+        </div>
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">میانگین حباب ({num(kpis.bubbleCount)} صندوق با NAV)</span>
+          <div className="text-xs font-numeric font-bold mt-0.5" style={{ color: kpis.avgBubble === null ? 'var(--term-muted)' : kpis.avgBubble > 2 ? 'var(--term-negative)' : 'var(--term-positive)' }}>
+            <bdi dir="ltr">{kpis.avgBubble === null ? '—' : `${kpis.avgBubble >= 0 ? '+' : ''}${kpis.avgBubble.toFixed(2)}%`}</bdi>
+          </div>
+        </div>
+      </div>
+
+      <div className="ot-panel space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="fw-chips">
+            {FUND_CATEGORIES.map((cat) => (
+              <button key={cat.id} type="button" aria-pressed={category === cat.id} onClick={() => setCategory(cat.id)}>
+                {cat.label} ({num(countsByCat[cat.id])})
+              </button>
+            ))}
+          </div>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="جست‌وجوی نماد یا نام صندوق…"
+            className="ot-input w-56"
+          />
+        </div>
+
+        {error && (
+          <div className="p-2.5 text-xs rounded-[4px] border" style={{ borderColor: 'rgba(239,68,68,0.4)', backgroundColor: 'rgba(239,68,68,0.08)', color: '#fca5a5' }}>
+            {error}
+          </div>
+        )}
+
+        <div className="overflow-x-auto max-h-[580px] border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
+          <table className="w-full text-right text-[11.5px] border-collapse">
+            <thead className="sticky top-0 z-10" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+              <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                <th className="py-2 px-2.5 font-semibold">نماد</th>
+                <th className="py-2 px-2.5 font-semibold">نام صندوق</th>
+                <th className="py-2 px-2.5 font-semibold">نوع</th>
+                <th className="py-2 px-2.5 font-semibold">پایانی</th>
+                <th className="py-2 px-2.5 font-semibold cursor-pointer hover:text-white" onClick={() => toggleSort('changePct')}>تغییر (%) {sortKey === 'changePct' ? (sortDir < 0 ? '▼' : '▲') : ''}</th>
+                <th className="py-2 px-2.5 font-semibold">NAV ابطال</th>
+                <th className="py-2 px-2.5 font-semibold cursor-pointer hover:text-white" onClick={() => toggleSort('bubblePct')}>حباب (%) {sortKey === 'bubblePct' ? (sortDir < 0 ? '▼' : '▲') : ''}</th>
+                <th className="py-2 px-2.5 font-semibold cursor-pointer hover:text-white" onClick={() => toggleSort('tradeValue')}>ارزش (م.ت) {sortKey === 'tradeValue' ? (sortDir < 0 ? '▼' : '▲') : ''}</th>
+                <th className="py-2 px-2.5 font-semibold cursor-pointer hover:text-white" onClick={() => toggleSort('netMoney')}>پول حقیقی (م.ت) {sortKey === 'netMoney' ? (sortDir < 0 ? '▼' : '▲') : ''}</th>
+                <th className="py-2 px-2.5 font-semibold cursor-pointer hover:text-white" onClick={() => toggleSort('power')}>قدرت خریدار {sortKey === 'power' ? (sortDir < 0 ? '▼' : '▲') : ''}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.length === 0 ? (
+                <tr><td colSpan={10} className="py-10 text-center text-xs" style={{ color: 'var(--term-muted)' }}>{loading ? 'در حال دریافت صندوق‌های زنده از TSETMC…' : 'صندوقی با این فیلتر یافت نشد.'}</td></tr>
+              ) : filtered.slice(0, 220).map((f) => (
+                <tr
+                  key={f.insCode}
+                  onClick={() => onOpenFund({ insCode: f.insCode, symbol: f.symbol, name: f.name, market: FUND_CAT_LABELS[f.category] })}
+                  className="border-b cursor-pointer transition-colors hover:bg-white/[0.04]"
+                  style={{ borderColor: 'var(--term-border)' }}
+                >
+                  <td className="py-1.5 px-2.5 font-bold whitespace-nowrap" style={{ color: 'var(--term-accent)' }}>{f.symbol}</td>
+                  <td className="py-1.5 px-2.5 max-w-[230px] truncate" style={{ color: 'var(--term-text)' }}>{f.name}</td>
+                  <td className="py-1.5 px-2.5 whitespace-nowrap" style={{ color: 'var(--term-muted)' }}>{FUND_CAT_LABELS[f.category]}</td>
+                  <td className="py-1.5 px-2.5 font-numeric tabular-nums"><bdi dir="ltr">{num(f.price, 0)}</bdi></td>
+                  <td className="py-1.5 px-2.5 font-numeric tabular-nums font-semibold" style={{ color: f.changePct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}><bdi dir="ltr">{pct(f.changePct)}</bdi></td>
+                  <td className="py-1.5 px-2.5 font-numeric tabular-nums"><bdi dir="ltr">{f.navPrice ? num(f.navPrice, 0) : '—'}</bdi></td>
+                  <td className="py-1.5 px-2.5 font-numeric tabular-nums font-semibold" style={{ color: f.bubblePct === null ? 'var(--term-muted)' : f.bubblePct > 3 ? 'var(--term-negative)' : f.bubblePct < -0.5 ? 'var(--term-positive)' : 'var(--term-text)' }}>
+                    <bdi dir="ltr">{f.bubblePct === null ? '—' : `${f.bubblePct >= 0 ? '+' : ''}${f.bubblePct.toFixed(2)}%`}</bdi>
+                  </td>
+                  <td className="py-1.5 px-2.5 font-numeric tabular-nums"><bdi dir="ltr">{num(f.tradeValue / 1e10, 1)}</bdi></td>
+                  <td className="py-1.5 px-2.5 font-numeric tabular-nums font-semibold" style={{ color: f.netMoney === null ? 'var(--term-muted)' : f.netMoney >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                    <bdi dir="ltr">{f.netMoney === null ? '—' : `${f.netMoney >= 0 ? '+' : ''}${num(f.netMoney / 1e10, 1)}`}</bdi>
+                  </td>
+                  <td className="py-1.5 px-2.5 font-numeric tabular-nums"><bdi dir="ltr">{f.power === null ? '—' : `${num(f.power, 2)}×`}</bdi></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  );
+};
+
+// ============ آپشن آرنا (Options Arena: Chain + Screener + Strategy Builder & Payoff Canvas) ============
+interface OptLegApi {
+  insCode: string; symbol: string; title: string; side: 'call' | 'put';
+  closePrice: number; lastPrice: number; bid: number; bidQty: number; ask: number; askQty: number;
+  volume: number; valueRial: number; openInterest: number;
+  moneyness: 'ITM' | 'ATM' | 'OTM' | 'UNKNOWN';
+  intrinsicValue: number; timeValue: number;
+  spreadPct: number | null; iv: number | null; delta: number | null; gamma: number | null;
+  theta: number | null; vega: number | null; leverage: number | null;
+}
+interface OptRowApi {
+  key: string; underlying: string; uaInsCode: string; spotPrice: number; strike: number;
+  endDate: string; remainedDays: number; contractSize: number;
+  call?: OptLegApi; put?: OptLegApi;
+}
+interface StrategyLeg {
+  id: string;
+  kind: 'call' | 'put' | 'stock';
+  direction: 'long' | 'short';
+  qty: number;
+  strike: number;
+  premium: number;
+  ivPct: number;
+  remainedDays: number;
+  contractSize: number;
+  label: string;
+}
+
+const optNormCdf = (x: number) => {
+  const s = x < 0 ? -1 : 1;
+  const z = Math.abs(x) / Math.SQRT2;
+  const t = 1 / (1 + 0.3275911 * z);
+  const erf = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-z * z);
+  return 0.5 * (1 + s * erf);
+};
+const optBsVal = (kind: 'call' | 'put', S: number, K: number, T: number, r: number, sigma: number) => {
+  if (T <= 0 || sigma <= 0 || S <= 0 || K <= 0) return Math.max(0, kind === 'call' ? S - K : K - S);
+  const d1 = (Math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (sigma * Math.sqrt(T));
+  const d2 = d1 - sigma * Math.sqrt(T);
+  return kind === 'call' ? S * optNormCdf(d1) - K * Math.exp(-r * T) * optNormCdf(d2) : K * Math.exp(-r * T) * optNormCdf(-d2) - S * optNormCdf(-d1);
+};
+
+const StrategyPayoffCanvas: React.FC<{ legs: StrategyLeg[]; spot: number; rfPct: number }> = ({ legs, spot, rfPct }) => {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = canvas.clientWidth || 720;
+    const H = canvas.clientHeight || 280;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#070b11';
+    ctx.fillRect(0, 0, W, H);
+
+    if (!legs.length || !(spot > 0)) {
+      ctx.fillStyle = '#94a6bc';
+      ctx.font = '12px Vazirmatn, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('حداقل یک موقعیت از زنجیره یا الگوهای آماده اضافه کنید.', W / 2, H / 2);
+      return;
+    }
+
+    const r = rfPct / 100;
+    const sMin = Math.max(1, spot * 0.6);
+    const sMax = spot * 1.4;
+    const steps = 160;
+    const expPts: Array<{ s: number; y: number }> = [];
+    const t0Pts: Array<{ s: number; y: number }> = [];
+    for (let i = 0; i <= steps; i++) {
+      const s = sMin + ((sMax - sMin) * i) / steps;
+      let yExp = 0;
+      let yT0 = 0;
+      for (const leg of legs) {
+        const sign = leg.direction === 'long' ? 1 : -1;
+        const mult = leg.qty * (leg.kind === 'stock' ? leg.contractSize : leg.contractSize);
+        if (leg.kind === 'stock') {
+          const pnl = sign * (s - leg.premium) * mult;
+          yExp += pnl;
+          yT0 += pnl;
+        } else {
+          const intr = Math.max(0, leg.kind === 'call' ? s - leg.strike : leg.strike - s);
+          yExp += sign * (intr - leg.premium) * mult;
+          const th = optBsVal(leg.kind, s, leg.strike, Math.max(leg.remainedDays, 1) / 365, r, Math.max(leg.ivPct, 10) / 100);
+          yT0 += sign * (th - leg.premium) * mult;
+        }
+      }
+      expPts.push({ s, y: yExp });
+      t0Pts.push({ s, y: yT0 });
+    }
+    const allY = [...expPts.map((p) => p.y), ...t0Pts.map((p) => p.y), 0];
+    const yLo = Math.min(...allY);
+    const yHi = Math.max(...allY);
+    const yPad = Math.max((yHi - yLo) * 0.14, 1);
+    const minY = yLo - yPad;
+    const maxY = yHi + yPad;
+    const padL = 62, padR = 16, padT = 18, padB = 28;
+    const xOf = (s: number) => padL + ((s - sMin) / (sMax - sMin)) * (W - padL - padR);
+    const yOf = (y: number) => padT + ((maxY - y) / (maxY - minY)) * (H - padT - padB);
+
+    // Zero line
+    const y0 = yOf(0);
+    ctx.strokeStyle = 'rgba(148,166,188,0.45)';
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padL, y0); ctx.lineTo(W - padR, y0); ctx.stroke();
+
+    // Spot vertical line
+    const xS = xOf(spot);
+    ctx.strokeStyle = 'rgba(56,189,248,0.45)';
+    ctx.beginPath(); ctx.moveTo(xS, padT); ctx.lineTo(xS, H - padB); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Expiration fill (green above 0, red below 0)
+    ctx.save();
+    ctx.beginPath(); ctx.rect(padL, padT, W - padL - padR, Math.max(0, y0 - padT)); ctx.clip();
+    ctx.fillStyle = 'rgba(16,185,129,0.18)';
+    ctx.beginPath(); ctx.moveTo(xOf(expPts[0].s), y0);
+    for (const p of expPts) ctx.lineTo(xOf(p.s), yOf(p.y));
+    ctx.lineTo(xOf(expPts[expPts.length - 1].s), y0); ctx.closePath(); ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(padL, y0, W - padL - padR, Math.max(0, H - padB - y0)); ctx.clip();
+    ctx.fillStyle = 'rgba(239,68,68,0.18)';
+    ctx.beginPath(); ctx.moveTo(xOf(expPts[0].s), y0);
+    for (const p of expPts) ctx.lineTo(xOf(p.s), yOf(p.y));
+    ctx.lineTo(xOf(expPts[expPts.length - 1].s), y0); ctx.closePath(); ctx.fill();
+    ctx.restore();
+
+    // Expiration curve
+    ctx.strokeStyle = '#10b981';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    expPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(xOf(p.s), yOf(p.y)) : ctx.lineTo(xOf(p.s), yOf(p.y))));
+    ctx.stroke();
+
+    // T+0 curve
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    t0Pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(xOf(p.s), yOf(p.y)) : ctx.lineTo(xOf(p.s), yOf(p.y))));
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Axes labels
+    ctx.fillStyle = '#94a6bc';
+    ctx.font = '10px IBM Plex Mono, monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${Math.round(maxY / 1e6)}M`, padL - 6, padT + 8);
+    ctx.fillText('0', padL - 6, y0 + 3);
+    ctx.fillText(`${Math.round(minY / 1e6)}M`, padL - 6, H - padB);
+    ctx.textAlign = 'center';
+    for (let k = 0; k <= 4; k++) {
+      const sv = sMin + ((sMax - sMin) * k) / 4;
+      ctx.fillText(`${Math.round(sv).toLocaleString('en-US')}`, xOf(sv), H - 10);
+    }
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText('Spot', xS, padT + 10);
+  }, [legs, spot, rfPct]);
+
+  return <canvas ref={ref} className="w-full h-[270px] rounded-[4px] border" style={{ borderColor: 'var(--term-border)' }} />;
+};
+
+const OptionsArenaView: React.FC<{ digitLocale: DigitLocale }> = ({ digitLocale }) => {
+  const [subTab, setSubTab] = useState<'chain' | 'screener' | 'strategy'>('chain');
+  const [flow, setFlow] = useState<'1' | '2'>('1');
+  const [selectedUa, setSelectedUa] = useState('');
+  const [selectedExpiry, setSelectedExpiry] = useState('');
+  const [rfPct, setRfPct] = useState<number>(30);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [underlyings, setUnderlyings] = useState<Array<{ underlying: string; uaInsCode: string; spotPrice: number; count: number; totalOi: number }>>([]);
+  const [chain, setChain] = useState<OptRowApi[]>([]);
+  const [summary, setSummary] = useState<{ maxPainStrike: number | null; putCallOiRatio: number | null; putCallVolumeRatio: number | null; totalCallOi: number; totalPutOi: number } | null>(null);
+  const [scrSide, setScrSide] = useState<'all' | 'call' | 'put'>('all');
+  const [scrMoneyness, setScrMoneyness] = useState<'all' | 'ITM' | 'ATM' | 'OTM'>('all');
+  const [scrMinVol, setScrMinVol] = useState(0);
+  const [strategyLegs, setStrategyLegs] = useState<StrategyLeg[]>([]);
+
+  const loadOptions = useCallback(async (force = false, symbolOverride?: string) => {
+    setLoading(true);
+    setError('');
+    try {
+      const qs = new URLSearchParams({ flow, rf: String(rfPct), maxContracts: '450' });
+      const sym = symbolOverride ?? selectedUa;
+      if (sym) qs.set('symbol', sym);
+      if (force) qs.set('force', '1');
+      const res = await trackedFetch(`/api/market/options?${qs.toString()}`, undefined, 'OPTIONS_ARENA');
+      const d = (await res.json()) as {
+        ok?: boolean; error?: string; riskFreeRatePct?: number;
+        underlyings?: Array<{ underlying: string; uaInsCode: string; spotPrice: number; count: number; totalOi: number }>;
+        chain?: OptRowApi[];
+        summary?: { maxPainStrike: number | null; putCallOiRatio: number | null; putCallVolumeRatio: number | null; totalCallOi: number; totalPutOi: number };
+      };
+      if (d.ok) {
+        if (Array.isArray(d.underlyings)) setUnderlyings(d.underlyings);
+        setChain(Array.isArray(d.chain) ? d.chain : []);
+        setSummary(d.summary ?? null);
+        if (typeof d.riskFreeRatePct === 'number' && !force && !selectedUa) setRfPct(d.riskFreeRatePct);
+        if (!selectedUa && d.underlyings?.[0]?.underlying) setSelectedUa(d.underlyings[0].underlying);
+      } else {
+        setError(d.error ?? 'دریافت زنجیره اختیار از TSETMC ناموفق بود.');
+      }
+    } catch {
+      setError('خطا در ارتباط با سرور برای دریافت زنجیره اختیار.');
+    } finally {
+      setLoading(false);
+    }
+  }, [flow, rfPct, selectedUa]);
+
+  useEffect(() => { void loadOptions(false); }, [flow]);
+
+  const expiries = useMemo(() => Array.from(new Set(chain.map((r) => r.endDate).filter(Boolean))).sort(), [chain]);
+  const visibleChain = useMemo(() => chain.filter((r) => (!selectedUa || r.underlying === selectedUa) && (!selectedExpiry || r.endDate === selectedExpiry)), [chain, selectedUa, selectedExpiry]);
+  const spotPrice = useMemo(() => visibleChain.find((r) => r.spotPrice > 0)?.spotPrice || underlyings.find((u) => u.underlying === selectedUa)?.spotPrice || 0, [visibleChain, underlyings, selectedUa]);
+  const num = (v: number | null | undefined, d = 0) => formatNumber(v ?? null, { decimals: d, locale: digitLocale });
+
+  const addLegFromOpt = (row: OptRowApi, side: 'call' | 'put', dir: 'long' | 'short') => {
+    const leg = side === 'call' ? row.call : row.put;
+    if (!leg) return;
+    const prem = leg.lastPrice > 0 ? leg.lastPrice : leg.closePrice > 0 ? leg.closePrice : (leg.bid + leg.ask) / 2;
+    setStrategyLegs((prev) => [...prev, {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: side, direction: dir, qty: 1, strike: row.strike, premium: prem || 1,
+      ivPct: leg.iv ?? 55, remainedDays: Math.max(row.remainedDays, 1),
+      contractSize: row.contractSize || 1000, label: leg.symbol || `${side.toUpperCase()} ${row.strike}`,
+    }]);
+    setSubTab('strategy');
+  };
+
+  const applyPreset = (preset: 'covered_call' | 'protective_put' | 'bull_call' | 'bear_put' | 'straddle' | 'strangle' | 'iron_condor') => {
+    const sorted = [...visibleChain].sort((a, b) => a.strike - b.strike);
+    if (!sorted.length || !(spotPrice > 0)) return;
+    const atmIdx = sorted.reduce((best, r, i) => (Math.abs(r.strike - spotPrice) < Math.abs(sorted[best].strike - spotPrice) ? i : best), 0);
+    const pick = (i: number) => sorted[Math.max(0, Math.min(sorted.length - 1, i))];
+    const premOf = (row: OptRowApi, side: 'call' | 'put') => {
+      const l = side === 'call' ? row.call : row.put;
+      return l ? (l.lastPrice > 0 ? l.lastPrice : l.closePrice > 0 ? l.closePrice : 100) : Math.max(50, Math.round(spotPrice * 0.05));
+    };
+    const mk = (kind: 'call' | 'put' | 'stock', direction: 'long' | 'short', row: OptRowApi, label: string): StrategyLeg => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind, direction, qty: 1, strike: row.strike,
+      premium: kind === 'stock' ? spotPrice : premOf(row, kind),
+      ivPct: (kind === 'call' ? row.call?.iv : row.put?.iv) ?? 55,
+      remainedDays: Math.max(row.remainedDays, 1), contractSize: row.contractSize || 1000, label,
+    });
+    const atm = pick(atmIdx);
+    const up1 = pick(atmIdx + 1);
+    const up2 = pick(atmIdx + 2);
+    const dn1 = pick(atmIdx - 1);
+    const dn2 = pick(atmIdx - 2);
+    if (preset === 'covered_call') setStrategyLegs([mk('stock', 'long', atm, selectedUa || 'سهم پایه'), mk('call', 'short', up1, up1.call?.symbol ?? 'Call OTM')]);
+    if (preset === 'protective_put') setStrategyLegs([mk('stock', 'long', atm, selectedUa || 'سهم پایه'), mk('put', 'long', dn1, dn1.put?.symbol ?? 'Put OTM')]);
+    if (preset === 'bull_call') setStrategyLegs([mk('call', 'long', atm, atm.call?.symbol ?? 'Call Long'), mk('call', 'short', up1, up1.call?.symbol ?? 'Call Short')]);
+    if (preset === 'bear_put') setStrategyLegs([mk('put', 'long', atm, atm.put?.symbol ?? 'Put Long'), mk('put', 'short', dn1, dn1.put?.symbol ?? 'Put Short')]);
+    if (preset === 'straddle') setStrategyLegs([mk('call', 'long', atm, atm.call?.symbol ?? 'Call ATM'), mk('put', 'long', atm, atm.put?.symbol ?? 'Put ATM')]);
+    if (preset === 'strangle') setStrategyLegs([mk('call', 'long', up1, up1.call?.symbol ?? 'Call OTM'), mk('put', 'long', dn1, dn1.put?.symbol ?? 'Put OTM')]);
+    if (preset === 'iron_condor') setStrategyLegs([mk('put', 'long', dn2, 'Long Put'), mk('put', 'short', dn1, 'Short Put'), mk('call', 'short', up1, 'Short Call'), mk('call', 'long', up2, 'Long Call')]);
+  };
+
+  const stratStats = useMemo(() => {
+    if (!strategyLegs.length || !(spotPrice > 0)) return null;
+    const sMin = Math.max(1, spotPrice * 0.5);
+    const sMax = spotPrice * 1.5;
+    const pts: Array<{ s: number; y: number }> = [];
+    for (let i = 0; i <= 200; i++) {
+      const s = sMin + ((sMax - sMin) * i) / 200;
+      let y = 0;
+      for (const l of strategyLegs) {
+        const sg = l.direction === 'long' ? 1 : -1;
+        y += l.kind === 'stock'
+          ? sg * (s - l.premium) * l.qty * l.contractSize
+          : sg * (Math.max(0, l.kind === 'call' ? s - l.strike : l.strike - s) - l.premium) * l.qty * l.contractSize;
+      }
+      pts.push({ s, y });
+    }
+    const maxP = Math.max(...pts.map((p) => p.y));
+    const minP = Math.min(...pts.map((p) => p.y));
+    const bes: number[] = [];
+    for (let i = 1; i < pts.length; i++) {
+      if ((pts[i - 1].y <= 0 && pts[i].y >= 0) || (pts[i - 1].y >= 0 && pts[i].y <= 0)) {
+        bes.push(Math.round((pts[i - 1].s + pts[i].s) / 2));
+      }
+    }
+    const netDelta = strategyLegs.reduce((a, l) => {
+      const sg = l.direction === 'long' ? 1 : -1;
+      if (l.kind === 'stock') return a + sg * l.qty;
+      const T = Math.max(l.remainedDays, 1) / 365;
+      const sig = Math.max(l.ivPct, 10) / 100;
+      const d1 = (Math.log(spotPrice / l.strike) + (rfPct / 100 + 0.5 * sig * sig) * T) / (sig * Math.sqrt(T));
+      return a + sg * l.qty * (l.kind === 'call' ? optNormCdf(d1) : optNormCdf(d1) - 1);
+    }, 0);
+    return { maxP, minP, bes, netDelta };
+  }, [strategyLegs, spotPrice, rfPct]);
+
+  const screenerRows = useMemo(() => {
+    const out: Array<{ row: OptRowApi; leg: OptLegApi }> = [];
+    for (const r of visibleChain) {
+      for (const side of ['call', 'put'] as const) {
+        const leg = side === 'call' ? r.call : r.put;
+        if (!leg) continue;
+        if (scrSide !== 'all' && side !== scrSide) continue;
+        if (scrMoneyness !== 'all' && leg.moneyness !== scrMoneyness) continue;
+        if (leg.volume < scrMinVol) continue;
+        out.push({ row: r, leg });
+      }
+    }
+    return out.sort((a, b) => b.leg.volume - a.leg.volume);
+  }, [visibleChain, scrSide, scrMoneyness, scrMinVol]);
+
+  return (
+    <section dir="rtl" className="space-y-3 ot-view-enter">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-base font-bold" style={{ color: 'var(--term-text)' }}>آپشن آرنا — اختیار معامله و استراتژی‌ساز</h2>
+          <p className="text-[11px] mt-0.5" style={{ color: 'var(--term-muted)' }}>زنجیره ۱۰۰٪ زنده TSETMC، یونانی‌های Black-Scholes، نوسان‌پذیری ضمنی (IV)، Max Pain و نمودار سود/زیان</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="fw-chips">
+            <button type="button" aria-pressed={flow === '1'} onClick={() => setFlow('1')}>بورس تهران</button>
+            <button type="button" aria-pressed={flow === '2'} onClick={() => setFlow('2')}>فرابورس</button>
+          </div>
+          <label className="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--term-muted)' }}>
+            <span>نرخ اخزا (%):</span>
+            <input
+              type="number"
+              min={5}
+              max={80}
+              step={0.5}
+              value={rfPct}
+              onChange={(e) => setRfPct(Math.max(5, Math.min(80, Number(e.target.value) || 30)))}
+              className="ot-input w-16 text-center font-numeric tabular-nums"
+            />
+          </label>
+          <button type="button" className="ot-btn" disabled={loading} onClick={() => void loadOptions(true)}>
+            {loading ? 'در حال دریافت…' : 'تازه‌سازی زنده'}
+          </button>
+        </div>
+      </header>
+
+      <div className="ot-kpi-strip">
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">دارایی پایه / قیمت اسپات</span>
+          <div className="text-xs font-bold mt-0.5 flex items-center gap-2">
+            <select
+              value={selectedUa}
+              onChange={(e) => { setSelectedUa(e.target.value); setSelectedExpiry(''); }}
+              className="ot-input py-0.5 text-xs"
+            >
+              <option value="">همه نمادها</option>
+              {underlyings.map((u) => <option key={u.underlying} value={u.underlying}>{u.underlying} ({num(u.count)})</option>)}
+            </select>
+            <bdi dir="ltr" className="font-numeric tabular-nums" style={{ color: 'var(--term-accent)' }}>{spotPrice > 0 ? num(spotPrice, 0) : '—'}</bdi>
+          </div>
+        </div>
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">نقطه Max Pain</span>
+          <div className="text-xs font-numeric font-bold mt-0.5" style={{ color: '#f59e0b' }}><bdi dir="ltr">{summary?.maxPainStrike ? num(summary.maxPainStrike, 0) : '—'}</bdi></div>
+        </div>
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">نسبت Put/Call (موقعیت باز)</span>
+          <div className="text-xs font-numeric font-bold mt-0.5" style={{ color: 'var(--term-text)' }}><bdi dir="ltr">{summary?.putCallOiRatio ?? '—'}</bdi></div>
+        </div>
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">موقعیت باز خرید / فروش</span>
+          <div className="text-xs font-numeric font-bold mt-0.5 flex items-center gap-2">
+            <span style={{ color: 'var(--term-positive)' }}><bdi dir="ltr">{num(summary?.totalCallOi ?? 0)}</bdi></span>
+            <span style={{ color: 'var(--term-muted)' }}>/</span>
+            <span style={{ color: 'var(--term-negative)' }}><bdi dir="ltr">{num(summary?.totalPutOi ?? 0)}</bdi></span>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="fw-chips">
+          <button type="button" aria-pressed={subTab === 'chain'} onClick={() => setSubTab('chain')}>زنجیره اختیار ({num(visibleChain.length)})</button>
+          <button type="button" aria-pressed={subTab === 'screener'} onClick={() => setSubTab('screener')}>دیده‌بان و غربالگر</button>
+          <button type="button" aria-pressed={subTab === 'strategy'} onClick={() => setSubTab('strategy')}>استراتژی‌ساز ({num(strategyLegs.length)} موقعیت)</button>
+        </div>
+        {expiries.length > 0 && (
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+            <button type="button" className="ot-btn text-[10.5px] py-0.5" style={!selectedExpiry ? { borderColor: 'var(--term-accent)', color: 'var(--term-accent)' } : undefined} onClick={() => setSelectedExpiry('')}>همه سررسیدها</button>
+            {expiries.slice(0, 6).map((ex) => (
+              <button key={ex} type="button" className="ot-btn text-[10.5px] py-0.5 font-numeric" style={selectedExpiry === ex ? { borderColor: 'var(--term-accent)', color: 'var(--term-accent)' } : undefined} onClick={() => setSelectedExpiry(ex)}>
+                <bdi dir="ltr">{ex}</bdi>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {error && <div className="p-2.5 text-xs rounded-[4px] border" style={{ borderColor: 'rgba(239,68,68,0.4)', backgroundColor: 'rgba(239,68,68,0.08)', color: '#fca5a5' }}>{error}</div>}
+
+      {subTab === 'chain' && (
+        <div className="ot-panel p-0 overflow-hidden">
+          <div className="overflow-x-auto max-h-[580px]">
+            <table className="w-full text-center text-[11px] border-collapse">
+              <thead className="sticky top-0 z-10" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                  <th colSpan={6} className="py-1.5 border-l text-emerald-400 font-bold" style={{ borderColor: 'var(--term-border)' }}>اختیار خرید (Call)</th>
+                  <th className="py-1.5 font-bold" style={{ color: 'var(--term-text)' }}>اعمال / سررسید</th>
+                  <th colSpan={6} className="py-1.5 border-r text-rose-400 font-bold" style={{ borderColor: 'var(--term-border)' }}>اختیار فروش (Put)</th>
+                </tr>
+                <tr className="border-b text-[10px]" style={{ borderColor: 'var(--term-border)' }}>
+                  <th className="py-1.5 px-1.5">+</th><th className="px-1.5">IV%</th><th className="px-1.5">Δ</th><th className="px-1.5">حجم</th><th className="px-1.5">OI</th><th className="px-1.5 border-l" style={{ borderColor: 'var(--term-border)' }}>آخرین</th>
+                  <th className="px-2">Strike</th>
+                  <th className="px-1.5 border-r" style={{ borderColor: 'var(--term-border)' }}>آخرین</th><th className="px-1.5">OI</th><th className="px-1.5">حجم</th><th className="px-1.5">Δ</th><th className="px-1.5">IV%</th><th className="px-1.5">+</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleChain.length === 0 ? (
+                  <tr><td colSpan={13} className="py-10 text-xs" style={{ color: 'var(--term-muted)' }}>{loading ? 'در حال دریافت زنجیره زنده…' : 'قراردادی موجود نیست.'}</td></tr>
+                ) : visibleChain.map((row) => {
+                  const callItm = row.call?.moneyness === 'ITM';
+                  const putItm = row.put?.moneyness === 'ITM';
+                  return (
+                    <tr key={row.key} className="border-b hover:bg-white/[0.03]" style={{ borderColor: 'var(--term-border)' }}>
+                      <td className="py-1 px-1" style={callItm ? { backgroundColor: 'rgba(16,185,129,0.08)' } : undefined}>
+                        {row.call && <button type="button" onClick={() => addLegFromOpt(row, 'call', 'long')} className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 font-bold">+</button>}
+                      </td>
+                      <td className="font-numeric tabular-nums" style={callItm ? { backgroundColor: 'rgba(16,185,129,0.08)' } : undefined}><bdi dir="ltr">{row.call?.iv ?? '—'}</bdi></td>
+                      <td className="font-numeric tabular-nums" style={callItm ? { backgroundColor: 'rgba(16,185,129,0.08)' } : undefined}><bdi dir="ltr">{row.call?.delta ?? '—'}</bdi></td>
+                      <td className="font-numeric tabular-nums" style={callItm ? { backgroundColor: 'rgba(16,185,129,0.08)' } : undefined}><bdi dir="ltr">{row.call ? num(row.call.volume) : '—'}</bdi></td>
+                      <td className="font-numeric tabular-nums" style={callItm ? { backgroundColor: 'rgba(16,185,129,0.08)' } : undefined}><bdi dir="ltr">{row.call ? num(row.call.openInterest) : '—'}</bdi></td>
+                      <td className="font-numeric tabular-nums font-bold border-l" style={{ borderColor: 'var(--term-border)', backgroundColor: callItm ? 'rgba(16,185,129,0.08)' : undefined, color: '#34d399' }}><bdi dir="ltr">{row.call ? num(row.call.lastPrice || row.call.closePrice) : '—'}</bdi></td>
+                      <td className="py-1 px-2 font-numeric tabular-nums font-bold" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-text)' }}>
+                        <div><bdi dir="ltr">{num(row.strike)}</bdi></div>
+                        <div className="text-[9.5px] font-normal" style={{ color: 'var(--term-muted)' }}>{row.remainedDays} روز</div>
+                      </td>
+                      <td className="font-numeric tabular-nums font-bold border-r" style={{ borderColor: 'var(--term-border)', backgroundColor: putItm ? 'rgba(239,68,68,0.08)' : undefined, color: '#fb7185' }}><bdi dir="ltr">{row.put ? num(row.put.lastPrice || row.put.closePrice) : '—'}</bdi></td>
+                      <td className="font-numeric tabular-nums" style={putItm ? { backgroundColor: 'rgba(239,68,68,0.08)' } : undefined}><bdi dir="ltr">{row.put ? num(row.put.openInterest) : '—'}</bdi></td>
+                      <td className="font-numeric tabular-nums" style={putItm ? { backgroundColor: 'rgba(239,68,68,0.08)' } : undefined}><bdi dir="ltr">{row.put ? num(row.put.volume) : '—'}</bdi></td>
+                      <td className="font-numeric tabular-nums" style={putItm ? { backgroundColor: 'rgba(239,68,68,0.08)' } : undefined}><bdi dir="ltr">{row.put?.delta ?? '—'}</bdi></td>
+                      <td className="font-numeric tabular-nums" style={putItm ? { backgroundColor: 'rgba(239,68,68,0.08)' } : undefined}><bdi dir="ltr">{row.put?.iv ?? '—'}</bdi></td>
+                      <td className="py-1 px-1" style={putItm ? { backgroundColor: 'rgba(239,68,68,0.08)' } : undefined}>
+                        {row.put && <button type="button" onClick={() => addLegFromOpt(row, 'put', 'long')} className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 font-bold">+</button>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'screener' && (
+        <div className="ot-panel space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select value={scrSide} onChange={(e) => setScrSide(e.target.value as 'all' | 'call' | 'put')} className="ot-input">
+              <option value="all">خرید و فروش</option><option value="call">فقط خرید (Call)</option><option value="put">فقط فروش (Put)</option>
+            </select>
+            <select value={scrMoneyness} onChange={(e) => setScrMoneyness(e.target.value as 'all' | 'ITM' | 'ATM' | 'OTM')} className="ot-input">
+              <option value="all">همه وضعیت‌ها</option><option value="ITM">ITM (در سود)</option><option value="ATM">ATM (سر‌به‌سر)</option><option value="OTM">OTM (در زیان)</option>
+            </select>
+            <label className="inline-flex items-center gap-1" style={{ color: 'var(--term-muted)' }}>
+              حداقل حجم:
+              <input type="number" min={0} step={100} value={scrMinVol} onChange={(e) => setScrMinVol(Math.max(0, Number(e.target.value) || 0))} className="ot-input w-24 font-numeric tabular-nums" />
+            </label>
+          </div>
+          <div className="overflow-x-auto max-h-[520px] border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
+            <table className="w-full text-right text-[11px] border-collapse">
+              <thead className="sticky top-0" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                  <th className="py-2 px-2">نماد</th><th className="px-2">نوع</th><th className="px-2">اعمال</th><th className="px-2">وضعیت</th>
+                  <th className="px-2">آخرین</th><th className="px-2">اسپرد %</th><th className="px-2">IV%</th><th className="px-2">Δ</th><th className="px-2">Θ</th><th className="px-2">اهرم</th><th className="px-2">حجم</th>
+                </tr>
+              </thead>
+              <tbody>
+                {screenerRows.slice(0, 120).map(({ row, leg }) => (
+                  <tr key={`${row.key}-${leg.side}`} className="border-b hover:bg-white/[0.03]" style={{ borderColor: 'var(--term-border)' }}>
+                    <td className="py-1.5 px-2 font-bold" style={{ color: leg.side === 'call' ? '#34d399' : '#fb7185' }}>{leg.symbol}</td>
+                    <td className="px-2">{leg.side === 'call' ? 'خرید' : 'فروش'}</td>
+                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{num(row.strike)}</bdi></td>
+                    <td className="px-2">{leg.moneyness}</td>
+                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{num(leg.lastPrice || leg.closePrice)}</bdi></td>
+                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{leg.spreadPct ?? '—'}</bdi></td>
+                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{leg.iv ?? '—'}</bdi></td>
+                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{leg.delta ?? '—'}</bdi></td>
+                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{leg.theta ?? '—'}</bdi></td>
+                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{leg.leverage ? `${leg.leverage}×` : '—'}</bdi></td>
+                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{num(leg.volume)}</bdi></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'strategy' && (
+        <div className="ot-panel space-y-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold ml-1" style={{ color: 'var(--term-muted)' }}>الگوهای آماده:</span>
+            {([
+              ['covered_call', 'Covered Call'],
+              ['protective_put', 'Protective Put'],
+              ['bull_call', 'Bull Call Spread'],
+              ['bear_put', 'Bear Put Spread'],
+              ['straddle', 'Long Straddle'],
+              ['strangle', 'Long Strangle'],
+              ['iron_condor', 'Iron Condor'],
+            ] as const).map(([id, label]) => (
+              <button key={id} type="button" className="ot-btn text-[10.5px] py-1" onClick={() => applyPreset(id)}>{label}</button>
+            ))}
+            {strategyLegs.length > 0 && (
+              <button type="button" className="ot-btn text-[10.5px] py-1" style={{ color: '#fb7185' }} onClick={() => setStrategyLegs([])}>پاک‌سازی سبد</button>
+            )}
+          </div>
+
+          <StrategyPayoffCanvas legs={strategyLegs} spot={spotPrice} rfPct={rfPct} />
+          <div className="flex items-center gap-4 text-[10.5px]" style={{ color: 'var(--term-muted)' }}>
+            <span><span className="inline-block w-3 h-0.5 bg-emerald-500 ml-1 align-middle" />سود/زیان سررسید</span>
+            <span><span className="inline-block w-3 h-0.5 bg-sky-400 ml-1 align-middle" />منحنی T+0 (Black-Scholes)</span>
+          </div>
+
+          {stratStats && (
+            <div className="ot-kpi-strip">
+              <div className="ot-kpi-cell"><span className="ot-kpi-label">بیشینه سود شبیه‌سازی</span><div className="text-xs font-numeric font-bold text-emerald-400"><bdi dir="ltr">{num(stratStats.maxP / 1e6, 2)} M</bdi></div></div>
+              <div className="ot-kpi-cell"><span className="ot-kpi-label">بیشینه زیان شبیه‌سازی</span><div className="text-xs font-numeric font-bold text-rose-400"><bdi dir="ltr">{num(stratStats.minP / 1e6, 2)} M</bdi></div></div>
+              <div className="ot-kpi-cell"><span className="ot-kpi-label">نقاط سربه‌سر</span><div className="text-xs font-numeric font-bold"><bdi dir="ltr">{stratStats.bes.length ? stratStats.bes.map((b) => num(b)).join(' / ') : '—'}</bdi></div></div>
+              <div className="ot-kpi-cell"><span className="ot-kpi-label">دلتای خالص سبد</span><div className="text-xs font-numeric font-bold" style={{ color: 'var(--term-accent)' }}><bdi dir="ltr">{stratStats.netDelta.toFixed(2)}</bdi></div></div>
+            </div>
+          )}
+
+          {strategyLegs.length > 0 && (
+            <div className="overflow-x-auto border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
+              <table className="w-full text-right text-[11px] border-collapse">
+                <thead style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                  <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                    <th className="py-1.5 px-2">برچسب</th><th className="px-2">نوع</th><th className="px-2">جهت</th><th className="px-2">تعداد</th><th className="px-2">اعمال</th><th className="px-2">پرمیوم / قیمت</th><th className="px-2">IV%</th><th className="px-2">حذف</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {strategyLegs.map((l) => (
+                    <tr key={l.id} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                      <td className="py-1.5 px-2 font-bold">{l.label}</td>
+                      <td className="px-2">{l.kind === 'stock' ? 'سهم' : l.kind === 'call' ? 'Call' : 'Put'}</td>
+                      <td className="px-2">
+                        <button type="button" className="px-1.5 py-0.5 rounded text-[10px] border" style={{ borderColor: 'var(--term-border)', color: l.direction === 'long' ? '#34d399' : '#fb7185' }} onClick={() => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, direction: x.direction === 'long' ? 'short' : 'long' } : x)))}>
+                          {l.direction === 'long' ? 'خرید (Long)' : 'فروش (Short)'}
+                        </button>
+                      </td>
+                      <td className="px-2"><input type="number" min={1} max={1000} value={l.qty} onChange={(e) => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, qty: Math.max(1, Number(e.target.value) || 1) } : x)))} className="ot-input w-16 py-0.5 font-numeric tabular-nums" /></td>
+                      <td className="px-2"><input type="number" min={1} value={l.strike} disabled={l.kind === 'stock'} onChange={(e) => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, strike: Math.max(1, Number(e.target.value) || 1) } : x)))} className="ot-input w-24 py-0.5 font-numeric tabular-nums disabled:opacity-40" /></td>
+                      <td className="px-2"><input type="number" min={1} value={l.premium} onChange={(e) => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, premium: Math.max(1, Number(e.target.value) || 1) } : x)))} className="ot-input w-24 py-0.5 font-numeric tabular-nums" /></td>
+                      <td className="px-2"><input type="number" min={5} max={400} value={l.ivPct} disabled={l.kind === 'stock'} onChange={(e) => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, ivPct: Math.max(5, Math.min(400, Number(e.target.value) || 50)) } : x)))} className="ot-input w-16 py-0.5 font-numeric tabular-nums disabled:opacity-40" /></td>
+                      <td className="px-2"><button type="button" onClick={() => setStrategyLegs((prev) => prev.filter((x) => x.id !== l.id))} className="text-rose-400 hover:text-rose-300">✕</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};
+
 const MarketCenter: React.FC<{
   stocks: StockProfile[]; activeSymbol: string; digitLocale: DigitLocale;
   onOpen: (row: MarketRow) => void; onSelect: (symbol: string) => void;
@@ -47800,7 +48671,7 @@ const MarketCenter: React.FC<{
     <div dir="rtl" className="space-y-3">
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
-          <h2 className="text-base font-bold" style={{ color: 'var(--term-text)' }}>بازار، صنایع و فیلترنویسی بورس تهران</h2>
+          <h2 className="text-base font-bold" style={{ color: 'var(--term-text)' }}>داشبورد، نقشه بازار و صنایع بورس تهران</h2>
           <p className="text-[11px] mt-0.5" style={{ color: 'var(--term-muted)' }}>{MARKET_TAB_HELP[tab]}</p>
         </div>
       </header>
@@ -47912,7 +48783,24 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
   const [savedLayouts, setSavedLayouts] = useState<SavedChartLayout[]>(() => loadJson<SavedChartLayout[]>('boursnegar_named_layouts_v1', []));
   const [newLayoutName, setNewLayoutName] = useState('');
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const [terminalMaximized, setTerminalMaximized] = useState(false);
+  const [maximizedPaneIdx, setMaximizedPaneIdx] = useState<number | null>(null);
   const layoutMenuRef = useRef<HTMLDivElement>(null);
+
+  // Vela-style keyboard shortcuts: Alt+Enter maximize terminal, Esc restore
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && e.key === 'Enter') {
+        e.preventDefault();
+        setTerminalMaximized((v) => !v);
+      } else if (e.key === 'Escape' && (maximizedPaneIdx !== null || terminalMaximized)) {
+        if (maximizedPaneIdx !== null) setMaximizedPaneIdx(null);
+        else setTerminalMaximized(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [maximizedPaneIdx, terminalMaximized]);
 
   const [sharedIndicatorSettings, setSharedIndicatorSettings] = useState<FullIndicatorSettings>(() => loadGlobalIndicatorSettings());
   const [sharedAllDrawings, setSharedAllDrawings] = useState<ChartDrawing[]>(() => loadJson<ChartDrawing[]>(STORAGE_DRAWINGS, []));
@@ -48258,7 +49146,7 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
       <TabBar label="بخش‌های نماد" value={pageTab} onChange={setPageTab}
         tabs={[['chart', 'چارت', CandlestickChart], ['flow', 'جریان پول و فروش', Activity], ['risk', 'ریسک', ShieldAlert], ['value', 'ارزش‌گذاری', Calculator]]} />
 
-      <div className="space-y-6" hidden={pageTab !== 'chart'}>
+      <div className={terminalMaximized ? 'fixed inset-0 z-[80] bg-[var(--term-bg)] p-2.5 overflow-auto space-y-2' : 'space-y-6'} hidden={pageTab !== 'chart'}>
       {/* Native Real-Data Hideable Ticker Tape + Multi-Chart Layout Toolbar */}
       <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-[var(--term-panel)] overflow-hidden">
         <div className="px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] border-b border-slate-200 dark:border-white/10">
@@ -48412,13 +49300,27 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
               </FloatingPortalMenu>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setTapeVisible((v) => !v)}
-            className="px-2 py-0.5 rounded border border-white/15 text-[var(--term-muted)] hover:text-white text-[10.5px]"
-          >
-            {tapeVisible ? 'مخفی‌کردن نوار قیمت' : 'نمایش نوار قیمت'}
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setTerminalMaximized((v) => !v)}
+              title="حالت تمام‌صفحه ترمینال چارت (Alt+Enter)"
+              className={`px-2 py-0.5 rounded border text-[10.5px] font-semibold transition-colors ${
+                terminalMaximized
+                  ? 'border-[var(--term-accent)] bg-[var(--term-accent)]/20 text-[var(--term-accent)]'
+                  : 'border-white/15 text-[var(--term-text)] hover:bg-white/10'
+              }`}
+            >
+              {terminalMaximized ? 'خروج از تمام‌صفحه (Esc)' : 'تمام‌صفحه (Alt+Enter)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTapeVisible((v) => !v)}
+              className="px-2 py-0.5 rounded border border-white/15 text-[var(--term-muted)] hover:text-white text-[10.5px]"
+            >
+              {tapeVisible ? 'مخفی‌کردن نوار قیمت' : 'نمایش نوار قیمت'}
+            </button>
+          </div>
         </div>
 
         {tapeVisible && tapeItems.length > 0 && (
@@ -48447,14 +49349,17 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
       {/* Single or Multi-Chart Terminal Grid (1 / 2V / 2H / 4) */}
       <div
         className={
-          layoutMode === '4'
-            ? 'grid grid-cols-1 xl:grid-cols-2 gap-3'
-            : layoutMode === '2V'
+          maximizedPaneIdx !== null
+            ? 'flex flex-col gap-3'
+            : layoutMode === '4'
               ? 'grid grid-cols-1 xl:grid-cols-2 gap-3'
-              : 'flex flex-col gap-3'
+              : layoutMode === '2V'
+                ? 'grid grid-cols-1 xl:grid-cols-2 gap-3'
+                : 'flex flex-col gap-3'
         }
       >
         {Array.from({ length: paneCount }, (_, paneIdx) => {
+          if (maximizedPaneIdx !== null && maximizedPaneIdx !== paneIdx) return null;
           const paneSym = syncSymbol || paneIdx === 0 ? stock.symbol : (paneSymbols[paneIdx] || availableStocks[paneIdx % availableStocks.length]?.symbol || stock.symbol);
           const paneStock = availableStocks.find((s) => s.symbol === paneSym) ?? stock;
           const paneEvents = adjustEventsBySymbol?.[paneStock.symbol] ?? adjustEvents;
@@ -48488,25 +49393,35 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
                       ))}
                     </div>
                   </div>
-                  {!syncSymbol && (
-                    <select
-                      value={paneStock.symbol}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setPaneSymbols((prev) => {
-                          const next = [...prev];
-                          next[paneIdx] = val;
-                          return next;
-                        });
-                      }}
-                      className="px-2 py-0.5 rounded bg-black/50 border border-white/15 text-[10.5px] text-white"
-                      style={{ borderColor: pGroup !== 'none' ? groupColorHex : undefined }}
+                  <div className="flex items-center gap-1.5">
+                    {!syncSymbol && (
+                      <select
+                        value={paneStock.symbol}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPaneSymbols((prev) => {
+                            const next = [...prev];
+                            next[paneIdx] = val;
+                            return next;
+                          });
+                        }}
+                        className="px-2 py-0.5 rounded bg-black/50 border border-white/15 text-[10.5px] text-white"
+                        style={{ borderColor: pGroup !== 'none' ? groupColorHex : undefined }}
+                      >
+                        {availableStocks.map((s) => (
+                          <option key={s.symbol} value={s.symbol}>{s.symbol} — {s.name}</option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setMaximizedPaneIdx((cur) => (cur === paneIdx ? null : paneIdx))}
+                      className="px-1.5 py-0.5 rounded border border-white/15 text-[10px] text-[var(--term-accent)] hover:bg-white/10"
+                      title={maximizedPaneIdx === paneIdx ? 'بازگشت به مولتی‌چارت' : 'بزرگ‌نمایی این پنل'}
                     >
-                      {availableStocks.map((s) => (
-                        <option key={s.symbol} value={s.symbol}>{s.symbol} — {s.name}</option>
-                      ))}
-                    </select>
-                  )}
+                      {maximizedPaneIdx === paneIdx ? 'بازگردانی' : 'بزرگ‌نمایی'}
+                    </button>
+                  </div>
                 </div>
               )}
               <OpenTickTerminal
@@ -56777,7 +57692,7 @@ function FePerspectiveStudio({
         group: s.sector || 'نامشخص',
         value: s.todayValueBillionRial,
         changePct: Number(((s.closePrice / s.prevClosePrice - 1) * 100).toFixed(2)),
-        valueLabel: `${s.todayValueBillionRial.toFixed(1)} B Rial`,
+        valueLabel: `${s.todayValueBillionRial.toFixed(1)} میلیارد ریال`,
       })),
     [allStocks],
   );
@@ -56799,7 +57714,7 @@ function FePerspectiveStudio({
         label: item,
         group: section,
         value: Number(v),
-        valueLabel: `${Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 })} B Rial`,
+        valueLabel: `${Number(v).toLocaleString('fa-IR', { maximumFractionDigits: 0 })} میلیارد ریال`,
       }));
   }, [stock.financials]);
 
@@ -57474,7 +58389,7 @@ function FundamentalResearchHub({
             <input
               type="text" value={metricQuery} onChange={(e) => setMetricQuery(e.target.value)}
               placeholder="جستجو در نام، فرمول یا شناسه (مثل ROIC, CCC, SGR)..."
-              className="px-2.5 py-1 border text-xs flex-1 min-w-[200px]"
+              className="ot-flex-input-safe px-2.5 py-1 border text-xs flex-1"
               style={feInputStyle}
             />
             <select value={metricCat} onChange={(e) => setMetricCat(e.target.value)} className="px-2 py-1 border text-xs cursor-pointer" style={feInputStyle}>
@@ -57680,7 +58595,7 @@ function FundamentalResearchHub({
                 <span className="text-[10px] opacity-70">افق سررسید بدهی (سال)</span>
                 <input type="text" dir="ltr" value={mertonYears} onChange={(e) => setMertonYears(e.target.value)} className="w-full px-2 py-1 border text-xs font-mono" style={feInputStyle} />
               </label>
-              <div className="border p-2 col-span-2 flex items-center justify-between gap-2" style={feSubCardStyle}>
+              <div className="ot-merton-summary border p-2 col-span-2 flex flex-wrap items-center justify-between gap-2" style={feSubCardStyle}>
                 <div>
                   <div className="text-[10px] opacity-60">مدل ساختاری مرتون (Distance to Default)</div>
                   <div className="text-sm font-bold" dir="ltr">
@@ -60117,6 +61032,8 @@ function App() {
               codal: 'کش کدال و صورت‌های مالی',
               indices: 'کش شاخص‌های بورس و فرابورس',
               market: 'کش نقشه بازار و تابلو',
+              funds: 'کش صندوق‌های سرمایه‌گذاری و NAV',
+              options: 'کش آپشن آرنا (اختیار معامله)',
               macro: 'کش کلان‌اقتصاد (دلار، طلا، اخزا)',
               all: 'تمام کش‌های محلی و سرور',
             };
@@ -60206,6 +61123,21 @@ function App() {
                 }
               }}
             />
+          ) : activeSection === 'funds' ? (
+            <FundsArenaView
+              digitLocale={digitLocale}
+              onOpenFund={(item) => {
+                const known = mergedStocks.find((x) => canonicalSymbolKey(x.symbol) === canonicalSymbolKey(item.symbol));
+                if (known) {
+                  setSelectedSymbol(known.symbol);
+                  setActiveSection('overview');
+                } else {
+                  void handleAddToWatchlist(item, { select: true });
+                }
+              }}
+            />
+          ) : activeSection === 'options' ? (
+            <OptionsArenaView digitLocale={digitLocale} />
           ) : !activeStock ? (
             <section dir="rtl" className="ot-inline-picker">
               <div className="space-y-1">
@@ -62387,8 +63319,10 @@ function marketDiskKeyPath(key: string): string {
   }
   return resolved;
 }
-function serverCacheScopeOfKey(key: string): 'tsetmc' | 'codal' | 'indices' | 'market' | 'macro' {
+function serverCacheScopeOfKey(key: string): 'tsetmc' | 'codal' | 'indices' | 'market' | 'funds' | 'options' | 'macro' {
   if (key.startsWith('indices:') || key.startsWith('benchmark:')) return 'indices';
+  if (key.startsWith('funds:')) return 'funds';
+  if (key.startsWith('options:')) return 'options';
   if (key.startsWith('board:')) return 'market';
   if (key.startsWith('macro:') || key.startsWith('akhza:')) return 'macro';
   if (key.startsWith('codal')) return 'codal';
@@ -62404,6 +63338,7 @@ function shouldPersistDiskCache(key: string): boolean {
     key.startsWith('benchmark:') ||
     key.startsWith('indices:') ||
     key.startsWith('board:') ||
+    key.startsWith('funds:') ||
     key.startsWith('macro:') ||
     key.startsWith('tsetmc_search:') ||
     key.startsWith('shareholders:') ||
@@ -63062,11 +63997,42 @@ async function createServer() {
   const TSE_SECTORS: Record<string, string> = {
     '01': 'زراعت', '10': 'زغال سنگ', '11': 'استخراج نفت و گاز', '13': 'کانه‌های فلزی', '14': 'سایر معادن', '17': 'منسوجات', '19': 'چرم', '20': 'چوب', '21': 'کاغذ', '22': 'انتشار و چاپ', '23': 'فرآورده‌های نفتی', '25': 'لاستیک و پلاستیک', '27': 'فلزات اساسی', '28': 'محصولات فلزی', '29': 'ماشین‌آلات', '31': 'دستگاه‌های برقی', '32': 'وسایل ارتباطی', '33': 'ابزار پزشکی', '34': 'خودرو', '35': 'سایر حمل‌ونقل', '36': 'مبلمان', '38': 'قند و شکر', '39': 'چندرشته‌ای صنعتی', '40': 'برق و گاز', '42': 'غذایی', '43': 'دارویی', '44': 'شیمیایی', '45': 'پیمانکاری صنعتی', '46': 'عمده‌فروشی', '47': 'خرده‌فروشی', '49': 'کاشی و سرامیک', '53': 'سیمان', '54': 'کانی غیرفلزی', '55': 'هتل و رستوران', '56': 'سرمایه‌گذاری', '57': 'بانک', '58': 'سایر واسطه‌گری مالی', '60': 'حمل‌ونقل', '61': 'حمل‌ونقل آبی', '64': 'مخابرات', '65': 'واسطه‌گری مالی', '66': 'بیمه', '67': 'فعالیت‌های کمکی مالی', '70': 'انبوه‌سازی', '72': 'رایانه', '73': 'اطلاعات و ارتباطات', '74': 'خدمات فنی و مهندسی', '90': 'هنر و سرگرمی',
   };
-  app.get('/api/market/board', async (_req, res) => {
-    const cached = getCached('market_board_v2');
+  const parseBestLimitsMap = (rawSection: string) => {
+    const out = new Map<string, {
+      bidPrice: number; bidQty: number; askPrice: number; askQty: number;
+      depthBuyValue: number; depthSellValue: number;
+    }>();
+    if (!rawSection) return out;
+    for (const line of rawSection.split(';')) {
+      const b = line.split(',');
+      if (b.length < 8) continue;
+      const ins = b[0].trim();
+      const rowNum = Number(b[1]);
+      const bQty = Number(b[3]) || 0;
+      const bPrice = Number(b[4]) || 0;
+      const sPrice = Number(b[5]) || 0;
+      const sQty = Number(b[6]) || 0;
+      const cur = out.get(ins) ?? { bidPrice: 0, bidQty: 0, askPrice: 0, askQty: 0, depthBuyValue: 0, depthSellValue: 0 };
+      if (bPrice > 0 && bQty > 0) cur.depthBuyValue += bPrice * bQty;
+      if (sPrice > 0 && sQty > 0) cur.depthSellValue += sPrice * sQty;
+      if (rowNum === 1) {
+        cur.bidPrice = bPrice;
+        cur.bidQty = bQty;
+        cur.askPrice = sPrice;
+        cur.askQty = sQty;
+      }
+      out.set(ins, cur);
+    }
+    return out;
+  };
+
+  app.get('/api/market/board', async (req, res) => {
+    const force = req.query.force === '1';
+    const cacheKey = 'board:market_board_v3';
+    const cached = !force ? getCached(cacheKey) : null;
     if (cached && cached.data && typeof cached.data === 'object') return void res.json(cached.data);
     const read = async (url: string) => {
-      const r = await fetchAllowlistedBuffer(url, 'https://old.tsetmc.com/', { maxRetries: 1 });
+      const r = await fetchAllowlistedBuffer(url, 'https://old.tsetmc.com/', { maxRetries: 1, bypassCache: force });
       return new TextDecoder('utf-8').decode(r.buffer);
     };
     const [watch, clients] = await Promise.allSettled([
@@ -63098,11 +64064,17 @@ async function createServer() {
             buyCountI: f ? Number(f[1]) : null, buyVolI: f ? Number(f[3]) : null, sellCountI: f ? Number(f[5]) : null, sellVolI: f ? Number(f[7]) : null,
           }];
         });
-        if (alt.length) return void res.json({ ok: true, rows: alt, fetchedAt: new Date().toISOString() });
+        if (alt.length) {
+          const altBody = { ok: true, rows: alt, fetchedAt: new Date().toISOString() };
+          setCached(cacheKey, altBody, 'cdn.tsetmc.com', 60_000);
+          return void res.json(altBody);
+        }
       } catch { /* پیام خطای زیر */ }
       return void res.status(502).json({ ok: false, error: 'دیده‌بان TSETMC در دسترس نیست. اتصال اینترنت، فایروال و VPN را بررسی کنید.' });
     }
-    const rows = (watch.value.split('@')[2] ?? '').split(';').flatMap((line) => {
+    const sections = watch.value.split('@');
+    const limits = parseBestLimitsMap(sections[3] ?? '');
+    const rows = (sections[2] ?? '').split(';').flatMap((line) => {
       const c = line.split(',');
       // فقط سهام: بورس، فرابورس و بازار پایه
       if (c.length < 23 || !['300', '303', '309', '313'].includes(c[22].trim())) return [];
@@ -63110,10 +64082,16 @@ async function createServer() {
       const prev = Number(c[13]);
       const eps = Number(c[14]);
       if (!(price > 0 && prev > 0)) return [];
-      const f = flows.get(c[0].trim());
+      const insCode = c[0].trim();
+      const f = flows.get(insCode);
+      const bl = limits.get(insCode);
       const code = c[18].trim().padStart(2, '0');
+      const tmax = Number(c[19]) || 0;
+      const tmin = Number(c[20]) || 0;
+      const buyQueueValue = bl && tmax > 0 && bl.bidPrice >= tmax * 0.999 ? bl.bidPrice * bl.bidQty : 0;
+      const sellQueueValue = bl && tmin > 0 && bl.askPrice > 0 && bl.askPrice <= tmin * 1.001 ? bl.askPrice * bl.askQty : 0;
       return [{
-        insCode: c[0].trim(),
+        insCode,
         symbol: normalizeBourseText(c[2]),
         name: normalizeBourseText(c[3]),
         sector: TSE_SECTORS[code] ?? `گروه ${code}`,
@@ -63123,16 +64101,197 @@ async function createServer() {
         changePct: (price / prev - 1) * 100,
         pe: eps > 0 ? price / eps : null,
         first: Number(c[5]) || 0, last: Number(c[7]) || 0, trades: Number(c[8]) || 0, volume: Number(c[9]) || 0,
-        low: Number(c[11]) || 0, high: Number(c[12]) || 0, baseVol: Number(c[15]) || 0, tmax: Number(c[19]) || 0, tmin: Number(c[20]) || 0,
+        low: Number(c[11]) || 0, high: Number(c[12]) || 0, baseVol: Number(c[15]) || 0, tmax, tmin,
         buyCountI: f ? Number(f[1]) : null,
         buyVolI: f ? Number(f[3]) : null,
         sellCountI: f ? Number(f[5]) : null,
         sellVolI: f ? Number(f[7]) : null,
+        bidPrice: bl?.bidPrice ?? 0,
+        bidQty: bl?.bidQty ?? 0,
+        askPrice: bl?.askPrice ?? 0,
+        askQty: bl?.askQty ?? 0,
+        depthBuyValue: bl?.depthBuyValue ?? 0,
+        depthSellValue: bl?.depthSellValue ?? 0,
+        buyQueueValue,
+        sellQueueValue,
       }];
     });
     if (!rows.length) return void res.status(502).json({ ok: false, error: 'پاسخ TSETMC سهمی نداشت.' });
     const body = { ok: true, rows, fetchedAt: new Date().toISOString() };
-    setCached('market_board_v2', body, 'old.tsetmc.com', 60_000);
+    setCached(cacheKey, body, 'old.tsetmc.com', 60_000);
+    res.json(body);
+  });
+
+  // ============ دیده‌بان تخصصی صندوق‌های سرمایه‌گذاری (سهامی، اهرمی، طلا، درآمد ثابت، شاخصی، مختلط) ============
+  type FundCategory = 'leveraged' | 'gold' | 'fixed' | 'index' | 'equity' | 'mixed';
+  const classifyFundCategory = (symbol: string, name: string): FundCategory => {
+    const txt = normalizeBourseText(`${symbol} ${name}`);
+    if (/(اهرم|موج|جهش|توان|شتاب|بیدار|نارنج|پیشران|ضمانت|دوگانه|اهرمی)/.test(txt)) return 'leveraged';
+    if (/(طلا|سکه|عیار|کهربا|گوهر|زرفام|مثقال|لوتوس طلا|زرین|ناب|آتش|تابش طلا|شمس|جواهر|ریتون)/.test(txt)) return 'gold';
+    if (/(درآمد ثابت|ثابت|کمان|افران|یاقوت|لبخند|کیان|آکورد|کمند|کارا|صایند|همای|صندوق.*نقد|اوراق|اعتماد|پارند|تسهیلات|آبان|مانا ثابت|ارمغان)/.test(txt)) return 'fixed';
+    if (/(شاخصی|شاخص|هم وزن|هم‌وزن|فیروزا|پالایش|دارا یکم|ETF شاخص|آسیا شاخص|سپهر شاخص)/.test(txt)) return 'index';
+    if (/(مختلط|بخشی|پتروشیمی|فلزات|خودرو|بانک|دارویی|سیمان|غذایی|فناوری)/.test(txt)) return 'mixed';
+    return 'equity';
+  };
+  const looksLikeFundInstrument = (subCode: string, symbol: string, name: string): boolean => {
+    if (['305', '306', '380', '311', '312'].includes(subCode)) return true;
+    const nm = normalizeBourseText(name);
+    const sym = normalizeBourseText(symbol);
+    if (/صندوق|س\.\s*سهامی|درآمد ثابت|اهرمی|پشتوانه طلا|سکه طلا|شاخصی/.test(nm)) return true;
+    if (/^(دارایکم|پالایش|اهرم|موج|شتاب|جهش|توان|عیار|کهربا|لوتوس|گوهر|زرفام|یاقوت|افران|کمان|کمند|کیان|لبخند|کارا|فیروزا|آگاس|آگاه|دارا|اطلس|سرو|نهال|بذر)$/.test(sym)) return true;
+    return false;
+  };
+
+  app.get('/api/market/funds', async (req, res) => {
+    const force = req.query.force === '1';
+    const enrichNav = req.query.enrichNav === '1';
+    const baseKey = 'funds:all_v1';
+    const navKey = 'funds:all_nav_v1';
+    const targetKey = enrichNav ? navKey : baseKey;
+    const cached = !force ? getCached(targetKey) : null;
+    if (cached && cached.data && typeof cached.data === 'object') {
+      return void res.json({ ...(cached.data as Record<string, unknown>), cached: true });
+    }
+    const read = async (url: string) => {
+      const r = await fetchAllowlistedBuffer(url, 'https://old.tsetmc.com/', { maxRetries: 1, bypassCache: force });
+      return new TextDecoder('utf-8').decode(r.buffer);
+    };
+    const [watch, clients] = await Promise.allSettled([
+      read('https://old.tsetmc.com/tsev2/data/MarketWatchInit.aspx?h=0&r=0'),
+      read('https://old.tsetmc.com/tsev2/data/ClientTypeAll.aspx'),
+    ]);
+    const flows = new Map<string, string[]>();
+    if (clients.status === 'fulfilled') {
+      for (const line of clients.value.split(';')) {
+        const c = line.split(',');
+        if (c.length >= 9) flows.set(c[0].trim(), c);
+      }
+    }
+    interface RawFundRow {
+      insCode: string; symbol: string; name: string; category: FundCategory; subCode: string;
+      price: number; last: number; prevClose: number; changePct: number; lastChangePct: number;
+      volume: number; tradeValue: number; trades: number; marketValue: number;
+      buyCountI: number | null; buyVolI: number | null; sellCountI: number | null; sellVolI: number | null;
+      netMoney: number | null; power: number | null;
+      navPrice: number | null; bubblePct: number | null;
+      bidPrice: number; bidQty: number; askPrice: number; askQty: number;
+      depthBuyValue: number; depthSellValue: number;
+    }
+    let rows: RawFundRow[] = [];
+    if (watch.status === 'fulfilled') {
+      const sections = watch.value.split('@');
+      const limits = parseBestLimitsMap(sections[3] ?? '');
+      rows = (sections[2] ?? '').split(';').flatMap((line) => {
+        const c = line.split(',');
+        if (c.length < 23) return [];
+        const subCode = c[22].trim();
+        const symbol = normalizeBourseText(c[2]);
+        const name = normalizeBourseText(c[3]);
+        if (!looksLikeFundInstrument(subCode, symbol, name)) return [];
+        if (/^(اخزا|اراد|سخاب|مرابحه|اجاره|تسه|گندم|زعفران|پسته|نقره)/.test(symbol) && !/صندوق/.test(name)) return [];
+        const price = Number(c[6]) || 0;
+        const last = Number(c[7]) || price;
+        const prevClose = Number(c[13]) || 0;
+        if (!(price > 0 && prevClose > 0)) return [];
+        const insCode = c[0].trim();
+        const f = flows.get(insCode);
+        const bl = limits.get(insCode);
+        const buyVolI = f ? Number(f[3]) : null;
+        const sellVolI = f ? Number(f[7]) : null;
+        const buyCountI = f ? Number(f[1]) : null;
+        const sellCountI = f ? Number(f[5]) : null;
+        const netMoney = buyVolI !== null && sellVolI !== null ? (buyVolI - sellVolI) * price : null;
+        const buyPer = buyVolI && buyCountI ? buyVolI / buyCountI : 0;
+        const sellPer = sellVolI && sellCountI ? sellVolI / sellCountI : 0;
+        const power = buyPer > 0 && sellPer > 0 ? buyPer / sellPer : null;
+        const cachedNav = getCached(`funds:nav:${insCode}`);
+        const navPrice = cachedNav && typeof (cachedNav.data as { nav?: number })?.nav === 'number'
+          ? (cachedNav.data as { nav: number }).nav
+          : null;
+        const refP = last > 0 ? last : price;
+        const bubblePct = navPrice && navPrice > 0 ? ((refP - navPrice) / navPrice) * 100 : null;
+        return [{
+          insCode, symbol, name, category: classifyFundCategory(symbol, name), subCode,
+          price, last, prevClose,
+          changePct: (price / prevClose - 1) * 100,
+          lastChangePct: (last / prevClose - 1) * 100,
+          volume: Number(c[9]) || 0,
+          tradeValue: Number(c[10]) || 0,
+          trades: Number(c[8]) || 0,
+          marketValue: (Number(c[21]) || 0) * price,
+          buyCountI, buyVolI, sellCountI, sellVolI,
+          netMoney, power, navPrice, bubblePct,
+          bidPrice: bl?.bidPrice ?? 0, bidQty: bl?.bidQty ?? 0,
+          askPrice: bl?.askPrice ?? 0, askQty: bl?.askQty ?? 0,
+          depthBuyValue: bl?.depthBuyValue ?? 0, depthSellValue: bl?.depthSellValue ?? 0,
+        }];
+      });
+    } else {
+      try {
+        const j = JSON.parse(await read('https://cdn.tsetmc.com/api/ClosingPrice/GetMarketWatch?market=0&industrialGroup=&paperTypes%5B0%5D=3&paperTypes%5B1%5D=5&showTraded=false&withBestLimits=false')) as { marketwatch?: Array<Record<string, unknown>> };
+        const n = (v: unknown) => Number(v) || 0;
+        rows = (j.marketwatch ?? []).flatMap((m) => {
+          const price = n(m.pcl), last = n(m.pdv) || price, prevClose = n(m.py);
+          if (!(price > 0 && prevClose > 0)) return [];
+          const insCode = String(m.insCode ?? '');
+          const symbol = normalizeBourseText(String(m.lva ?? ''));
+          const name = normalizeBourseText(String(m.lvc ?? ''));
+          const f = flows.get(insCode);
+          const buyVolI = f ? Number(f[3]) : null;
+          const sellVolI = f ? Number(f[7]) : null;
+          const buyCountI = f ? Number(f[1]) : null;
+          const sellCountI = f ? Number(f[5]) : null;
+          const netMoney = buyVolI !== null && sellVolI !== null ? (buyVolI - sellVolI) * price : null;
+          const buyPer = buyVolI && buyCountI ? buyVolI / buyCountI : 0;
+          const sellPer = sellVolI && sellCountI ? sellVolI / sellCountI : 0;
+          const power = buyPer > 0 && sellPer > 0 ? buyPer / sellPer : null;
+          return [{
+            insCode, symbol, name, category: classifyFundCategory(symbol, name), subCode: '305',
+            price, last, prevClose,
+            changePct: (price / prevClose - 1) * 100,
+            lastChangePct: (last / prevClose - 1) * 100,
+            volume: n(m.qtj), tradeValue: n(m.qtc), trades: n(m.ztt), marketValue: n(m.ztd) * price,
+            buyCountI, buyVolI, sellCountI, sellVolI, netMoney, power,
+            navPrice: null, bubblePct: null,
+            bidPrice: 0, bidQty: 0, askPrice: 0, askQty: 0, depthBuyValue: 0, depthSellValue: 0,
+          }];
+        });
+      } catch {
+        return void res.status(502).json({ ok: false, error: 'دریافت زنده فهرست صندوق‌ها از TSETMC ناموفق بود.', rows: [] });
+      }
+    }
+
+    rows.sort((a, b) => b.tradeValue - a.tradeValue);
+
+    if (enrichNav && rows.length > 0) {
+      const top = rows.slice(0, 36);
+      const batchSize = 6;
+      for (let i = 0; i < top.length; i += batchSize) {
+        const chunk = top.slice(i, i + batchSize);
+        await Promise.allSettled(chunk.map(async (item) => {
+          const nk = `funds:nav:${item.insCode}`;
+          if (!force && getCached(nk)) return;
+          try {
+            const { data } = await fetchAllowlistedJson(`https://cdn.tsetmc.com/api/Fund/GetETFByInsCode/${encodeURIComponent(item.insCode)}`, 'https://tsetmc.com/', 7_000);
+            const etf = (data && typeof data === 'object' ? (data as Record<string, unknown>).etf ?? data : {}) as Record<string, unknown>;
+            const nav = Number(etf.pRedTran ?? etf.nav ?? etf.pSubTran ?? 0);
+            if (nav > 0) {
+              setCached(nk, { nav, at: new Date().toISOString() }, 'cdn.tsetmc.com', 300_000);
+              item.navPrice = nav;
+              const refP = item.last > 0 ? item.last : item.price;
+              item.bubblePct = ((refP - nav) / nav) * 100;
+            }
+          } catch { /* ignore individual ETF NAV failures */ }
+        }));
+      }
+    }
+
+    if (!rows.length) {
+      return void res.status(502).json({ ok: false, error: 'پاسخ TSETMC صندوق فعالی نداشت.', rows: [] });
+    }
+    const body = { ok: true, rows, navEnriched: enrichNav, fetchedAt: new Date().toISOString() };
+    setCached(baseKey, body, 'old.tsetmc.com', 60_000);
+    if (enrichNav) setCached(navKey, body, 'old.tsetmc.com', 120_000);
     res.json(body);
   });
 
@@ -63528,22 +64687,32 @@ async function createServer() {
     return out;
   }
 
+  const marketDiskScopeOfFile = (file: string) => (
+    file.startsWith('indices_') || file.startsWith('benchmark_')
+      ? 'indices'
+      : file.startsWith('funds_')
+        ? 'funds'
+        : file.startsWith('options_')
+          ? 'options'
+          : file.startsWith('board_')
+            ? 'market'
+            : file.startsWith('macro_') || file.startsWith('akhza_')
+              ? 'macro'
+              : 'tsetmc'
+  );
+
   app.get('/api/cache/stats', (_req, res) => {
     const scopes: Record<string, { files: number; bytes: number }> = {
       tsetmc: { files: 0, bytes: 0 },
       codal: { files: 0, bytes: 0 },
       indices: { files: 0, bytes: 0 },
       market: { files: 0, bytes: 0 },
+      funds: { files: 0, bytes: 0 },
+      options: { files: 0, bytes: 0 },
       macro: { files: 0, bytes: 0 },
     };
     for (const f of listDirStats(MARKET_CACHE_DIR)) {
-      const sc = f.file.startsWith('indices_') || f.file.startsWith('benchmark_')
-        ? 'indices'
-        : f.file.startsWith('board_')
-          ? 'market'
-          : f.file.startsWith('macro_') || f.file.startsWith('akhza_')
-            ? 'macro'
-            : 'tsetmc';
+      const sc = marketDiskScopeOfFile(f.file);
       scopes[sc].files += 1;
       scopes[sc].bytes += f.bytes;
     }
@@ -63558,7 +64727,7 @@ async function createServer() {
 
   app.post('/api/cache/clear', (req, res) => {
     const rawScope = String(req.query.scope ?? req.body?.scope ?? 'all').toLowerCase();
-    const allowed = new Set(['tsetmc', 'codal', 'indices', 'market', 'macro', 'all']);
+    const allowed = new Set(['tsetmc', 'codal', 'indices', 'market', 'funds', 'options', 'macro', 'all']);
     const scope = allowed.has(rawScope) ? rawScope : 'all';
     let removed = 0;
     for (const k of [...cache.keys()]) {
@@ -63568,13 +64737,7 @@ async function createServer() {
       }
     }
     for (const f of listDirStats(MARKET_CACHE_DIR)) {
-      const sc = f.file.startsWith('indices_') || f.file.startsWith('benchmark_')
-        ? 'indices'
-        : f.file.startsWith('board_')
-          ? 'market'
-          : f.file.startsWith('macro_') || f.file.startsWith('akhza_')
-            ? 'macro'
-            : 'tsetmc';
+      const sc = marketDiskScopeOfFile(f.file);
       if (scope === 'all' || sc === scope) {
         try { fs.unlinkSync(f.full); removed += 1; } catch { /* ignore */ }
       }
@@ -65755,14 +66918,87 @@ async function createServer() {
     }
   });
 
-  // ============ New Endpoint: Option Chain & Max Pain Parser (iran-bourse-mcp) ============
+  // ============ New Endpoint: Option Chain, Greeks, IV & Max Pain (Options Arena) ============
+  const srvNormCdf = (x: number): number => {
+    const sign = x < 0 ? -1 : 1;
+    const z = Math.abs(x) / Math.SQRT2;
+    const t = 1 / (1 + 0.3275911 * z);
+    const erf = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-z * z);
+    return 0.5 * (1 + sign * erf);
+  };
+  const srvNormPdf = (x: number): number => Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
+  const srvBsPrice = (side: 'call' | 'put', S: number, K: number, T: number, r: number, sigma: number): number => {
+    if (T <= 0 || sigma <= 0 || S <= 0 || K <= 0) return Math.max(0, side === 'call' ? S - K : K - S);
+    const d1 = (Math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (sigma * Math.sqrt(T));
+    const d2 = d1 - sigma * Math.sqrt(T);
+    return side === 'call'
+      ? S * srvNormCdf(d1) - K * Math.exp(-r * T) * srvNormCdf(d2)
+      : K * Math.exp(-r * T) * srvNormCdf(-d2) - S * srvNormCdf(-d1);
+  };
+  const srvSolveIvAndGreeks = (
+    side: 'call' | 'put', S: number, K: number, remainedDays: number, r: number, marketPrice: number,
+  ) => {
+    if (!(S > 0 && K > 0 && remainedDays > 0 && marketPrice > 0)) {
+      return { iv: null, delta: null, gamma: null, theta: null, vega: null, leverage: null };
+    }
+    const T = Math.max(remainedDays, 0.5) / 365;
+    const intrinsic = Math.max(0, side === 'call' ? S - K : K - S);
+    let sigma: number | null = null;
+    if (marketPrice > intrinsic + 0.01) {
+      let lo = 0.02, hi = 4.0;
+      const pLo = srvBsPrice(side, S, K, T, r, lo);
+      const pHi = srvBsPrice(side, S, K, T, r, hi);
+      if (marketPrice >= pLo && marketPrice <= pHi) {
+        for (let iter = 0; iter < 36; iter++) {
+          const mid = 0.5 * (lo + hi);
+          const pm = srvBsPrice(side, S, K, T, r, mid);
+          if (Math.abs(pm - marketPrice) < 0.05) { lo = hi = mid; break; }
+          if (pm < marketPrice) lo = mid; else hi = mid;
+        }
+        sigma = 0.5 * (lo + hi);
+      }
+    }
+    const sigUse = sigma ?? 0.55;
+    const sqrtT = Math.sqrt(T);
+    const d1 = (Math.log(S / K) + (r + 0.5 * sigUse * sigUse) * T) / (sigUse * sqrtT);
+    const d2 = d1 - sigUse * sqrtT;
+    const pdf1 = srvNormPdf(d1);
+    const delta = side === 'call' ? srvNormCdf(d1) : srvNormCdf(d1) - 1;
+    const gamma = pdf1 / (S * sigUse * sqrtT);
+    const vega = (S * pdf1 * sqrtT) / 100; // per 1% vol move
+    const thetaAnnual = side === 'call'
+      ? -(S * pdf1 * sigUse) / (2 * sqrtT) - r * K * Math.exp(-r * T) * srvNormCdf(d2)
+      : -(S * pdf1 * sigUse) / (2 * sqrtT) + r * K * Math.exp(-r * T) * srvNormCdf(-d2);
+    const theta = thetaAnnual / 365;
+    const leverage = marketPrice > 0 ? Math.abs(delta) * (S / marketPrice) : null;
+    return {
+      iv: sigma !== null ? Math.round(sigma * 1000) / 10 : null,
+      delta: Math.round(delta * 1000) / 1000,
+      gamma: Math.round(gamma * 100000) / 100000,
+      theta: Math.round(theta * 10) / 10,
+      vega: Math.round(vega * 10) / 10,
+      leverage: leverage !== null && Number.isFinite(leverage) ? Math.round(leverage * 10) / 10 : null,
+    };
+  };
+
   app.get('/api/market/options', async (req, res) => {
+    const force = req.query.force === '1';
     const flowParam = typeof req.query.flow === 'string' && (req.query.flow === '1' || req.query.flow === '2') ? req.query.flow : '1';
     const rawSymbol = sanitizeTextQuery(req.query.symbol, 24);
     const rawInsCode = typeof req.query.insCode === 'string' ? req.query.insCode.trim() : '';
     const filterInsCode = isValidInsCode(rawInsCode) ? rawInsCode : '';
     const filterKey = rawSymbol ? normalizeBourseKey(rawSymbol) : '';
-    const maxContracts = Math.min(Math.max(Number(req.query.maxContracts) || 200, 10), 400);
+    const maxContracts = Math.min(Math.max(Number(req.query.maxContracts) || 350, 10), 600);
+    const rfQuery = Number(req.query.rf);
+    const riskFreeRatePct = Number.isFinite(rfQuery) && rfQuery > 0 && rfQuery < 100
+      ? rfQuery
+      : (lastAkhzaAvgYtmPct && lastAkhzaAvgYtmPct > 0 ? lastAkhzaAvgYtmPct : 30);
+    const rfDecimal = riskFreeRatePct / 100;
+    const cacheKey = `options:chain_v2:${flowParam}:${filterKey || filterInsCode || 'all'}:${Math.round(riskFreeRatePct * 10)}`;
+    const cached = !force ? getCached(cacheKey) : null;
+    if (cached && cached.data && typeof cached.data === 'object') {
+      return void res.json({ ...(cached.data as Record<string, unknown>), cached: true });
+    }
 
     try {
       const url = `https://cdn.tsetmc.com/api/Instrument/GetInstrumentOptionMarketWatch/${flowParam}`;
@@ -65793,6 +67029,13 @@ async function createServer() {
         moneyness: 'ITM' | 'ATM' | 'OTM' | 'UNKNOWN';
         intrinsicValue: number;
         timeValue: number;
+        spreadPct: number | null;
+        iv: number | null;
+        delta: number | null;
+        gamma: number | null;
+        theta: number | null;
+        vega: number | null;
+        leverage: number | null;
       }
       interface OptionChainRow {
         key: string;
@@ -65831,13 +67074,17 @@ async function createServer() {
         openInterest: number,
         spot: number,
         strike: number,
+        remainedDays: number,
       ): OptionLeg => {
-        const refPrice = lastPrice > 0 ? lastPrice : closePrice;
+        const mid = bid > 0 && ask > 0 && ask >= bid ? 0.5 * (bid + ask) : 0;
+        const refPrice = lastPrice > 0 ? lastPrice : closePrice > 0 ? closePrice : mid;
         const intrinsicValue =
           spot > 0 && strike > 0
             ? Math.max(0, side === 'call' ? spot - strike : strike - spot)
             : 0;
         const timeValue = refPrice > 0 ? Math.max(0, refPrice - intrinsicValue) : 0;
+        const spreadPct = bid > 0 && ask > 0 && ask >= bid ? Math.round(((ask - bid) / mid) * 1000) / 10 : null;
+        const greeks = srvSolveIvAndGreeks(side, spot, strike, remainedDays, rfDecimal, refPrice);
         parserMetrics.optionContractsParsed += 1;
         return {
           insCode,
@@ -65856,6 +67103,8 @@ async function createServer() {
           moneyness: classifyMoneyness(side, spot, strike),
           intrinsicValue: Math.round(intrinsicValue),
           timeValue: Math.round(timeValue),
+          spreadPct,
+          ...greeks,
         };
       };
 
@@ -65916,6 +67165,7 @@ async function createServer() {
               parseBourseNumber(item.op_C),
               spotPrice,
               strike,
+              remainedDays,
             );
           }
           if (item.insCode_P || item.lVal18AFC_P) {
@@ -65935,6 +67185,7 @@ async function createServer() {
               parseBourseNumber(item.op_P),
               spotPrice,
               strike,
+              remainedDays,
             );
           }
         } else {
@@ -65956,6 +67207,7 @@ async function createServer() {
             parseBourseNumber(item.oI ?? item.openInterest),
             spotPrice,
             strike,
+            remainedDays,
           );
           if (isPut) row.put = leg;
           else row.call = leg;
@@ -66005,10 +67257,11 @@ async function createServer() {
         detail: `${chain.length} ردیف زنجیره اختیار · P/C OI: ${totalCallOi > 0 ? (totalPutOi / totalCallOi).toFixed(2) : '—'} · MaxPain: ${maxPainStrike || '—'}`,
       });
 
-      res.json({
+      const payload = {
         ok: true,
         flow: flowParam,
         sourceHost,
+        riskFreeRatePct,
         fetchedAt: new Date().toISOString(),
         summary: {
           rowsCount: chain.length,
@@ -66023,7 +67276,9 @@ async function createServer() {
         },
         underlyings,
         chain,
-      });
+      };
+      setCached(cacheKey, payload, sourceHost, 60_000);
+      res.json(payload);
     } catch (err) {
       res.status(502).json({
         ok: false,
@@ -67471,7 +68726,265 @@ html.dark .dark\\:hover\\:bg-\\[var\\(--term-accent\\)\\]\\/10:hover{background-
 .ot-ssr-card{padding:14px;border-radius:3px;border:1px solid #232A35;background:#12161C}
 .ot-ssr-footer{margin-top:auto;padding-top:14px;border-top:1px solid #232A35;font-size:0.82rem;color:#8B949E}`;
 
-  const fullCss = `${css}\n${"/* ---- readability: clean Vazirmatn prose + IBM Plex Mono tabular numbers ---- */\nhtml { overflow-x: clip; }\nhtml body { font-family: 'Vazirmatn', 'Vazirmatn RD', Tahoma, system-ui, sans-serif; font-size: 14px; line-height: 1.72; letter-spacing: 0; overflow-x: clip; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }\nbutton, input, select, textarea, label, th, td, h1, h2, h3, h4, p, span, a { font-family: inherit; }\n.font-mono, .font-numeric, code, pre, textarea.font-mono, .ql-mono, .ql-table td.num, .ql-table th.num, .ql-kpi-val, .m3d-stat-val, .m3d-dupont-box strong, .m3d-num { font-family: 'IBM Plex Mono', 'Vazirmatn', ui-monospace, monospace !important; font-variant-numeric: tabular-nums; unicode-bidi: isolate; }\n.ql-table td.num, .ql-table th.num, .ql-formula, .m3d-field-inline .m3d-input { direction: ltr; }\n\n/* ---- dark mode contrast polish ---- */\nhtml.dark { --term-muted: #98ACC2; }\nhtml.dark .dark\\:text-\\[\\#4b6d7a\\], html.dark .dark\\:text-\\[\\#5c7f8c\\], html.dark .dark\\:text-\\[\\#6e93a0\\] { color: #94A8BE !important; }\nhtml.dark .dark\\:text-\\[\\#7da3b0\\] { color: #A6B9CE !important; }\nmain .opacity-60 { opacity: .88 !important; }\n\n/* ---- readable minimum font-size floor ---- */\n.text-\\[8\\.5px\\], .text-\\[9px\\], .text-\\[9\\.5px\\], .text-\\[10px\\], .text-\\[10\\.5px\\], .ql-kpi-label, .ql-table th, .ql-code, .ql-tag, .ql-formula, .m3d-badge, .m3d-stat-label, .m3d-field, .m3d-field-inline, .m3d-legend, .m3d-tooltip, .m3d-guide, .ot-kpi-label { font-size: 12px !important; line-height: 1.55 !important; }\n.text-\\[11px\\], .text-\\[11\\.5px\\], .text-\\[12px\\], .text-xs, .ql-table, .ql-foot, .ql-feed, .m3d-seg button, .m3d-icon-btn, .m3d-reset-btn, .m3d-pill-btn, .m3d-select, .m3d-input, .m3d-alert, .ot-btn, .ot-input, .ot-nav-page, .fw p, .fw summary { font-size: 13px !important; line-height: 1.6 !important; }\n.text-sm, .ot-nav-main { font-size: 13.5px !important; line-height: 1.62 !important; }\n.ql-table td { padding: 5px 8px !important; }\n.ql-table th { padding: 6px 8px !important; }\n.ql-kpi-val { font-size: 15.5px !important; }\n.m3d-stat-val { font-size: 16px !important; }\n\n/* ---- responsive tables & layout safety ---- */\nmain, main * { min-width: 0; }\nmain img, main canvas, main video, main svg { max-width: 100%; }\nmain .overflow-x-auto, .fw-table, .overflow-x-auto { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }\nmain table { display: table; width: 100%; border-collapse: collapse; }\nmain table th, main table td { vertical-align: middle; }\n@media (max-width: 1024px) {\n  main [class*=\"grid-cols-\"]:not([class*=\"grid-cols-1\"]):not([class*=\"grid-cols-2\"]) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }\n}\n@media (max-width: 767px) {\n  header { height: auto !important; min-height: 48px !important; max-height: none !important; }\n  .ot-tabs-bar, .ot-glass-tabs { max-height: none !important; overflow-x: auto; }\n  .ot-nav-primary, .ot-nav-pages, .ot-subtabs { -webkit-overflow-scrolling: touch; scrollbar-width: none; }\n  .ot-nav-main { min-height: 42px; padding: 0 12px; font-size: 13px !important; }\n  .ot-nav-page { min-height: 36px; padding: 0 11px; }\n  table { font-size: 12.5px !important; }\n  .m3d-canvas-wrap { height: 280px !important; min-height: 240px !important; }\n}\n@media (max-width: 600px) {\n  main [class*=\"grid-cols-\"] { grid-template-columns: minmax(0, 1fr) !important; }\n  main { padding-inline: 10px !important; }\n  input, select, textarea { font-size: 16px !important; }\n  button, select, .ot-btn { min-height: 36px; }\n  .fixed.inset-0.items-center.justify-center { padding: 8px; align-items: flex-end; }\n}\n@media (pointer: coarse) {\n  button, select, .ot-nav-page { min-height: 36px; }\n}\n\n/* ---- Perspective studio ---- */\n.psp-root { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }\n.psp-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--term-border); }\n.psp-tabs { display: flex; overflow-x: auto; max-width: 100%; }\n.psp-tabs button { padding: 10px 14px; font-size: 14px; white-space: nowrap; cursor: pointer; color: var(--term-muted); border-bottom: 2px solid transparent; }\n.psp-tabs button[aria-selected=\"true\"] { color: var(--term-text); font-weight: 700; border-bottom-color: var(--term-accent); }\n.psp-range { display: flex; gap: 8px; align-items: center; font-size: 13px; padding-bottom: 6px; }\n.psp-range select { background: #161a20; color: #e6edf3; border: 1px solid var(--term-border); padding: 4px 8px; }\n.psp-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); }\n.psp-card { border: 1px solid var(--term-border); background: #161a20; color: #e6edf3; min-width: 0; }\n.psp-wide { grid-column: 1 / -1; }\n.psp-card header { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px 0; }\n.psp-card h3 { font-size: 15px; font-weight: 700; margin: 0; }\n.psp-info { width: 28px; height: 28px; border: 1px solid #3a4452; border-radius: 50%; cursor: help; }\n.psp-note { font-size: 12.5px; color: #a8b3c1; padding: 2px 12px 8px; margin: 0; }\n.psp-stage { position: relative; height: clamp(320px, 55vh, 440px); }\n.psp-wide .psp-stage { height: clamp(360px, 65vh, 560px); }\n.psp-host, .psp-host > perspective-viewer { position: absolute; inset: 0; width: 100%; height: 100%; }\n.psp-host text, perspective-viewer text { stroke: none !important; paint-order: normal !important; }\n.psp-state { display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; min-height: 160px; padding: 16px; text-align: center; font-size: 13px; color: #a8b3c1; }\n.psp-over { position: absolute; inset: 0; background: #161a20; }\n.psp-over button { border: 1px solid var(--term-accent); padding: 6px 14px; cursor: pointer; }\n\n/* ---- Opaque sticky market table column (prevents bleed-through) ---- */\n.ot-market-table .ot-sticky-col { position: sticky; right: 0; background-color: var(--term-panel) !important; z-index: 2; box-shadow: -6px 0 12px -6px rgba(0,0,0,0.28); }\n.ot-market-table thead .ot-sticky-col { background-color: var(--term-elevated) !important; z-index: 4; }\n.ot-market-table tbody tr:hover .ot-sticky-col { background-color: var(--term-elevated) !important; }\n\n/* ---- Floating 5s Toast Popup (top-left, non-blocking) ---- */\n@keyframes otToastIn { from { opacity: 0; transform: translate3d(-18px, -14px, 0) scale(0.96); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }\n@keyframes otToastProgress { from { transform: scaleX(1); } to { transform: scaleX(0); } }\n.ot-toast { position: fixed; top: max(18px, env(safe-area-inset-top)); left: max(18px, env(safe-area-inset-left)); bottom: auto; z-index: 1200; width: min(390px, calc(100vw - 24px)); padding: 12px 14px 15px; border-radius: 10px; border: 1px solid var(--term-border); background: rgba(255,255,255,0.96); color: #0f172a; font-size: 13px; box-shadow: 0 18px 40px -12px rgba(2,6,23,0.32); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); overflow: hidden; animation: otToastIn 0.28s cubic-bezier(0.16,1,0.3,1) both; will-change: transform, opacity; }\nhtml.dark .ot-toast { background: rgba(11,17,24,0.94); color: #e2e8f0; border-color: rgba(148,163,184,0.24); box-shadow: 0 20px 44px -10px rgba(0,0,0,0.68); }\n.ot-toast-success { border-color: rgba(16,185,129,0.45) !important; }\n.ot-toast-warning { border-color: rgba(245,158,11,0.45) !important; }\n.ot-toast-info { border-color: rgba(56,189,248,0.45) !important; }\n.ot-toast-close { padding: 2px; border-radius: 6px; opacity: 0.65; cursor: pointer; flex-shrink: 0; transition: opacity 0.15s ease, transform 0.15s ease; }\n.ot-toast-close:hover { opacity: 1; transform: scale(1.08); }\n.ot-toast-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: currentColor; opacity: 0.35; transform-origin: right center; animation: otToastProgress 5s linear forwards; }\n.ot-toast-success .ot-toast-bar { background: #10b981; opacity: 0.85; }\n.ot-toast-warning .ot-toast-bar { background: #f59e0b; opacity: 0.85; }\n.ot-toast-info .ot-toast-bar { background: #38bdf8; opacity: 0.85; }\n.ot-toast-paused .ot-toast-bar { animation-play-state: paused; }\n\n/* ---- GPU-synced smooth animations & hardware containment ---- */\n@keyframes otViewEnter { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }\n.ot-view-enter { animation: otViewEnter 0.26s cubic-bezier(0.16,1,0.3,1) both; }\n.ot-tm-tile rect { transition: filter 0.18s cubic-bezier(0.16,1,0.3,1), stroke 0.18s ease, stroke-width 0.18s ease; }\n.ot-tm-tile:hover rect { filter: brightness(1.16); stroke: #f8fafc; stroke-width: 2.2; }\n.ot-panel, .ql-card, .psp-card { contain: layout style; transition: border-color 0.18s ease, transform 0.2s cubic-bezier(0.16,1,0.3,1); }\n.fw-table tbody tr { content-visibility: auto; contain-intrinsic-size: 42px; transition: background-color 0.14s ease; }\n.ot-btn, .fw-chips button, .psp-tabs button { transition: transform 0.14s cubic-bezier(0.16,1,0.3,1), background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease; }\n.ot-btn:active, .fw-chips button:active { transform: translate3d(0,0,0) scale(0.97); }\n@media (prefers-reduced-motion: reduce) { .ot-view-enter, .ot-toast, .ql-feed-track, .ot-toast-bar { animation: none !important; } .ot-tm-tile rect, .ot-btn, .fw-chips button { transition: none !important; } }\n"}`;
+  const responsiveOverrides = `
+/* === Full-App Precision Responsive Layer (320px -> 4K) === */
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root, .hg-shell { max-width: 100%; overflow-x: clip; }
+h1, h2, h3, h4, .ot-panel, .m3d-card, .ql-card, .psp-card { overflow-wrap: break-word; }
+
+/* Safe-area support & chrome */
+header { padding-top: env(safe-area-inset-top); }
+footer { padding-bottom: max(20px, env(safe-area-inset-bottom)) !important; }
+aside.fixed, .fixed.inset-0 > aside { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); max-width: calc(100vw - 24px); }
+
+/* Responsive flex input/search wrappers (no horizontal blowouts) */
+.ot-flex-input-safe { min-width: 0 !important; flex: 1 1 200px; max-width: 100%; }
+@media (max-width: 639px) {
+  .ot-flex-input-safe { flex: 1 1 100% !important; width: 100% !important; min-width: 0 !important; }
+}
+
+/* KPI Strip: razor-sharp 1px grid dividers at ANY column count */
+.ot-kpi-strip {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)) !important;
+  gap: 1px !important;
+  background-color: var(--term-border) !important;
+  border: 1px solid var(--term-border) !important;
+  overflow: hidden;
+}
+.ot-kpi-cell {
+  background-color: var(--term-panel) !important;
+  border-left: 0 !important;
+  border-top: 0 !important;
+  min-width: 0 !important;
+}
+.ot-kpi-label {
+  white-space: normal !important;
+  line-height: 1.4 !important;
+}
+@media (max-width: 480px) {
+  .ot-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .ot-kpi-strip > .ot-kpi-cell:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+@media (max-width: 340px) {
+  .ot-kpi-strip { grid-template-columns: minmax(0, 1fr) !important; }
+}
+
+/* Navigation & ALL tab bars: smooth horizontal swipe with snap */
+.ot-nav-primary, .ot-nav-pages, .ot-subtabs, .ot-tablist, [role="tablist"], .psp-tabs {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+.ot-nav-primary::-webkit-scrollbar, .ot-nav-pages::-webkit-scrollbar, .ot-subtabs::-webkit-scrollbar, .ot-tablist::-webkit-scrollbar, [role="tablist"]::-webkit-scrollbar, .psp-tabs::-webkit-scrollbar {
+  display: none;
+}
+.ot-nav-main, .ot-nav-page, .ot-tablist button, [role="tablist"] button, .psp-tabs button {
+  scroll-snap-align: start;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.ot-nav-secondary { min-width: 0; max-width: 100%; }
+.ot-nav-secondary > button, .ot-nav-secondary > span { flex-shrink: 0; }
+
+/* QuantLab responsive cards, KPI strip & tables */
+.ql-kpi-strip > *:last-child { min-width: 0; }
+@media (max-width: 1100px) {
+  .ql-kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+  .ql-kpi-strip > :nth-child(7) { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) {
+  .ql-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .ql-kpi-strip > :nth-child(7) { grid-column: 1 / -1; }
+  .ql-card-head, .ql-foot { flex-wrap: wrap !important; row-gap: 4px; }
+  .ql-left { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .ql-feed-badge { padding: 0 8px !important; font-size: 11px !important; }
+  .ql-kpi-val { font-size: 14px !important; }
+}
+@media (max-width: 340px) {
+  .ql-kpi-strip { grid-template-columns: minmax(0, 1fr) !important; }
+}
+
+/* Models 3D responsive controls & DuPont boxes */
+.m3d-toolbar > *, .m3d-card-head > * { min-width: 0; }
+.m3d-seg { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.m3d-seg::-webkit-scrollbar { display: none; }
+.m3d-dupont-box { flex: 1 1 120px; min-width: 0 !important; }
+@media (max-width: 560px) {
+  .m3d-toolbar { padding: 10px !important; gap: 8px !important; }
+  .m3d-card { padding: 10px !important; }
+  .m3d-field-inline { flex-wrap: wrap; white-space: normal !important; }
+  .m3d-field-inline .m3d-input { width: 100% !important; max-width: 100% !important; }
+  .m3d-legend { flex-wrap: wrap; gap: 6px; }
+  .m3d-legend-bar { min-width: 80px; }
+  .m3d-canvas-wrap { height: clamp(230px, 52vw, 300px) !important; min-height: 220px !important; }
+  .m3d-tooltip { max-width: calc(100% - 16px) !important; }
+  .m3d-provenance-strip { padding: 7px 10px; font-size: 11px; }
+}
+
+/* Perspective Studio responsive heights */
+@media (max-width: 640px) {
+  .psp-bar { gap: 6px; }
+  .psp-range { flex-wrap: wrap; width: 100%; justify-content: space-between; }
+  .psp-stage { height: clamp(260px, 48vh, 380px) !important; }
+  .psp-wide .psp-stage { height: clamp(280px, 54vh, 460px) !important; }
+  .psp-tabs button { padding: 8px 11px; font-size: 12.5px; }
+}
+
+/* Horizontal bar row in Report/Research stacks cleanly on phones */
+@media (max-width: 520px) {
+  .ot-hbar-row { grid-template-columns: minmax(0, 1fr) !important; gap: 4px !important; }
+}
+
+/* Prevent col-span children from forcing implicit extra columns on collapsed grids */
+@media (max-width: 1279px) {
+  main [class*="grid-cols-1"][class*="xl:grid-cols-12"] > [class*="xl:col-span-"] { grid-column: 1 / -1 !important; }
+}
+@media (max-width: 1024px) {
+  main .ot-dcf-years { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+  main .m3d-quality-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}
+@media (max-width: 1023px) {
+  main [class*="grid-cols-1"][class*="lg:grid-cols-"] > [class*="lg:col-span-"] { grid-column: 1 / -1 !important; }
+}
+@media (max-width: 600px) {
+  main .ot-dcf-years { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+  main .m3d-quality-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  main [class*="grid-cols-"]:not(.ot-keep-cols):not(.ot-kpi-strip):not(.ql-kpi-strip):not(.m3d-quality-grid):not(.ot-dcf-years) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  main [class*="grid-cols-"]:not(.ot-keep-cols):not(.ot-kpi-strip):not(.ql-kpi-strip):not(.m3d-quality-grid):not(.ot-dcf-years) > [class*="col-span-"] {
+    grid-column: span 1 / span 1 !important;
+  }
+  main .ot-merton-summary { grid-column: 1 / -1 !important; }
+  main .ot-panel { padding: 10px 11px !important; }
+  main .p-6 { padding: 14px !important; }
+  main .p-5 { padding: 12px !important; }
+  main .p-8 { padding: 16px !important; }
+}
+
+/* OrderBook / DOM & Footprint stay legible side-by-side on phones */
+.ot-keep-cols { min-width: 0; }
+@media (max-width: 480px) {
+  .ot-keep-cols { font-size: 10.5px !important; }
+}
+
+/* Header Settings popover becomes edge-to-edge mobile sheet on narrow phones */
+@media (max-width: 639px) {
+  header { padding-inline: 8px !important; gap: 6px !important; }
+  .ot-header-popover {
+    position: fixed !important;
+    top: calc(48px + env(safe-area-inset-top)) !important;
+    left: 8px !important;
+    right: 8px !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+    overflow-y: auto !important;
+    z-index: 60 !important;
+  }
+}
+
+/* Tables: smooth touch scroll + opaque sticky first column capped cleanly on mobile */
+.overflow-x-auto, .fw-table {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.fw-table thead th:first-child { z-index: 4 !important; background-color: var(--term-elevated) !important; }
+@media (max-width: 767px) {
+  .overflow-x-auto > table th:first-child,
+  .overflow-x-auto > table td:first-child,
+  .fw-table table th:first-child,
+  .fw-table table td:first-child {
+    position: sticky;
+    right: 0;
+    max-width: 44vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .overflow-x-auto > table th:first-child,
+  .fw-table table th:first-child {
+    z-index: 4 !important;
+    background-color: var(--term-elevated) !important;
+  }
+  .overflow-x-auto > table td:first-child,
+  .fw-table table td:first-child {
+    z-index: 2 !important;
+    background-color: var(--term-panel) !important;
+  }
+  .overflow-x-auto > table tbody tr:hover td:first-child,
+  .fw-table table tbody tr:hover td:first-child {
+    background-color: var(--term-elevated) !important;
+  }
+  [dir="ltr"] .overflow-x-auto > table th:first-child,
+  [dir="ltr"] .overflow-x-auto > table td:first-child,
+  [dir="ltr"] .fw-table table th:first-child,
+  [dir="ltr"] .fw-table table td:first-child {
+    right: auto;
+    left: 0;
+  }
+  .ot-market-table th, .ot-market-table td, .fw td, .fw th { padding-inline: 8px !important; }
+}
+
+/* Clamp floating w-64 popovers within mobile viewport */
+@media (max-width: 639px) {
+  .w-64.shadow-2xl, .w-80.shadow-2xl { max-width: calc(100vw - 16px) !important; }
+}
+
+/* Modals / Dialogs: clean mobile bottom sheets with safe-area padding */
+@media (max-width: 767px) {
+  .fixed.inset-0.flex.items-center.justify-center {
+    padding: 8px !important;
+    padding-bottom: max(8px, env(safe-area-inset-bottom)) !important;
+    align-items: flex-end !important;
+  }
+  .fixed.inset-0.flex.items-center.justify-center > div,
+  .fixed.inset-0.flex.items-start.justify-center > div {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+  }
+  .fixed.inset-0.flex.items-start.justify-center {
+    padding: 8px !important;
+    padding-top: max(12px, env(safe-area-inset-top)) !important;
+  }
+}
+
+/* Filter chips & buttons wrap neatly without clipping */
+.fw-chips { max-width: 100%; }
+@media (max-width: 639px) {
+  .fw-chips button { flex: 0 1 auto; }
+  .ot-toast {
+    top: max(10px, env(safe-area-inset-top)) !important;
+    left: 10px !important;
+    right: 10px !important;
+    width: auto !important;
+  }
+  .ot-inline-picker { margin: 12px auto !important; padding: 14px !important; }
+}
+
+/* Recharts containers never clip or overflow their flex/grid parent */
+.recharts-wrapper, .recharts-responsive-container { max-width: 100% !important; min-width: 0 !important; }
+
+/* Extra-small phones (<= 380px) gentle typography balance inside dense data widgets */
+@media (max-width: 380px) {
+  main { padding-inline: 8px !important; }
+  main .ot-dcf-years { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  table, .fw table { font-size: 11.5px !important; }
+  .ot-nav-main { padding: 0 9px !important; font-size: 12px !important; gap: 5px !important; }
+  .ot-nav-page { padding: 0 9px !important; font-size: 11.5px !important; }
+  .ot-kpi-cell { padding: 7px 9px !important; }
+  .ot-kpi-label { font-size: 11px !important; }
+}
+`;
+  const fullCss = `${css}\n${"/* ---- readability: clean Vazirmatn prose + IBM Plex Mono tabular numbers ---- */\nhtml { overflow-x: clip; }\nhtml body { font-family: 'Vazirmatn', 'Vazirmatn RD', Tahoma, system-ui, sans-serif; font-size: 14px; line-height: 1.72; letter-spacing: 0; overflow-x: clip; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }\nbutton, input, select, textarea, label, th, td, h1, h2, h3, h4, p, span, a { font-family: inherit; }\n.font-mono, .font-numeric, code, pre, textarea.font-mono, .ql-mono, .ql-table td.num, .ql-table th.num, .ql-kpi-val, .m3d-stat-val, .m3d-dupont-box strong, .m3d-num { font-family: 'IBM Plex Mono', 'Vazirmatn', ui-monospace, monospace !important; font-variant-numeric: tabular-nums; unicode-bidi: isolate; }\n.ql-table td.num, .ql-table th.num, .ql-formula, .m3d-field-inline .m3d-input { direction: ltr; }\n\n/* ---- dark mode contrast polish ---- */\nhtml.dark { --term-muted: #98ACC2; }\nhtml.dark .dark\\:text-\\[\\#4b6d7a\\], html.dark .dark\\:text-\\[\\#5c7f8c\\], html.dark .dark\\:text-\\[\\#6e93a0\\] { color: #94A8BE !important; }\nhtml.dark .dark\\:text-\\[\\#7da3b0\\] { color: #A6B9CE !important; }\nmain .opacity-60 { opacity: .88 !important; }\n\n/* ---- readable minimum font-size floor ---- */\n.text-\\[8\\.5px\\], .text-\\[9px\\], .text-\\[9\\.5px\\], .text-\\[10px\\], .text-\\[10\\.5px\\], .ql-kpi-label, .ql-table th, .ql-code, .ql-tag, .ql-formula, .m3d-badge, .m3d-stat-label, .m3d-field, .m3d-field-inline, .m3d-legend, .m3d-tooltip, .m3d-guide, .ot-kpi-label { font-size: 12px !important; line-height: 1.55 !important; }\n.text-\\[11px\\], .text-\\[11\\.5px\\], .text-\\[12px\\], .text-xs, .ql-table, .ql-foot, .ql-feed, .m3d-seg button, .m3d-icon-btn, .m3d-reset-btn, .m3d-pill-btn, .m3d-select, .m3d-input, .m3d-alert, .ot-btn, .ot-input, .ot-nav-page, .fw p, .fw summary { font-size: 13px !important; line-height: 1.6 !important; }\n.text-sm, .ot-nav-main { font-size: 13.5px !important; line-height: 1.62 !important; }\n.ql-table td { padding: 5px 8px !important; }\n.ql-table th { padding: 6px 8px !important; }\n.ql-kpi-val { font-size: 15.5px !important; }\n.m3d-stat-val { font-size: 16px !important; }\n\n/* ---- responsive tables & layout safety ---- */\nmain, main * { min-width: 0; }\nmain img, main canvas, main video, main svg { max-width: 100%; }\nmain .overflow-x-auto, .fw-table, .overflow-x-auto { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }\nmain table { display: table; width: 100%; border-collapse: collapse; }\nmain table th, main table td { vertical-align: middle; }\n@media (max-width: 1024px) {\n  main [class*=\"grid-cols-\"]:not([class*=\"grid-cols-1\"]):not([class*=\"grid-cols-2\"]):not(.ot-keep-cols):not(.ot-kpi-strip):not(.ql-kpi-strip) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }\n}\n@media (max-width: 767px) {\n  header { height: auto !important; min-height: 48px !important; max-height: none !important; }\n  .ot-tabs-bar, .ot-glass-tabs { max-height: none !important; overflow-x: auto; }\n  .ot-nav-primary, .ot-nav-pages, .ot-subtabs { -webkit-overflow-scrolling: touch; scrollbar-width: none; }\n  .ot-nav-main { min-height: 42px; padding: 0 12px; font-size: 13px !important; }\n  .ot-nav-page { min-height: 36px; padding: 0 11px; }\n  table { font-size: 12.5px !important; }\n  .m3d-canvas-wrap { height: 280px !important; min-height: 240px !important; }\n}\n@media (max-width: 600px) {\n  main { padding-inline: 10px !important; }\n  input, select, textarea { font-size: 16px !important; }\n  button, select, .ot-btn { min-height: 36px; }\n  .fixed.inset-0.items-center.justify-center { padding: 8px; align-items: flex-end; }\n}\n@media (pointer: coarse) {\n  button, select, .ot-nav-page { min-height: 36px; }\n}\n\n/* ---- Perspective studio ---- */\n.psp-root { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }\n.psp-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--term-border); }\n.psp-tabs { display: flex; overflow-x: auto; max-width: 100%; }\n.psp-tabs button { padding: 10px 14px; font-size: 14px; white-space: nowrap; cursor: pointer; color: var(--term-muted); border-bottom: 2px solid transparent; }\n.psp-tabs button[aria-selected=\"true\"] { color: var(--term-text); font-weight: 700; border-bottom-color: var(--term-accent); }\n.psp-range { display: flex; gap: 8px; align-items: center; font-size: 13px; padding-bottom: 6px; }\n.psp-range select { background: #161a20; color: #e6edf3; border: 1px solid var(--term-border); padding: 4px 8px; }\n.psp-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); }\n.psp-card { border: 1px solid var(--term-border); background: #161a20; color: #e6edf3; min-width: 0; }\n.psp-wide { grid-column: 1 / -1; }\n.psp-card header { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px 0; }\n.psp-card h3 { font-size: 15px; font-weight: 700; margin: 0; }\n.psp-info { width: 28px; height: 28px; border: 1px solid #3a4452; border-radius: 50%; cursor: help; }\n.psp-note { font-size: 12.5px; color: #a8b3c1; padding: 2px 12px 8px; margin: 0; }\n.psp-stage { position: relative; height: clamp(320px, 55vh, 440px); }\n.psp-wide .psp-stage { height: clamp(360px, 65vh, 560px); }\n.psp-host, .psp-host > perspective-viewer { position: absolute; inset: 0; width: 100%; height: 100%; }\n.psp-host text, perspective-viewer text { stroke: none !important; paint-order: normal !important; }\n.psp-state { display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; min-height: 160px; padding: 16px; text-align: center; font-size: 13px; color: #a8b3c1; }\n.psp-over { position: absolute; inset: 0; background: #161a20; }\n.psp-over button { border: 1px solid var(--term-accent); padding: 6px 14px; cursor: pointer; }\n\n/* ---- Opaque sticky market table column (prevents bleed-through) ---- */\n.ot-market-table .ot-sticky-col { position: sticky; right: 0; background-color: var(--term-panel) !important; z-index: 2; box-shadow: -6px 0 12px -6px rgba(0,0,0,0.28); }\n.ot-market-table thead .ot-sticky-col { background-color: var(--term-elevated) !important; z-index: 4; }\n.ot-market-table tbody tr:hover .ot-sticky-col { background-color: var(--term-elevated) !important; }\n\n/* ---- Floating 5s Toast Popup (top-left, non-blocking) ---- */\n@keyframes otToastIn { from { opacity: 0; transform: translate3d(-18px, -14px, 0) scale(0.96); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }\n@keyframes otToastProgress { from { transform: scaleX(1); } to { transform: scaleX(0); } }\n.ot-toast { position: fixed; top: max(18px, env(safe-area-inset-top)); left: max(18px, env(safe-area-inset-left)); bottom: auto; z-index: 1200; width: min(390px, calc(100vw - 24px)); padding: 12px 14px 15px; border-radius: 10px; border: 1px solid var(--term-border); background: rgba(255,255,255,0.96); color: #0f172a; font-size: 13px; box-shadow: 0 18px 40px -12px rgba(2,6,23,0.32); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); overflow: hidden; animation: otToastIn 0.28s cubic-bezier(0.16,1,0.3,1) both; will-change: transform, opacity; }\nhtml.dark .ot-toast { background: rgba(11,17,24,0.94); color: #e2e8f0; border-color: rgba(148,163,184,0.24); box-shadow: 0 20px 44px -10px rgba(0,0,0,0.68); }\n.ot-toast-success { border-color: rgba(16,185,129,0.45) !important; }\n.ot-toast-warning { border-color: rgba(245,158,11,0.45) !important; }\n.ot-toast-info { border-color: rgba(56,189,248,0.45) !important; }\n.ot-toast-close { padding: 2px; border-radius: 6px; opacity: 0.65; cursor: pointer; flex-shrink: 0; transition: opacity 0.15s ease, transform 0.15s ease; }\n.ot-toast-close:hover { opacity: 1; transform: scale(1.08); }\n.ot-toast-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: currentColor; opacity: 0.35; transform-origin: right center; animation: otToastProgress 5s linear forwards; }\n.ot-toast-success .ot-toast-bar { background: #10b981; opacity: 0.85; }\n.ot-toast-warning .ot-toast-bar { background: #f59e0b; opacity: 0.85; }\n.ot-toast-info .ot-toast-bar { background: #38bdf8; opacity: 0.85; }\n.ot-toast-paused .ot-toast-bar { animation-play-state: paused; }\n\n/* ---- GPU-synced smooth animations & hardware containment ---- */\n@keyframes otViewEnter { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }\n.ot-view-enter { animation: otViewEnter 0.26s cubic-bezier(0.16,1,0.3,1) both; }\n.ot-tm-tile rect { transition: filter 0.18s cubic-bezier(0.16,1,0.3,1), stroke 0.18s ease, stroke-width 0.18s ease; }\n.ot-tm-tile:hover rect { filter: brightness(1.16); stroke: #f8fafc; stroke-width: 2.2; }\n.ot-panel, .ql-card, .psp-card { contain: layout style; transition: border-color 0.18s ease, transform 0.2s cubic-bezier(0.16,1,0.3,1); }\n.fw-table tbody tr { content-visibility: auto; contain-intrinsic-size: 42px; transition: background-color 0.14s ease; }\n.ot-btn, .fw-chips button, .psp-tabs button { transition: transform 0.14s cubic-bezier(0.16,1,0.3,1), background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease; }\n.ot-btn:active, .fw-chips button:active { transform: translate3d(0,0,0) scale(0.97); }\n@media (prefers-reduced-motion: reduce) { .ot-view-enter, .ot-toast, .ql-feed-track, .ot-toast-bar { animation: none !important; } .ot-tm-tile rect, .ot-btn, .fw-chips button { transition: none !important; } }\n"}\n${responsiveOverrides}`;
   const cssHash = nodeCrypto.createHash('sha256').update(fullCss).digest('hex').slice(0, 10);
 
   const sendAsset = (assetPath: string, type: string, body: string, versionHash: string) => {
