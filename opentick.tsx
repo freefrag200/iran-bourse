@@ -8,7 +8,6 @@ import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import * as XLSX from 'xlsx';
 import { Activity, AlertTriangle, ArrowLeft, ArrowUpDown, ArrowUpRight, BarChart3, Bell, Bookmark, Box, Briefcase, Bug, Calculator, Camera, CandlestickChart, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsRight, Clock, Copy, Database, Download, Edit3, ExternalLink, Eye, EyeOff, FileSearch, FileSpreadsheet, FolderOpen, GitCompare, Grid3x3, GripHorizontal, HelpCircle, Info, Layers, Magnet, Maximize2, Menu, Minimize2, MoreHorizontal, MousePointer2, Palette, PanelRightClose, PanelRightOpen, Pause, Play, Plus, RefreshCw, Rewind, RotateCcw, Ruler, Scale, Search, SearchCheck, Server, Settings, ShieldAlert, SkipBack, SkipForward, SlidersHorizontal, Square, Star, Trash2, TrendingUp, Undo2, Upload, WifiOff, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, LineChart, Pie, PieChart, PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, Treemap, XAxis, YAxis, ZAxis } from 'recharts';
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -21,6 +20,468 @@ const gzipAsync = (input: Buffer, options?: { level?: number }): Promise<Buffer>
   new Promise((resolve, reject) => {
     gzipCallback(input, options ?? {}, (err, buf) => (err ? reject(err) : resolve(buf)));
   });
+// ============ رسم‌کنندهٔ داخلی نمودار (جایگزین recharts؛ فقط به React وابسته است) ============
+type McProps = any;
+const Area: React.FC<McProps> = () => null;
+const Bar: React.FC<McProps> = () => null;
+const Line: React.FC<McProps> = () => null;
+const Scatter: React.FC<McProps> = () => null;
+const CartesianGrid: React.FC<McProps> = () => null;
+const Cell: React.FC<McProps> = () => null;
+const Legend: React.FC<McProps> = () => null;
+const Tooltip: React.FC<McProps> = () => null;
+const XAxis: React.FC<McProps> = () => null;
+const YAxis: React.FC<McProps> = () => null;
+const ZAxis: React.FC<McProps> = () => null;
+const ReferenceLine: React.FC<McProps> = () => null;
+const Pie: React.FC<McProps> = () => null;
+const Radar: React.FC<McProps> = () => null;
+const PolarGrid: React.FC<McProps> = () => null;
+const PolarAngleAxis: React.FC<McProps> = () => null;
+const PolarRadiusAxis: React.FC<McProps> = () => null;
+
+const MC_COLORS = ['#38bdf8', '#f59e0b', '#34d399', '#f472b6', '#a78bfa', '#fb7185', '#facc15', '#2dd4bf'];
+
+function mcKids(children: React.ReactNode): React.ReactElement<any>[] {
+  const out: React.ReactElement<any>[] = [];
+  React.Children.forEach(children, (c: any) => {
+    if (!React.isValidElement(c)) return;
+    if (c.type === React.Fragment) out.push(...mcKids((c.props as any).children));
+    else out.push(c as React.ReactElement<any>);
+  });
+  return out;
+}
+const mcVal = (row: any, key: any): number | null => {
+  if (!row) return null;
+  const v = typeof key === 'function' ? key(row) : row[key];
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const mcFmt = (v: number) => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('en-US') : String(Number(v.toFixed(Math.abs(v) < 10 ? 2 : 1))));
+const mcShort = (v: unknown) => { const s = String(v ?? ''); return s.length > 16 ? `${s.slice(0, 15)}…` : s; };
+
+function mcScale(values: number[], domain: any, zero: boolean) {
+  let lo = values.length ? values.reduce((a, b) => Math.min(a, b), Infinity) : 0;
+  let hi = values.length ? values.reduce((a, b) => Math.max(a, b), -Infinity) : 1;
+  if (zero) { lo = Math.min(0, lo); hi = Math.max(0, hi); }
+  const span = hi - lo || Math.abs(hi) || 1;
+  if (!zero) { lo -= span * 0.05; hi += span * 0.05; }
+  else { if (hi > 0) hi += span * 0.06; if (lo < 0) lo -= span * 0.06; }
+  if (Array.isArray(domain)) {
+    if (typeof domain[0] === 'number') lo = domain[0];
+    if (typeof domain[1] === 'number') hi = domain[1];
+  }
+  if (hi === lo) hi = lo + 1;
+  return { lo, hi, ticks: Array.from({ length: 5 }, (_, i) => lo + ((hi - lo) * i) / 4) };
+}
+
+function ResponsiveContainer({ width = '100%', height = '100%', children }: McProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight || (typeof height === 'number' ? height : el.parentElement?.clientHeight || 260);
+      setSize((p) => (p.w === w && p.h === h ? p : { w, h }));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [height]);
+  return (
+    <div ref={ref} style={{ width, height, minWidth: 0, position: 'relative', direction: 'ltr' }}>
+      {size.w > 0 && (
+        <div style={{ position: 'absolute', top: 0, left: 0 }}>
+          {React.cloneElement(children as React.ReactElement<any>, { width: size.w, height: size.h })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function McTip({ el, label, items, x, y, w }: any) {
+  if (!el || !items.length) return null;
+  const p = el.props;
+  let body: React.ReactNode;
+  if (p.content) {
+    const props = { active: true, label, payload: items };
+    body = React.isValidElement(p.content) ? React.cloneElement(p.content as React.ReactElement<any>, props) : React.createElement(p.content, props);
+  } else {
+    body = (
+      <div style={{ background: 'var(--term-panel, #161a20)', color: 'var(--term-text, #e6edf3)', border: '1px solid var(--term-border, #334155)', padding: '6px 10px', fontSize: 11, ...p.contentStyle }}>
+        <div style={{ fontWeight: 700 }}>{p.labelFormatter ? p.labelFormatter(label, items) : label}</div>
+        {items.map((it: any, i: number) => {
+          let value: React.ReactNode = typeof it.value === 'number' ? mcFmt(it.value) : it.value;
+          let name: React.ReactNode = it.name;
+          if (p.formatter) {
+            const r = p.formatter(it.value, it.name, it, i, items);
+            if (Array.isArray(r)) [value, name] = r; else value = r;
+          }
+          return <div key={i}><span style={{ color: it.color }}>●</span> <span dir="auto">{name}</span>: <span>{value}</span></div>;
+        })}
+      </div>
+    );
+  }
+  return <div dir="rtl" style={{ position: 'absolute', zIndex: 40, pointerEvents: 'none', top: Math.max(0, y - 20), left: x > w / 2 ? undefined : x + 12, right: x > w / 2 ? w - x + 12 : undefined, whiteSpace: 'nowrap' }}>{body}</div>;
+}
+
+function McLegend({ el, entries }: any) {
+  if (!el) return null;
+  const f = el.props.formatter;
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'center', fontSize: 11, height: 22, overflow: 'hidden', ...el.props.wrapperStyle }}>
+      {entries.map((e: any, i: number) => (
+        <span key={i} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+          <span style={{ width: 9, height: 9, background: e.color }} />
+          <span dir="auto">{f ? f(e.name, { value: e.name, color: e.color }, i) : e.name}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function McCartesian({ width = 600, height = 300, data = [], children, layout, margin = {} }: McProps) {
+  const [hover, setHover] = useState<any>(null);
+  const kids = mcKids(children);
+  const of = (t: any) => kids.filter((k) => k.type === t);
+  const legend = of(Legend)[0];
+  const tip = of(Tooltip)[0];
+  const xa = of(XAxis)[0]?.props ?? {};
+  const yAxes = of(YAxis);
+  const ya = yAxes[0]?.props ?? {};
+  const grid = of(CartesianGrid)[0]?.props;
+  const series = kids.filter((k) => k.type === Bar || k.type === Line || k.type === Area || k.type === Scatter);
+  const isScatter = series.some((s) => s.type === Scatter);
+  const vertical = layout === 'vertical';
+  const colorOf = (s: React.ReactElement<any>, i: number) => (s.type === Bar ? s.props.fill : s.props.stroke ?? s.props.fill) ?? MC_COLORS[i % MC_COLORS.length];
+  const idOf = (p: any) => String(p.yAxisId ?? 0);
+  const rows: any[] = isScatter ? series.flatMap((s) => s.props.data ?? data) : data;
+
+  // پشته‌ها
+  const stacks: Record<string, Array<[number, number] | null>> = {};
+  const acc: Record<string, number[]> = {};
+  series.forEach((s, si) => {
+    if (isScatter) return;
+    const key = s.props.stackId !== undefined ? `${idOf(s.props)}:${s.props.stackId}` : `solo${si}`;
+    acc[`${key}+`] ??= data.map(() => 0);
+    acc[`${key}-`] ??= data.map(() => 0);
+    stacks[si] = data.map((row: any, i: number) => {
+      const v = mcVal(row, s.props.dataKey);
+      if (v === null) return null;
+      const a = acc[v < 0 ? `${key}-` : `${key}+`];
+      const from = a[i];
+      a[i] += v;
+      return [from, a[i]];
+    });
+  });
+
+  const ids = Array.from(new Set([...yAxes.map((a) => idOf(a.props)), ...series.map((s) => idOf(s.props))]));
+  if (!ids.length) ids.push('0');
+  const hasBar = series.some((s) => s.type === Bar || s.type === Area);
+  const refs = of(ReferenceLine);
+  const yScales: Record<string, ReturnType<typeof mcScale>> = {};
+  ids.forEach((id) => {
+    const axis = yAxes.find((a) => idOf(a.props) === id)?.props ?? {};
+    const vals: number[] = [];
+    if (isScatter) rows.forEach((r) => { const v = mcVal(r, ya.dataKey); if (v !== null) vals.push(v); });
+    series.forEach((s, si) => {
+      if (idOf(s.props) !== id || isScatter) return;
+      stacks[si].forEach((p) => { if (p) vals.push(p[1]); });
+    });
+    refs.forEach((r) => { if (idOf(r.props) === id && typeof r.props.y === 'number' && !vertical) vals.push(r.props.y); });
+    yScales[id] = mcScale(vals, axis.domain, !isScatter && hasBar);
+  });
+
+  const right = yAxes.find((a) => a.props.orientation === 'right');
+  const rightId = right ? idOf(right.props) : null;
+  const leftId = ids.find((i) => i !== rightId) ?? ids[0];
+  const legendH = legend ? 24 : 0;
+  const yw = typeof ya.width === 'number' ? ya.width : 56;
+  const L = (vertical ? Math.max(yw, 90) : yw) + Math.max(0, margin.left ?? 0);
+  const R = (right ? 56 : 14) + Math.max(0, margin.right ?? 0);
+  const T = 10 + Math.max(0, margin.top ?? 0);
+  const B = (xa.angle ? 52 : 28) + (xa.label ? 12 : 0);
+  const svgH = Math.max(40, height - legendH);
+  const pw = Math.max(10, width - L - R);
+  const ph = Math.max(10, svgH - T - B);
+  const n = data.length;
+  const slot = (vertical ? ph : pw) / Math.max(1, n);
+  const mid = (i: number) => (vertical ? T : L) + slot * (i + 0.5);
+
+  // محور افقی عددی (پراکندگی یا نمودار ستونی افقی)
+  let xScale: ReturnType<typeof mcScale> | null = null;
+  if (isScatter || xa.type === 'number' || vertical) {
+    const vals: number[] = [];
+    if (isScatter) rows.forEach((r) => { const v = mcVal(r, xa.dataKey); if (v !== null) vals.push(v); });
+    else if (vertical) Object.values(stacks).forEach((st) => st.forEach((p) => { if (p) vals.push(p[1]); }));
+    else data.forEach((r: any) => { const v = mcVal(r, xa.dataKey); if (v !== null) vals.push(v); });
+    refs.forEach((r) => { if (typeof r.props.x === 'number') vals.push(r.props.x); });
+    xScale = mcScale(vals, xa.domain, vertical);
+  }
+  const X = (v: number) => L + ((v - xScale!.lo) / (xScale!.hi - xScale!.lo)) * pw;
+  const Y = (v: number, id: string = leftId) => { const s = yScales[id] ?? yScales[leftId]; return T + ph - ((v - s.lo) / (s.hi - s.lo)) * ph; };
+  const catX = (i: number) => (xScale && !vertical ? X(mcVal(data[i], xa.dataKey) ?? 0) : mid(i));
+  const label = (i: number) => data[i]?.[(vertical ? ya : xa).dataKey] ?? i + 1;
+  const xFmt = (v: any, i: number) => (xa.tickFormatter ? xa.tickFormatter(v, i) : typeof v === 'number' && xScale ? mcFmt(v) : v);
+  const step = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(pw / (xa.angle ? 28 : 70)))));
+
+  const barKeys = Array.from(new Set(series.map((s, i) => (s.type === Bar ? (s.props.stackId !== undefined ? `s${idOf(s.props)}${s.props.stackId}` : `b${i}`) : '')).filter(Boolean)));
+
+  const show = (e: React.MouseEvent, lbl: any, items: any[]) => {
+    const box = (e.currentTarget as Element).closest('[data-mc]')!.getBoundingClientRect();
+    setHover({ x: e.clientX - box.left, y: e.clientY - box.top, label: lbl, items });
+  };
+  const itemsAt = (i: number) => series.map((s, si) => ({ name: s.props.name ?? s.props.dataKey, value: mcVal(data[i], s.props.dataKey), dataKey: s.props.dataKey, color: colorOf(s, si), fill: colorOf(s, si), payload: data[i] })).filter((it) => it.value !== null);
+  const onMove = (e: React.MouseEvent<SVGRectElement>) => {
+    if (!n) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const pos = vertical ? e.clientY - box.top : e.clientX - box.left;
+    let i = Math.max(0, Math.min(n - 1, Math.floor(pos / slot)));
+    if (xScale && !vertical) data.forEach((_: any, k: number) => { if (Math.abs(catX(k) - L - pos) < Math.abs(catX(i) - L - pos)) i = k; });
+    show(e, label(i), itemsAt(i));
+  };
+  const txt = (p: any) => ({ fontSize: p?.fontSize ?? 10, fill: p?.fill ?? 'var(--term-muted, #94a3b8)' });
+
+  return (
+    <div data-mc style={{ width, height, position: 'relative', direction: 'ltr' }} onMouseLeave={() => setHover(null)}>
+      <svg width={width} height={svgH} style={{ display: 'block' }}>
+        {ids.map((id) => {
+          const axis = yAxes.find((a) => idOf(a.props) === id)?.props;
+          if (vertical || (id !== leftId && id !== rightId) || axis?.hide) return null;
+          const isRight = id === rightId;
+          return yScales[id].ticks.map((t, i) => (
+            <g key={`${id}-${i}`}>
+              {id === leftId && grid?.horizontal !== false && <line x1={L} x2={L + pw} y1={Y(t, id)} y2={Y(t, id)} stroke={grid?.stroke ?? 'var(--term-border, #334155)'} strokeDasharray="3 3" />}
+              <text x={isRight ? L + pw + 6 : L - 6} y={Y(t, id) + 3} textAnchor={isRight ? 'start' : 'end'} {...txt(axis?.tick)}>{axis?.tickFormatter ? axis.tickFormatter(t, i) : mcFmt(t)}{axis?.unit ?? ''}</text>
+            </g>
+          ));
+        })}
+        {xScale && xScale.ticks.map((t, i) => (
+          <g key={i}>
+            {vertical && grid?.vertical !== false && <line x1={X(t)} x2={X(t)} y1={T} y2={T + ph} stroke={grid?.stroke ?? 'var(--term-border, #334155)'} strokeDasharray="3 3" />}
+            <text x={X(t)} y={T + ph + 16} textAnchor="middle" {...txt(xa.tick)}>{xFmt(t, i)}{xa.unit ?? ''}</text>
+          </g>
+        ))}
+        {!xScale && data.map((_: any, i: number) => i % step === 0 && (
+          <text key={i} x={mid(i)} y={T + ph + 16} textAnchor={xa.angle ? 'end' : 'middle'} transform={xa.angle ? `rotate(${xa.angle} ${mid(i)} ${T + ph + 16})` : undefined} {...txt(xa.tick)}>{mcShort(xFmt(label(i), i))}</text>
+        ))}
+        {vertical && data.map((_: any, i: number) => (
+          <text key={i} x={L - 6} y={mid(i) + 3} textAnchor="end" {...txt(ya.tick)}>{mcShort(ya.tickFormatter ? ya.tickFormatter(label(i), i) : label(i))}</text>
+        ))}
+        {xa.label && <text x={L + pw / 2} y={svgH - 3} textAnchor="middle" {...txt(xa.tick)}>{typeof xa.label === 'string' ? xa.label : xa.label.value}</text>}
+        {!isScatter && <rect x={L} y={T} width={pw} height={ph} fill="transparent" onMouseMove={onMove} />}
+
+        {series.map((s, si) => {
+          const p = s.props;
+          const id = idOf(p);
+          const color = colorOf(s, si);
+          if (s.type === Scatter) {
+            const pts: any[] = p.data ?? data;
+            const z = of(ZAxis)[0]?.props;
+            const zs = z ? pts.map((r) => mcVal(r, z.dataKey) ?? 0) : [];
+            const zmax = Math.max(1e-9, ...zs);
+            const range = z?.range ?? [50, 50];
+            return pts.map((r, i) => {
+              const xv = mcVal(r, xa.dataKey), yv = mcVal(r, ya.dataKey);
+              if (xv === null || yv === null) return null;
+              const area = z ? range[0] + ((range[1] - range[0]) * (zs[i] || 0)) / zmax : 50;
+              const items = [xa, ya, z].filter((a) => a?.dataKey).map((a) => ({ name: a.name ?? a.dataKey, value: mcVal(r, a.dataKey), dataKey: a.dataKey, color, payload: r }));
+              return <circle key={`${si}-${i}`} cx={X(xv)} cy={Y(yv)} r={Math.sqrt(Math.max(9, area) / Math.PI)} fill={mcKids(p.children)[i]?.props.fill ?? p.fill ?? color} fillOpacity={p.fillOpacity ?? 0.85} style={{ cursor: p.onClick ? 'pointer' : 'default' }} onClick={p.onClick ? () => p.onClick({ ...r, payload: r }) : undefined} onMouseMove={(e) => show(e, r.symbol ?? r.name ?? p.name ?? '', items)} />;
+            });
+          }
+          if (s.type === Bar) {
+            const cells = mcKids(p.children).filter((c) => c.type === Cell);
+            const group = barKeys.indexOf(p.stackId !== undefined ? `s${id}${p.stackId}` : `b${si}`);
+            const bw = Math.min(p.barSize ?? p.maxBarSize ?? 60, (slot * 0.8) / Math.max(1, barKeys.length));
+            const start = -(bw * barKeys.length) / 2 + bw * group;
+            return stacks[si].map((seg, i) => {
+              if (!seg) return null;
+              const cell = cells[i]?.props;
+              const common = { fill: cell?.fill ?? p.fill ?? color, fillOpacity: cell?.fillOpacity ?? p.fillOpacity, onMouseMove: (e: React.MouseEvent) => show(e, label(i), itemsAt(i)) };
+              if (vertical) {
+                return <rect key={`${si}-${i}`} x={Math.min(X(seg[0]), X(seg[1]))} y={mid(i) + start} width={Math.abs(X(seg[1]) - X(seg[0]))} height={Math.max(1, bw - 1)} {...common} />;
+              }
+              return (
+                <g key={`${si}-${i}`}>
+                  {p.background && <rect x={mid(i) + start} y={T} width={Math.max(1, bw - 1)} height={ph} fill={p.background.fill ?? '#8884'} />}
+                  <rect x={catX(i) + start} y={Math.min(Y(seg[0], id), Y(seg[1], id))} width={Math.max(1, bw - 1)} height={Math.abs(Y(seg[1], id) - Y(seg[0], id))} {...common} />
+                </g>
+              );
+            });
+          }
+          const pts = data.map((_: any, i: number) => {
+            const seg = stacks[si][i];
+            return seg ? { i, x: catX(i), y: Y(seg[1], id), base: Y(s.type === Area && p.stackId !== undefined ? seg[0] : Math.max(yScales[id].lo, Math.min(0, yScales[id].hi)), id) } : null;
+          });
+          const segments: NonNullable<(typeof pts)[number]>[][] = [[]];
+          pts.forEach((pt) => { if (pt) segments[segments.length - 1].push(pt); else if (!p.connectNulls) segments.push([]); });
+          return (
+            <g key={si} pointerEvents="none">
+              {segments.filter((g) => g.length).map((g, k) => (
+                <g key={k}>
+                  {s.type === Area && <polygon points={[...g.map((q) => `${q.x},${q.y}`), ...[...g].reverse().map((q) => `${q.x},${q.base}`)].join(' ')} fill={p.fill ?? color} fillOpacity={p.fillOpacity ?? 0.3} />}
+                  <polyline points={g.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke={color} strokeWidth={p.strokeWidth ?? 1.8} strokeOpacity={p.strokeOpacity} strokeDasharray={p.strokeDasharray} />
+                  {((s.type === Line && p.dot !== false && n <= 60) || g.length === 1) && g.map((q) => <circle key={q.i} cx={q.x} cy={q.y} r={p.dot?.r ?? 2.5} fill={color} />)}
+                </g>
+              ))}
+            </g>
+          );
+        })}
+
+        {refs.map((r, i) => {
+          const p = r.props;
+          let c: number[] | null = null;
+          const pointX = (v: any) => (xScale && !vertical ? X(Number(v)) : mid(data.findIndex((d: any) => d?.[xa.dataKey] === v)));
+          if (p.segment) c = [pointX(p.segment[0].x), Y(p.segment[0].y, idOf(p)), pointX(p.segment[1].x), Y(p.segment[1].y, idOf(p))];
+          else if (p.y !== undefined && !vertical) c = [L, Y(Number(p.y), idOf(p)), L + pw, Y(Number(p.y), idOf(p))];
+          else if (p.x !== undefined) { const x = vertical ? X(Number(p.x)) : pointX(p.x); c = [x, T, x, T + ph]; }
+          if (!c || c.some((v) => !Number.isFinite(v))) return null;
+          const text = typeof p.label === 'string' || typeof p.label === 'number' ? p.label : p.label?.value;
+          return (
+            <g key={i} pointerEvents="none">
+              <line x1={c[0]} y1={c[1]} x2={c[2]} y2={c[3]} stroke={p.stroke ?? '#94a3b8'} strokeWidth={p.strokeWidth ?? 1} strokeDasharray={p.strokeDasharray} strokeOpacity={p.strokeOpacity} />
+              {text !== undefined && <text x={p.x !== undefined ? c[0] + 4 : c[2] - 4} y={p.x !== undefined ? T + 10 : c[3] - 4} textAnchor={p.x !== undefined ? 'start' : 'end'} fontSize={p.label?.fontSize ?? 10} fill={p.label?.fill ?? p.stroke ?? '#94a3b8'}>{text}</text>}
+            </g>
+          );
+        })}
+      </svg>
+      <McLegend el={legend} entries={series.map((s, i) => ({ name: s.props.name ?? s.props.dataKey, color: colorOf(s, i) }))} />
+      {hover && <McTip el={tip} {...hover} w={width} />}
+    </div>
+  );
+}
+const AreaChart = McCartesian;
+const BarChart = McCartesian;
+const LineChart = McCartesian;
+const ComposedChart = McCartesian;
+const ScatterChart = McCartesian;
+
+function RadarChart({ width = 400, height = 280, data = [], children, outerRadius }: McProps) {
+  const [hover, setHover] = useState<any>(null);
+  const kids = mcKids(children);
+  const radars = kids.filter((k) => k.type === Radar);
+  const legend = kids.find((k) => k.type === Legend);
+  const angle = kids.find((k) => k.type === PolarAngleAxis)?.props ?? {};
+  const radius = kids.find((k) => k.type === PolarRadiusAxis)?.props ?? {};
+  const grid = kids.find((k) => k.type === PolarGrid)?.props ?? {};
+  const h = height - (legend ? 24 : 0);
+  const cx = width / 2, cy = h / 2;
+  const R = typeof outerRadius === 'string' ? (parseFloat(outerRadius) / 100) * Math.min(width, h) / 2 : outerRadius ?? Math.max(10, Math.min(width / 2 - 70, h / 2 - 22));
+  const max = Array.isArray(radius.domain) && typeof radius.domain[1] === 'number' ? radius.domain[1] : Math.max(1, ...data.flatMap((d: any) => radars.map((r) => mcVal(d, r.props.dataKey) ?? 0)));
+  const at = (i: number, r: number) => [cx + r * Math.sin((2 * Math.PI * i) / data.length), cy - r * Math.cos((2 * Math.PI * i) / data.length)];
+  const poly = (f: (i: number) => number) => data.map((_: any, i: number) => at(i, f(i)).join(',')).join(' ');
+  return (
+    <div data-mc style={{ width, height, position: 'relative', direction: 'ltr' }} onMouseLeave={() => setHover(null)}>
+      <svg width={width} height={h} style={{ display: 'block' }}>
+        {[0.25, 0.5, 0.75, 1].map((k) => <polygon key={k} points={poly(() => R * k)} fill="none" stroke={grid.stroke ?? '#334155'} />)}
+        {data.map((d: any, i: number) => {
+          const [x, y] = at(i, R);
+          const [lx, ly] = at(i, R + 12);
+          return (
+            <g key={i}>
+              <line x1={cx} y1={cy} x2={x} y2={y} stroke={grid.stroke ?? '#334155'} />
+              <text x={lx} y={ly + 4} textAnchor={Math.abs(lx - cx) < 8 ? 'middle' : lx > cx ? 'start' : 'end'} fontSize={angle.tick?.fontSize ?? 11} fill={angle.tick?.fill ?? '#9fb2c7'}>{d[angle.dataKey]}</text>
+            </g>
+          );
+        })}
+        {radars.map((r, k) => (
+          <polygon key={k} points={poly((i) => (R * Math.max(0, Math.min(max, mcVal(data[i], r.props.dataKey) ?? 0))) / max)} fill={r.props.fill ?? MC_COLORS[k]} fillOpacity={r.props.fillOpacity ?? 0.25} stroke={r.props.stroke ?? MC_COLORS[k]} strokeWidth={r.props.strokeWidth ?? 1.5} />
+        ))}
+        {data.map((d: any, i: number) => {
+          const [x, y] = at(i, R * 0.75);
+          return <circle key={i} cx={x} cy={y} r={R / 4} fill="transparent" onMouseMove={(e) => {
+            const box = (e.currentTarget as Element).closest('[data-mc]')!.getBoundingClientRect();
+            setHover({ x: e.clientX - box.left, y: e.clientY - box.top, label: d[angle.dataKey], items: radars.map((r, k) => ({ name: r.props.name, value: mcVal(d, r.props.dataKey), dataKey: r.props.dataKey, color: r.props.stroke ?? MC_COLORS[k], payload: d })) });
+          }} />;
+        })}
+      </svg>
+      <McLegend el={legend} entries={radars.map((r, k) => ({ name: r.props.name, color: r.props.stroke ?? MC_COLORS[k] }))} />
+      {hover && <McTip el={kids.find((x) => x.type === Tooltip)} {...hover} w={width} />}
+    </div>
+  );
+}
+
+function PieChart({ width = 300, height = 260, children }: McProps) {
+  const [hover, setHover] = useState<any>(null);
+  const kids = mcKids(children);
+  const pie = kids.find((k) => k.type === Pie);
+  if (!pie) return null;
+  const p = pie.props;
+  const data: any[] = p.data ?? [];
+  const cells = mcKids(p.children).filter((c) => c.type === Cell);
+  const legend = kids.find((k) => k.type === Legend);
+  const h = height - (legend ? 24 : 0);
+  const cx = width / 2, cy = h / 2;
+  const max = Math.min(width, h) / 2 - 4;
+  const size = (v: any, d: number) => (typeof v === 'string' ? (parseFloat(v) / 100) * max : Math.min(max, v ?? d));
+  const R = size(p.outerRadius, max), r = Math.min(R - 2, size(p.innerRadius, 0));
+  const total = data.reduce((s, d) => s + Math.max(0, mcVal(d, p.dataKey) ?? 0), 0);
+  const color = (i: number) => cells[i]?.props.fill ?? data[i]?.color ?? MC_COLORS[i % MC_COLORS.length];
+  const xy = (a: number, rad: number) => `${cx + rad * Math.sin(a)},${cy - rad * Math.cos(a)}`;
+  let start = 0;
+  return (
+    <div data-mc style={{ width, height, position: 'relative', direction: 'ltr' }} onMouseLeave={() => setHover(null)}>
+      <svg width={width} height={h} style={{ display: 'block' }}>
+        {total > 0 && data.map((d, i) => {
+          const v = Math.max(0, mcVal(d, p.dataKey) ?? 0);
+          if (!v) return null;
+          const a0 = start, a1 = a0 + Math.min(0.9999, v / total) * Math.PI * 2;
+          start += (v / total) * Math.PI * 2;
+          const big = a1 - a0 > Math.PI ? 1 : 0;
+          return <path key={i} d={`M${xy(a0, R)} A${R},${R} 0 ${big} 1 ${xy(a1, R)} L${xy(a1, r)} A${r},${r} 0 ${big} 0 ${xy(a0, r)} Z`} fill={color(i)} onMouseMove={(e) => {
+            const box = (e.currentTarget as Element).closest('[data-mc]')!.getBoundingClientRect();
+            setHover({ x: e.clientX - box.left, y: e.clientY - box.top, label: d[p.nameKey], items: [{ name: d[p.nameKey], value: v, color: color(i), payload: d }] });
+          }} />;
+        })}
+      </svg>
+      <McLegend el={legend} entries={data.map((d, i) => ({ name: d[p.nameKey], color: color(i) }))} />
+      {hover && <McTip el={kids.find((x) => x.type === Tooltip)} {...hover} w={width} />}
+    </div>
+  );
+}
+
+function Treemap({ width = 600, height = 360, data = [], dataKey = 'size', content, stroke, children }: McProps) {
+  const boxes: any[] = [];
+  const total = (d: any): number => (d.children?.length ? d.children.reduce((s: number, c: any) => s + total(c), 0) : Math.max(0, mcVal(d, dataKey) ?? 0));
+  // تقسیم دوتایی مستطیل متناسب با مقدارها
+  const split = (items: any[], x: number, y: number, w: number, h: number, depth: number) => {
+    if (!items.length) return;
+    if (items.length === 1) {
+      const d = items[0].d;
+      boxes.push({ ...d, x, y, width: w, height: h, depth, value: items[0].v, index: boxes.length });
+      if (d.children?.length) split(d.children.map((c: any) => ({ d: c, v: total(c) })).filter((c: any) => c.v > 0).sort((a: any, b: any) => b.v - a.v), x, y, w, h, depth + 1);
+      return;
+    }
+    const sum = items.reduce((s, i) => s + i.v, 0);
+    let acc = 0, k = 0;
+    while (k < items.length - 1 && acc + items[k].v / 2 < sum / 2) acc += items[k++].v;
+    if (k === 0) acc = items[k++].v;
+    const f = acc / sum;
+    if (w >= h) { split(items.slice(0, k), x, y, w * f, h, depth); split(items.slice(k), x + w * f, y, w * (1 - f), h, depth); }
+    else { split(items.slice(0, k), x, y, w, h * f, depth); split(items.slice(k), x, y + h * f, w, h * (1 - f), depth); }
+  };
+  split(data.map((d: any) => ({ d, v: total(d) })).filter((i: any) => i.v > 0).sort((a: any, b: any) => b.v - a.v), 0, 0, width, height, 1);
+  return (
+    <div style={{ width, height, position: 'relative', direction: 'ltr' }}>
+      <svg width={width} height={height}>
+        {boxes.map((b, i) => (
+          <g key={i}>
+            {content
+              ? React.cloneElement(content as React.ReactElement<any>, { ...b, stroke })
+              : <rect x={b.x} y={b.y} width={b.width} height={b.height} fill={b.fill ?? MC_COLORS[i % MC_COLORS.length]} stroke={stroke} />}
+          </g>
+        ))}
+      </svg>
+      {mcKids(children).length > 0 && null}
+    </div>
+  );
+}
+
 // ============ src/types/finance.ts ============
 type LiveTick = { insCode: string; dEven: string; closePrice: number; lastPrice: number; prevClosePrice: number; open: number; dayHigh: number; dayLow: number; todayVolume: number; todayValueBillionRial: number; bid: number; bidQty: number; ask: number; askQty: number; updatedAt: string };
 type CurrencyUnit = 'rial' | 'toman' | 'hemat';
@@ -325,12 +786,20 @@ interface FinancialYearData {
   cashDividendPaid?: number; // actual cash outflow from Cash Flow Statement (Billion Rials)
   declaredDividend?: number; // assembly-declared dividend (Billion Rials, e.g. from notes/AGM)
 
+  parentNetIncome?: number; // سود خالص قابل انتساب به مالکان شرکت اصلی
+  nciNetIncome?: number; // سود خالص قابل انتساب به منافع فاقد حق کنترل
+  epsRial?: number; // سود پایه هر سهم (ریال - بدون تبدیل واحد)
+  capitalRegistered?: number; // سرمایه ثبت‌شده (Billion Rials)
+  capitalInProgress?: number; // افزایش سرمایه در جریان (Billion Rials)
   // Balance Sheet (Billion Rials)
   cash: number;
+  shortTermInvestments?: number; // سرمایه‌گذاری‌های کوتاه‌مدت (Billion Rials)
+  prepayments?: number; // سفارشات و پیش‌پرداخت‌ها (Billion Rials)
   receivables: number;
   inventory: number;
   currentAssets: number;
   fixedAssets: number;
+  intangibleAssets?: number; // دارایی‌های نامشهود (Billion Rials)
   longTermInvestments: number;
   totalAssets: number;
   currentLiabilities: number;
@@ -339,11 +808,24 @@ interface FinancialYearData {
   totalDebt: number;
   totalLiabilities: number;
   equity: number;
+  parentEquity?: number; // حقوق مالکانه قابل انتساب به مالکان شرکت اصلی
+  nonControllingInterest?: number; // منافع فاقد حق کنترل
+  treasuryShares?: number; // سهام خزانه
+  taxesPayable?: number; // مالیات پرداختنی
+  dividendPayable?: number; // سود سهام پرداختنی ترازنامه
+  provisions?: number; // ذخایر جاری
+  advancesReceived?: number; // پیش‌دریافت‌ها
+  longTermPayables?: number; // پرداختنی‌های بلندمدت
+  eosbReserve?: number; // ذخیره مزایای پایان خدمت کارکنان
 
   // Cash Flow Statement (Billion Rials)
   cfo: number;
+  cfi?: number; // جریان نقد فعالیت‌های سرمایه‌گذاری
+  cff?: number; // جریان نقد فعالیت‌های تامین مالی
   capex: number; // positive number representing cash outflow
   deltaWorkingCapital: number; // positive = cash outflow (increase in WC)
+  deltaWorkingCapitalSource?: 'reported' | 'derived';
+  deltaWorkingCapitalMissing?: boolean;
 
   // Supplemental fields for 5-year specialized strategies (auto-derived if omitted, editable)
   accountsPayable?: number; // Billion Rials (حساب‌های پرداختنی تجاری و سایر)
@@ -589,6 +1071,7 @@ interface StockProfile {
   description: string;
   history: DailyPricePoint[];
   financials: FinancialYearData[];
+  consolidatedFinancials?: FinancialYearData[];
   monthlySales: MonthlySalePoint[];
   filings: CodalFiling[];
   dcfDefaults: DcfAssumptions;
@@ -8739,7 +9222,55 @@ interface StatementRule {
   exclude: string[]; // Trap words that disqualify a row
   absValue?: boolean; // Convert outflows/expenses to positive magnitude
   optionalAdd?: boolean;
+  exactOnly?: boolean; // Match strictly equal normalized key (prevents partial collisions)
+  unscaled?: boolean; // Keep raw unit (e.g. EPS in Rials per share) without unit.factor scaling
   profiles?: CodalIssuerProfile[]; // Restrict to specific issuer templates when set
+}
+
+function getLiquidCash(row: Pick<FinancialYearData, 'cash' | 'shortTermInvestments'>): number {
+  return (Number.isFinite(row.cash) ? row.cash : 0) + (Number.isFinite(row.shortTermInvestments) ? (row.shortTermInvestments ?? 0) : 0);
+}
+
+function applyDerivedWorkingCapitalChanges(rows: FinancialYearData[]): FinancialYearData[] {
+  if (!rows.length) return rows;
+  const sorted = [...rows].sort((a, b) => a.year.localeCompare(b.year));
+  return sorted.map((curr, idx) => {
+    const next: FinancialYearData = { ...curr };
+    if (next.deltaWorkingCapitalSource === 'reported') {
+      next.deltaWorkingCapitalMissing = false;
+      return next;
+    }
+    if (idx > 0) {
+      const prev = sorted[idx - 1];
+      const currYr = Number(curr.year);
+      const prevYr = Number(prev.year);
+      const isConsecutive = Number.isFinite(currYr) && Number.isFinite(prevYr) && currYr - prevYr === 1;
+      const sameScope = (curr.statementScope ?? 'manual') === (prev.statementScope ?? 'manual');
+      if (
+        isConsecutive &&
+        sameScope &&
+        curr.currentAssets > 0 &&
+        curr.currentLiabilities > 0 &&
+        prev.currentAssets > 0 &&
+        prev.currentLiabilities > 0
+      ) {
+        const nwcCurr = (curr.currentAssets - getLiquidCash(curr)) - (curr.currentLiabilities - curr.shortTermDebt);
+        const nwcPrev = (prev.currentAssets - getLiquidCash(prev)) - (prev.currentLiabilities - prev.shortTermDebt);
+        next.deltaWorkingCapital = Number((nwcCurr - nwcPrev).toFixed(3));
+        next.deltaWorkingCapitalSource = 'derived';
+        next.deltaWorkingCapitalMissing = false;
+        return next;
+      }
+    }
+    if (next.deltaWorkingCapital === 0) {
+      next.deltaWorkingCapitalSource = undefined;
+      next.deltaWorkingCapitalMissing = true;
+    } else {
+      next.deltaWorkingCapitalSource = 'reported';
+      next.deltaWorkingCapitalMissing = false;
+    }
+    return next;
+  });
 }
 
 /**
@@ -8948,12 +9479,64 @@ const STATEMENT_RULES: StatementRule[] = [
     absValue: true,
   },
 
+  {
+    field: 'parentNetIncome',
+    sheet: 'income',
+    patterns: ['مالکان شرکت اصلی', 'مالکین شرکت اصلی'],
+    exclude: ['سود سهام', 'پرداخت', 'حقوق مالکانه', 'تغییرات', 'جامع'],
+  },
+  {
+    field: 'nciNetIncome',
+    sheet: 'income',
+    patterns: ['منافع فاقد حق کنترل', 'منافع فاقد کنترل', 'منافع غیرکنترلی', 'سهم اقلیت'],
+    exclude: ['سود سهام', 'پرداخت', 'حقوق', 'تغییرات', 'جامع'],
+  },
+  {
+    field: 'epsRial',
+    sheet: 'income',
+    patterns: [
+      'سود زیان پایه هر سهم',
+      'سود پایه هر سهم',
+      'سود زیان خالص هر سهم ریال',
+      'سود خالص هر سهم ریال',
+      'سود خالص هر سهم',
+    ],
+    exclude: ['عملیاتی', 'غیرعملیاتی', 'متوقف', 'در حال تداوم', 'تلفیقی'],
+    unscaled: true,
+  },
+  {
+    field: 'sharesMillions',
+    sheet: 'income',
+    patterns: ['سرمایه'],
+    exclude: ['افزایش', 'در جریان', 'سرمایه گذاری', 'سرمایه در گردش', 'ثبت نشده', 'اجاره', 'بازده', 'نسبت', 'خزانه', 'انباشته'],
+    exactOnly: true,
+  },
+
   // ================= BALANCE SHEET (صورت وضعیت مالی / ترازنامه) =================
   {
     field: 'cash',
     sheet: 'balance',
     patterns: ['موجودی نقد و معادل نقد', 'وجه نقد و معادل', 'موجودی نقد'],
     exclude: ['جریان', 'خالص', 'ابتدای', 'پایان', 'تغییر', 'افزایش', 'کاهش', 'سرمایه گذاری'],
+  },
+  {
+    field: 'shortTermInvestments',
+    sheet: 'balance',
+    patterns: [
+      'سرمایه گذاری های کوتاه مدت',
+      'سرمایه گذاری کوتاه مدت',
+    ],
+    exclude: ['بلندمدت', 'غیرجاری', 'درامد', 'سود', 'ذخیره', 'فروش', 'تحصیل', 'خرید', 'تغییر'],
+  },
+  {
+    field: 'prepayments',
+    sheet: 'balance',
+    patterns: [
+      'سفارشات و پیش پرداخت ها',
+      'پیش پرداخت ها و سفارشات',
+      'پیش پرداخت ها',
+    ],
+    exclude: ['مالیات', 'بلندمدت', 'غیرجاری', 'خرید دارایی', 'سرمایه گذاری'],
   },
   {
     field: 'receivables',
@@ -8983,6 +9566,12 @@ const STATEMENT_RULES: StatementRule[] = [
     sheet: 'balance',
     patterns: ['دارایی های ثابت مشهود', 'اموال ماشین الات و تجهیزات', 'جمع دارایی های ثابت مشهود'],
     exclude: ['انباشته', 'فروش', 'تحصیل', 'خرید', 'نامشهود', 'در جریان', 'مازاد', 'پیش پرداخت', 'زیان'],
+  },
+  {
+    field: 'intangibleAssets',
+    sheet: 'balance',
+    patterns: ['دارایی های نامشهود', 'دارایی نامشهود'],
+    exclude: ['استهلاک', 'انباشته', 'فروش', 'تحصیل', 'خرید', 'کاهش ارزش', 'مشهود'],
   },
   {
     field: 'longTermInvestments',
@@ -9052,6 +9641,43 @@ const STATEMENT_RULES: StatementRule[] = [
     exclude: ['جاری', 'غیرجاری', 'بلندمدت', 'حقوق مالکانه', 'حقوق صاحبان', 'مزایای', 'مالیاتی', 'احتمالی'],
   },
   {
+    field: 'taxesPayable',
+    sheet: 'balance',
+    patterns: ['مالیات پرداختنی', 'مالیات بر درامد پرداختنی'],
+    exclude: ['هزینه', 'معوق', 'پیش پرداخت', 'تکلیفی', 'ارزش افزوده'],
+  },
+  {
+    field: 'dividendPayable',
+    sheet: 'balance',
+    patterns: ['سود سهام پرداختنی', 'سود پرداختنی'],
+    exclude: ['پرداخت نقدی', 'پرداخت های نقدی', 'مصوب', 'پیشنهادی', 'دریافتنی'],
+  },
+  {
+    field: 'provisions',
+    sheet: 'balance',
+    patterns: ['ذخایر جاری', 'ذخایر'],
+    exclude: ['مزایای', 'پایان خدمت', 'مشکوک', 'مالیات', 'فنی', 'کاهش ارزش', 'استهلاک'],
+    exactOnly: true,
+  },
+  {
+    field: 'advancesReceived',
+    sheet: 'balance',
+    patterns: ['پیش دریافت ها', 'پیش دریافت'],
+    exclude: ['بلندمدت', 'غیرجاری'],
+  },
+  {
+    field: 'longTermPayables',
+    sheet: 'balance',
+    patterns: ['پرداختنی های بلندمدت', 'پرداختنی بلندمدت'],
+    exclude: ['کوتاه مدت', 'جاری'],
+  },
+  {
+    field: 'eosbReserve',
+    sheet: 'balance',
+    patterns: ['ذخیره مزایای پایان خدمت کارکنان', 'ذخیره مزایای پایان خدمت', 'مزایای پایان خدمت کارکنان'],
+    exclude: ['پرداخت'],
+  },
+  {
     field: 'retainedEarnings',
     sheet: 'balance',
     patterns: [
@@ -9062,18 +9688,53 @@ const STATEMENT_RULES: StatementRule[] = [
     exclude: ['تخصیص', 'گردش', 'تغییرات', 'ابتدای', 'سایر'],
   },
   {
+    field: 'capitalRegistered',
+    sheet: 'balance',
+    patterns: ['سرمایه ثبت شده', 'سرمایه'],
+    exclude: ['افزایش', 'در جریان', 'سرمایه گذاری', 'سرمایه در گردش', 'صرف', 'اجاره', 'بازده', 'نسبت', 'خزانه', 'انباشته', 'ثبت نشده'],
+    exactOnly: true,
+  },
+  {
+    field: 'capitalInProgress',
+    sheet: 'balance',
+    patterns: ['افزایش سرمایه در جریان'],
+    exclude: ['دریافت', 'تغییر', 'پرداخت'],
+  },
+  {
+    field: 'treasuryShares',
+    sheet: 'balance',
+    patterns: ['سهام خزانه'],
+    exclude: ['صرف', 'خرید', 'فروش', 'سود', 'زیان'],
+  },
+  {
+    field: 'parentEquity',
+    sheet: 'balance',
+    patterns: [
+      'حقوق مالکانه قابل انتساب به مالکان شرکت اصلی',
+      'حقوق مالکانه قابل انتساب به مالکین شرکت اصلی',
+      'جمع حقوق مالکانه قابل انتساب به مالکین شرکت اصلی',
+    ],
+    exclude: ['بدهی', 'تغییر', 'غیرکنترلی', 'فاقد حق کنترل', 'فاقد کنترل'],
+  },
+  {
+    field: 'nonControllingInterest',
+    sheet: 'balance',
+    patterns: ['منافع فاقد حق کنترل', 'منافع فاقد کنترل', 'منافع غیرکنترلی', 'سهم اقلیت'],
+    exclude: ['بدهی', 'سود خالص', 'سود زیان', 'تغییر', 'پرداخت'],
+  },
+  {
     field: 'equity',
     sheet: 'balance',
     patterns: [
-      'جمع حقوق مالکانه قابل انتساب به مالکین شرکت اصلی',
       'جمع حقوق مالکانه',
       'جمع حقوق صاحبان سهام',
       'جمع کل حقوق مالکانه',
       'مجموع حقوق مالکانه',
       'مجموع حقوق صاحبان سهام',
     ],
-    // CRITICAL TRAP: "جمع بدهی ها و حقوق مالکانه" is Total Assets, NOT Equity! Exclude non-controlling interest!
-    exclude: ['بدهی', 'سود انباشته', 'سرمایه ثبت', 'تغییر', 'غیرکنترلی'],
+    // CRITICAL TRAP: "جمع بدهی ها و حقوق مالکانه" is Total Assets, NOT Equity!
+    // Also exclude parent-only equity line so consolidated Total Equity includes NCI and satisfies A = L + E!
+    exclude: ['بدهی', 'سود انباشته', 'سرمایه ثبت', 'تغییر', 'قابل انتساب', 'شرکت اصلی'],
   },
 
   // ================= CASH FLOW STATEMENT (صورت جریان وجوه نقد) =================
@@ -9120,6 +9781,28 @@ const STATEMENT_RULES: StatementRule[] = [
       'خالص جریان نقد عملیاتی',
     ],
     exclude: ['سرمایه گذاری', 'تامین مالی', 'ابتدای', 'پایان', 'مالیات بر درامد پرداختی', 'قبل از تغییرات', 'مربوط به'],
+  },
+  {
+    field: 'cfi',
+    sheet: 'cashflow',
+    patterns: [
+      'جریان خالص ورود خروج نقد حاصل از فعالیت های سرمایه گذاری',
+      'جریان خالص ورود خروج وجه نقد حاصل از فعالیت های سرمایه گذاری',
+      'جریان خالص ورود خروج نقد ناشی از فعالیت های سرمایه گذاری',
+      'خالص جریان وجوه نقد حاصل از فعالیت های سرمایه گذاری',
+    ],
+    exclude: ['عملیاتی', 'تامین مالی', 'ابتدای', 'پایان'],
+  },
+  {
+    field: 'cff',
+    sheet: 'cashflow',
+    patterns: [
+      'جریان خالص ورود خروج نقد حاصل از فعالیت های تامین مالی',
+      'جریان خالص ورود خروج وجه نقد حاصل از فعالیت های تامین مالی',
+      'جریان خالص ورود خروج نقد ناشی از فعالیت های تامین مالی',
+      'خالص جریان وجوه نقد حاصل از فعالیت های تامین مالی',
+    ],
+    exclude: ['عملیاتی', 'سرمایه گذاری', 'ابتدای', 'پایان', 'قبل از فعالیت'],
   },
   {
     field: 'capex',
@@ -9453,6 +10136,7 @@ const STATEMENT_RULES: StatementRule[] = [
 
 interface ParsedCodalWorkbookResult {
   financials: FinancialYearData[];
+  consolidatedFinancials?: FinancialYearData[];
   monthlySales: MonthlySalePoint[];
   navHoldings: NavHoldingItem[];
   detectedSheets: string[];
@@ -9530,7 +10214,8 @@ function matchRowToRule(
     for (let tier = 0; tier < rule.patterns.length; tier++) {
       const pKey = stripFaSpaces(rule.patterns[tier]);
       if (!pKey) continue;
-      if (key === pKey || key.includes(pKey)) {
+      const isHit = rule.exactOnly ? key === pKey : (key === pKey || key.includes(pKey));
+      if (isHit) {
         const effectiveTier = (key === pKey ? tier - 0.5 : tier) + profileBoost;
         if (
           !best ||
@@ -9611,6 +10296,16 @@ function evaluateAccountingChecks(row: FinancialYearData): CodalAccountingCheck[
       (row.shareOfJointVentureProfit ?? 0);
     addCheck('سود عملیاتی + غیرعملیاتی − مالی = سود قبل مالیات', ebtExpected, row.ebt, 2.0);
   }
+  // 6) GP - OpEx + OtherOpInc - OtherOpExp = EBIT (<= 2.0%)
+  if (row.grossProfit !== 0 && row.ebit !== 0) {
+    const ebitExpected =
+      row.grossProfit -
+      row.operatingExpenses +
+      (row.otherOperatingIncome ?? 0) -
+      (row.otherExpenses ?? 0) -
+      (row.impairmentLoss ?? 0);
+    addCheck('سود ناخالص − هزینه عملیاتی + سایر = سود عملیاتی', ebitExpected, row.ebit, 2.0);
+  }
   return checks;
 }
 
@@ -9682,9 +10377,18 @@ function finalizeFinancialYearIntegrity(row: FinancialYearData): FinancialYearDa
     next.totalAssets >= next.currentAssets
   ) {
     const inferred = next.totalAssets - next.currentAssets;
-    if (next.fixedAssets > 0 && next.longTermInvestments > 0 && Math.abs(inferred - (next.fixedAssets + next.longTermInvestments)) / next.totalAssets <= 0.25) {
-      next.nonCurrentAssets = next.fixedAssets + next.longTermInvestments;
+    const knownNonCurrent = next.fixedAssets + next.longTermInvestments + (next.intangibleAssets ?? 0);
+    if (knownNonCurrent > 0 && Math.abs(inferred - knownNonCurrent) / next.totalAssets <= 0.25) {
+      next.nonCurrentAssets = knownNonCurrent;
     }
+  }
+  // Ensure equity fallback for consolidated reports only if parentEquity + NCI is set and equity is empty
+  if (next.equity === 0 && typeof next.parentEquity === 'number' && next.parentEquity !== 0) {
+    next.equity = next.parentEquity + (next.nonControllingInterest ?? 0);
+  }
+  // Ensure sharesMillions fallback from BS registered + in-progress capital when IS سرمایه was absent
+  if ((!next.sharesMillions || next.sharesMillions <= 0) && ((next.capitalRegistered ?? 0) > 0 || (next.capitalInProgress ?? 0) > 0)) {
+    next.sharesMillions = (next.capitalRegistered ?? 0) + (next.capitalInProgress ?? 0);
   }
 
   // Real Balance Sheet Identity Check: Total Assets === Total Liabilities + Equity (0.5% threshold)
@@ -9822,9 +10526,10 @@ function parseCodalWorkbookBuffer(
   if (htmlText && /var\s+datasource\s*=/.test(htmlText)) {
     const dsRes = parseCodalHtmlDatasource(htmlText, sourceLabel, options);
     const dsMonthly = extractMonthlySalesFromCodalHtml(htmlText);
-    if (dsRes.financials.length > 0 || dsMonthly.length > 0) {
+    if (dsRes.financials.length > 0 || (dsRes.consolidatedFinancials?.length ?? 0) > 0 || dsMonthly.length > 0) {
       return {
         financials: dsRes.financials,
+        consolidatedFinancials: dsRes.consolidatedFinancials,
         monthlySales: dsMonthly,
         navHoldings: [],
         detectedSheets: dsRes.diagnostics.sheets.map((s) => s.sheetName),
@@ -9873,8 +10578,10 @@ function parseCodalWorkbookBuffer(
     .join(' ');
   const issuerProfile = detectIssuerProfile(profileCorpus);
 
-  const byYear = new Map<string, FinancialYearData>();
-  const matchPriority = new Map<string, number>();
+  const byYearMain = new Map<string, FinancialYearData>();
+  const byYearCons = new Map<string, FinancialYearData>();
+  const matchPriorityMain = new Map<string, number>();
+  const matchPriorityCons = new Map<string, number>();
   const monthlyMap = new Map<string, { prevValue: number; curValue: number; prevYear?: string; curYear?: string }>();
   const navHoldings: NavHoldingItem[] = [];
   const sheetDiagnostics: CodalSheetDiagnostic[] = [];
@@ -9897,8 +10604,6 @@ function parseCodalWorkbookBuffer(
     const bc = isConsolidatedLabel(b.sheetName) ? 1 : 0;
     return ac - bc;
   });
-
-  const fieldScopeMap = new Map<string, 'main' | 'consolidated'>();
 
   for (const { sheetName, matrix } of orderedSheets) {
     if (matrix.length < 2) continue;
@@ -10245,6 +10950,9 @@ function parseCodalWorkbookBuffer(
     let inTaxSection = false;
     const taxSubStartedKeys = new Set<string>();
 
+    const activeByYear = sheetScope === 'consolidated' ? byYearCons : byYearMain;
+    const activePriority = sheetScope === 'consolidated' ? matchPriorityCons : matchPriorityMain;
+
     const applyFieldValue = (
       rawLabel: string,
       rawCell: unknown,
@@ -10254,31 +10962,26 @@ function parseCodalWorkbookBuffer(
       rule: StatementRule,
       tier: number,
     ): boolean => {
-      const scaled = rule.absValue ? Math.abs(rawNum * unit.factor) : rawNum * unit.factor;
-      const existing = byYear.get(yc.year) ?? emptyYear(yc.year);
+      const scaledRaw = rule.unscaled ? rawNum : rawNum * unit.factor;
+      const scaled = rule.absValue ? Math.abs(scaledRaw) : scaledRaw;
+      const existing = activeByYear.get(yc.year) ?? emptyYear(yc.year);
 
       const pKey = `${yc.year}:${rule.field}`;
-      const prevTier = matchPriority.get(pKey);
-      const prevScope = fieldScopeMap.get(pKey);
-      if (prevScope === 'main' && sheetScope === 'consolidated') {
-        return false;
-      }
+      const prevTier = activePriority.get(pKey);
       if (
         prevTier === undefined ||
-        (prevScope === 'consolidated' && sheetScope === 'main') ||
         tier < prevTier ||
         (tier === prevTier && (existing[rule.field] === 0 || existing[rule.field] === undefined))
       ) {
         (existing as unknown as Record<string, number>)[rule.field] = scaled;
-        matchPriority.set(pKey, tier);
-        fieldScopeMap.set(pKey, sheetScope);
+        if (rule.field === 'deltaWorkingCapital') {
+          existing.deltaWorkingCapitalSource = 'reported';
+          existing.deltaWorkingCapitalMissing = false;
+        }
+        activePriority.set(pKey, tier);
         if (yc.fiscalPeriodEnd && !existing.fiscalPeriodEnd) existing.fiscalPeriodEnd = yc.fiscalPeriodEnd;
         existing.periodMonths = yc.periodMonths ?? (existing.periodMonths === 6 ? 6 : 12);
-        if (sheetScope === 'main') {
-          existing.statementScope = 'main';
-        } else if (existing.statementScope !== 'main') {
-          existing.statementScope = 'consolidated';
-        }
+        existing.statementScope = sheetScope;
         existing.unitNote = unit.label;
         existing.issuerProfile = issuerProfile;
         if (yc.isRestated) existing.isRestatedSource = true;
@@ -10286,17 +10989,17 @@ function parseCodalWorkbookBuffer(
         if (cat === 'income') existing.hasPrimaryIncome = true;
         if (cat === 'balance') existing.hasPrimaryBalance = true;
         if (cat === 'cashflow') existing.hasPrimaryCashflow = true;
-        byYear.set(yc.year, existing);
+        activeByYear.set(yc.year, existing);
 
         mappings.push({
           year: yc.year,
           field: rule.field,
-          sheetName,
+          sheetName: sheetScope === 'consolidated' ? `${sheetName} (تلفیقی)` : sheetName,
           sheetCategory: cat,
           matchedLabel: rawLabel.slice(0, 72),
           rawCell: String(rawCell ?? '').slice(0, 28),
-          unitLabel: unit.label,
-          unitFactor: unit.factor,
+          unitLabel: rule.unscaled ? 'ریال/سهم' : unit.label,
+          unitFactor: rule.unscaled ? 1 : unit.factor,
           valueBillionRial: Number(scaled.toFixed(3)),
           priorityTier: tier,
           status: 'matched',
@@ -10427,10 +11130,9 @@ function parseCodalWorkbookBuffer(
                 const rawNum = parseFaNumber(rawCell);
                 if (rawNum === null) continue;
                 const pTaxKey = `${yc.year}:tax`;
-                if (fieldScopeMap.get(pTaxKey) === 'main' && sheetScope === 'consolidated') continue;
                 anyValueInRow = true;
-                const existing = byYear.get(yc.year) ?? emptyYear(yc.year);
-                const taxKey = `${yc.year}:${sheetName}:${activeCategory}`;
+                const existing = activeByYear.get(yc.year) ?? emptyYear(yc.year);
+                const taxKey = `${yc.year}:${sheetName}:${activeCategory}:${sheetScope}`;
                 const subVal = rawNum * unit.factor;
                 if (!taxSubStartedKeys.has(taxKey)) {
                   existing.tax = subVal;
@@ -10438,18 +11140,18 @@ function parseCodalWorkbookBuffer(
                 } else {
                   existing.tax += subVal;
                 }
-                matchPriority.set(pTaxKey, 0);
-                fieldScopeMap.set(pTaxKey, sheetScope);
+                activePriority.set(pTaxKey, 0);
+                existing.statementScope = sheetScope;
                 existing.hasPrimaryIncome = true;
                 existing.periodMonths = yc.periodMonths ?? (existing.periodMonths === 6 ? 6 : 12);
                 existing.unitNote = unit.label;
                 existing.issuerProfile = issuerProfile;
                 if (sourceLabel) existing.sourceLabel = sourceLabel;
-                byYear.set(yc.year, existing);
+                activeByYear.set(yc.year, existing);
                 mappings.push({
                   year: yc.year,
                   field: 'tax',
-                  sheetName,
+                  sheetName: sheetScope === 'consolidated' ? `${sheetName} (تلفیقی)` : sheetName,
                   sheetCategory: activeCategory,
                   matchedLabel: `مالیات - ${rawLabel}`.slice(0, 72),
                   rawCell: String(rawCell ?? '').slice(0, 28),
@@ -10556,18 +11258,27 @@ function parseCodalWorkbookBuffer(
   }
 
   // Extract supplementary depreciation (overhead + admin/selling) and declared dividend when missing
-  applySupplementaryCodalTables(
-    sheetsMatrices.map((s) => ({ name: s.sheetName, rows: s.matrix })),
-    byYear,
-    primaryUnitSummary ? detectUnitForSheet([[primaryUnitSummary]]) : detectUnitForSheet([[]]),
-    issuerProfile,
-    sourceLabel,
-    mappings,
-  );
+  const suppTables = sheetsMatrices.map((s) => ({ name: s.sheetName, rows: s.matrix }));
+  const defaultSuppUnit = primaryUnitSummary ? detectUnitForSheet([[primaryUnitSummary]]) : detectUnitForSheet([[]]);
+  if (byYearMain.size > 0) {
+    applySupplementaryCodalTables(suppTables, byYearMain, defaultSuppUnit, issuerProfile, sourceLabel, mappings);
+  }
+  if (byYearCons.size > 0) {
+    applySupplementaryCodalTables(suppTables, byYearCons, defaultSuppUnit, issuerProfile, sourceLabel, mappings);
+  }
 
-  const financials = Array.from(byYear.values())
-    .sort((a, b) => a.year.localeCompare(b.year))
-    .map(finalizeFinancialYearIntegrity);
+  const mainFinancials = applyDerivedWorkingCapitalChanges(
+    Array.from(byYearMain.values())
+      .sort((a, b) => a.year.localeCompare(b.year))
+      .map(finalizeFinancialYearIntegrity),
+  );
+  const consFinancials = applyDerivedWorkingCapitalChanges(
+    Array.from(byYearCons.values())
+      .sort((a, b) => a.year.localeCompare(b.year))
+      .map(finalizeFinancialYearIntegrity),
+  );
+  const financials = mainFinancials.length > 0 ? mainFinancials : consFinancials;
+  const consolidatedFinancials = mainFinancials.length > 0 && consFinancials.length > 0 ? consFinancials : undefined;
 
   const accountingSummary: Record<string, CodalAccountingCheck[]> = {};
   for (const row of financials) {
@@ -10594,6 +11305,7 @@ function parseCodalWorkbookBuffer(
 
   return {
     financials,
+    consolidatedFinancials,
     monthlySales,
     navHoldings,
     detectedSheets,
@@ -10616,7 +11328,7 @@ function parseCodalWorkbookBuffer(
 /**
  * Self-healing multi-source financial year merger:
  * - Scores each statement group (income / balance / cashflow) by accounting equation checks,
- *   comparative restated status (t+1 report), and HTML datasource priority.
+ *   comparative restated status (t+1 report), and source priority (PDF #1 > Excel #2 > HTML last).
  * - Repairs only missing/unbalanced sections or fields from secondary sources without losing valid numbers.
  */
 function mergeFinancialYears(groups: FinancialYearData[][]): FinancialYearData[] {
@@ -10634,16 +11346,30 @@ function mergeFinancialYears(groups: FinancialYearData[][]): FinancialYearData[]
   const INCOME_FIELDS: Array<keyof FinancialYearData> = [
     'revenue', 'cogs', 'grossProfit', 'operatingExpenses', 'otherOperatingIncome', 'ebit', 'financialExpenses',
     'otherIncome', 'otherExpenses', 'impairmentLoss', 'shareOfAssociateProfit', 'shareOfJointVentureProfit',
-    'ebt', 'tax', 'netIncome', 'declaredDividend',
+    'ebt', 'tax', 'netIncome', 'parentNetIncome', 'nciNetIncome', 'epsRial', 'sharesMillions', 'declaredDividend',
   ];
   const BALANCE_FIELDS: Array<keyof FinancialYearData> = [
-    'cash', 'receivables', 'inventory', 'currentAssets', 'fixedAssets', 'longTermInvestments',
-    'nonCurrentAssets', 'totalAssets', 'accountsPayable', 'shortTermDebt', 'currentLiabilities',
-    'longTermDebt', 'nonCurrentLiabilities', 'totalLiabilities', 'totalDebt', 'equity', 'retainedEarnings',
+    'cash', 'shortTermInvestments', 'prepayments', 'receivables', 'inventory', 'currentAssets',
+    'fixedAssets', 'intangibleAssets', 'longTermInvestments', 'nonCurrentAssets', 'totalAssets',
+    'accountsPayable', 'taxesPayable', 'dividendPayable', 'provisions', 'advancesReceived',
+    'shortTermDebt', 'currentLiabilities', 'longTermPayables', 'eosbReserve', 'longTermDebt',
+    'nonCurrentLiabilities', 'totalLiabilities', 'totalDebt', 'capitalRegistered', 'capitalInProgress',
+    'retainedEarnings', 'treasuryShares', 'parentEquity', 'nonControllingInterest', 'equity',
   ];
   const CASHFLOW_FIELDS: Array<keyof FinancialYearData> = [
-    'depreciation', 'cfo', 'capex', 'dividendPaid', 'cashDividendPaid', 'deltaWorkingCapital',
+    'depreciation', 'cfo', 'capex', 'cfi', 'cff', 'dividendPaid', 'cashDividendPaid', 'deltaWorkingCapital',
   ];
+  const OPTIONAL_NUMERIC_FIELDS = new Set<keyof FinancialYearData>([
+    'otherOperatingIncome', 'otherExpenses', 'impairmentLoss', 'shareOfAssociateProfit', 'shareOfJointVentureProfit',
+    'parentNetIncome', 'nciNetIncome', 'epsRial', 'sharesMillions', 'declaredDividend',
+    'shortTermInvestments', 'prepayments', 'intangibleAssets', 'nonCurrentAssets',
+    'accountsPayable', 'taxesPayable', 'dividendPayable', 'provisions', 'advancesReceived',
+    'longTermPayables', 'eosbReserve', 'nonCurrentLiabilities', 'capitalRegistered', 'capitalInProgress',
+    'retainedEarnings', 'treasuryShares', 'parentEquity', 'nonControllingInterest', 'cfi', 'cff', 'cashDividendPaid',
+  ]);
+  const AUTHORITATIVE_ZERO_DEBT_FIELDS = new Set<keyof FinancialYearData>([
+    'shortTermDebt', 'longTermDebt', 'totalDebt',
+  ]);
 
   // Hard priority tier: (1) main+audited > (2) main+unknown > (3) consolidated+audited > (4) consolidated+unknown > (5) main+unaudited > (6) consolidated+unaudited > (7) manual
   const getPriorityTier = (r: FinancialYearData): number => {
@@ -10656,9 +11382,10 @@ function mergeFinancialYears(groups: FinancialYearData[][]): FinancialYearData[]
   const sourceBonus = (r: FinancialYearData) => {
     const src = r.sourceLabel ?? '';
     let s = 0;
-    if (src.startsWith('html:')) s += 25;
-    if (src.startsWith('upload-html:')) s += 25;
-    if (src.startsWith('excel:')) s += 15;
+    // Strict source priority: PDF #1 > Excel #2 > HTML strictly last
+    if (src.startsWith('pdf:') || src.startsWith('upload-pdf:')) s += 40;
+    else if (src.startsWith('excel:') || src.startsWith('upload-excel:')) s += 20;
+    else if (src.startsWith('html:') || src.startsWith('upload-html:')) s += 0;
     if (r.isRestatedSource) s += 35;
     const reportYr = Number(src.match(/(13[89]\d|14[0-2]\d)/)?.[1] ?? 0);
     const dataYr = Number(r.year);
@@ -10721,10 +11448,35 @@ function mergeFinancialYears(groups: FinancialYearData[][]): FinancialYearData[]
       guardBalanceIdentity = false,
     ) => {
       const winner = ordered[0];
+      const lockedZeroFields = new Set<keyof FinancialYearData>();
       for (const f of fields) {
         const wVal = winner[f];
-        if (typeof wVal === 'number' && Number.isFinite(wVal) && wVal !== 0) {
+        if (typeof wVal !== 'number' || !Number.isFinite(wVal)) continue;
+        if (f === 'deltaWorkingCapital') {
+          if (winner.deltaWorkingCapitalSource === 'reported') {
+            merged.deltaWorkingCapital = wVal;
+            merged.deltaWorkingCapitalSource = 'reported';
+            merged.deltaWorkingCapitalMissing = false;
+            lockedZeroFields.add(f);
+          } else if (wVal !== 0) {
+            merged.deltaWorkingCapital = wVal;
+            if (winner.deltaWorkingCapitalSource) merged.deltaWorkingCapitalSource = winner.deltaWorkingCapitalSource;
+          }
+          continue;
+        }
+        if (wVal !== 0) {
           (merged as unknown as Record<string, number>)[f] = wVal;
+        } else if (OPTIONAL_NUMERIC_FIELDS.has(f)) {
+          (merged as unknown as Record<string, number>)[f] = 0;
+          lockedZeroFields.add(f);
+        } else if (
+          guardBalanceIdentity &&
+          AUTHORITATIVE_ZERO_DEBT_FIELDS.has(f) &&
+          winner.hasPrimaryBalance === true &&
+          winner.isBalanced === true
+        ) {
+          (merged as unknown as Record<string, number>)[f] = 0;
+          lockedZeroFields.add(f);
         }
       }
       // If winning balance sheet is already balanced, never patch core totals that would break A = L + E
@@ -10736,15 +11488,36 @@ function mergeFinancialYears(groups: FinancialYearData[][]): FinancialYearData[]
       for (let i = 1; i < ordered.length; i++) {
         const fallback = ordered[i];
         for (const f of fields) {
+          if (lockedZeroFields.has(f)) continue;
           if (winnerBalanced && coreBalanceFields.has(f)) continue;
           const cur = merged[f];
           const fVal = fallback[f];
-          if ((typeof cur !== 'number' || cur === 0) && typeof fVal === 'number' && Number.isFinite(fVal) && fVal !== 0) {
+          if (f === 'deltaWorkingCapital') {
+            if (
+              merged.deltaWorkingCapitalSource !== 'reported' &&
+              fallback.deltaWorkingCapitalSource === 'reported' &&
+              typeof fVal === 'number' &&
+              Number.isFinite(fVal)
+            ) {
+              merged.deltaWorkingCapital = fVal;
+              merged.deltaWorkingCapitalSource = 'reported';
+              merged.deltaWorkingCapitalMissing = false;
+              repaired.add(`deltaWorkingCapital←${fallback.sourceLabel ?? 'secondary'}`);
+            }
+            continue;
+          }
+          const isMissing = OPTIONAL_NUMERIC_FIELDS.has(f)
+            ? typeof cur !== 'number'
+            : typeof cur !== 'number' || cur === 0;
+          const canFill = OPTIONAL_NUMERIC_FIELDS.has(f)
+            ? typeof fVal === 'number' && Number.isFinite(fVal)
+            : typeof fVal === 'number' && Number.isFinite(fVal) && fVal !== 0;
+          if (isMissing && canFill) {
             if (guardBalanceIdentity && f === 'totalAssets' && merged.totalLiabilities > 0 && merged.equity !== 0) {
               const rhs = merged.totalLiabilities + merged.equity;
-              if (Math.abs(fVal - rhs) / Math.max(Math.abs(fVal), 1) > 0.005) continue;
+              if (Math.abs((fVal as number) - rhs) / Math.max(Math.abs(fVal as number), 1) > 0.005) continue;
             }
-            (merged as unknown as Record<string, number>)[f] = fVal;
+            (merged as unknown as Record<string, number>)[f] = fVal as number;
             repaired.add(`${String(f)}←${fallback.sourceLabel ?? 'secondary'}`);
           }
         }
@@ -10782,7 +11555,7 @@ function mergeFinancialYears(groups: FinancialYearData[][]): FinancialYearData[]
     result.push(finalizeFinancialYearIntegrity(merged));
   }
 
-  return result.sort((a, b) => a.year.localeCompare(b.year));
+  return applyDerivedWorkingCapitalChanges(result.sort((a, b) => a.year.localeCompare(b.year)));
 }
 
 /**
@@ -10863,7 +11636,7 @@ function parseCodalHtmlDatasource(
   html: string,
   sourceLabel?: string,
   options?: { allowSemiAnnual?: boolean },
-): { financials: FinancialYearData[]; diagnostics: CodalParseDiagnostics } {
+): { financials: FinancialYearData[]; consolidatedFinancials?: FinancialYearData[]; diagnostics: CodalParseDiagnostics } {
   const allowSemiAnnual = Boolean(options?.allowSemiAnnual);
   const emptyDiag: CodalParseDiagnostics = {
     sheets: [],
@@ -10886,8 +11659,10 @@ function parseCodalHtmlDatasource(
   }
 
   const sheets = Array.isArray(ds.sheets) ? (ds.sheets as Array<Record<string, unknown>>) : [];
-  const byYear = new Map<string, FinancialYearData>();
-  const matchPriority = new Map<string, number>();
+  const byYearMain = new Map<string, FinancialYearData>();
+  const byYearCons = new Map<string, FinancialYearData>();
+  const matchPriorityMain = new Map<string, number>();
+  const matchPriorityCons = new Map<string, number>();
 
   // Detect issuer profile from full datasource text
   const profileParts: string[] = [];
@@ -10971,6 +11746,9 @@ function parseCodalHtmlDatasource(
         ? 'consolidated'
         : 'main';
 
+      const activeByYear = tableScope === 'consolidated' ? byYearCons : byYearMain;
+      const activePriority = tableScope === 'consolidated' ? matchPriorityCons : matchPriorityMain;
+
       let inTaxSection = false;
       const taxSubStartedKeys = new Set<string>();
 
@@ -11021,11 +11799,8 @@ function parseCodalHtmlDatasource(
                     const rawCell = row[yc.col];
                     const num = parseFaNumber(rawCell);
                     if (num === null) continue;
-                    const existing = byYear.get(yc.year) ?? emptyYear(yc.year);
-                    if (existing.statementScope === 'main' && tableScope === 'consolidated' && matchPriority.has(`${yc.year}:tax`)) {
-                      continue;
-                    }
-                    const taxKey = `${yc.year}:${tableTitle}`;
+                    const existing = activeByYear.get(yc.year) ?? emptyYear(yc.year);
+                    const taxKey = `${yc.year}:${tableTitle}:${tableScope}`;
                     const subVal = num * unit.factor;
                     if (!taxSubStartedKeys.has(taxKey)) {
                       existing.tax = subVal;
@@ -11033,17 +11808,18 @@ function parseCodalHtmlDatasource(
                     } else {
                       existing.tax += subVal;
                     }
-                    matchPriority.set(`${yc.year}:tax`, 0);
+                    activePriority.set(`${yc.year}:tax`, 0);
+                    existing.statementScope = tableScope;
                     existing.hasPrimaryIncome = true;
                     existing.periodMonths = yc.periodMonths ?? (existing.periodMonths === 6 ? 6 : 12);
                     existing.unitNote = unit.label;
                     existing.issuerProfile = issuerProfile;
                     if (sourceLabel) existing.sourceLabel = sourceLabel;
-                    byYear.set(yc.year, existing);
+                    activeByYear.set(yc.year, existing);
                     emptyDiag.mappings.push({
                       year: yc.year,
                       field: 'tax',
-                      sheetName: diag.sheetName,
+                      sheetName: tableScope === 'consolidated' ? `${diag.sheetName} (تلفیقی)` : diag.sheetName,
                       sheetCategory: category,
                       matchedLabel: `مالیات - ${rawLabel}`.slice(0, 72),
                       rawCell: String(rawCell ?? '').slice(0, 28),
@@ -11082,24 +11858,25 @@ function parseCodalHtmlDatasource(
           const rawCell = row[yc.col];
           const num = parseFaNumber(rawCell);
           if (num === null) continue;
-          const scaled = rule.absValue ? Math.abs(num * unit.factor) : num * unit.factor;
-          const existing = byYear.get(yc.year) ?? emptyYear(yc.year);
+          const scaledRaw = rule.unscaled ? num : num * unit.factor;
+          const scaled = rule.absValue ? Math.abs(scaledRaw) : scaledRaw;
+          const existing = activeByYear.get(yc.year) ?? emptyYear(yc.year);
           const pKey = `${yc.year}:${rule.field}`;
-          const prevTier = matchPriority.get(pKey);
-          if (existing.statementScope === 'main' && tableScope === 'consolidated' && prevTier !== undefined) {
-            continue;
-          }
+          const prevTier = activePriority.get(pKey);
           if (
             prevTier === undefined ||
-            (existing.statementScope === 'consolidated' && tableScope === 'main') ||
             tier < prevTier ||
             (tier === prevTier && (existing[rule.field] === 0 || existing[rule.field] === undefined))
           ) {
             (existing as unknown as Record<string, number>)[rule.field] = scaled;
-            matchPriority.set(pKey, tier);
+            if (rule.field === 'deltaWorkingCapital') {
+              existing.deltaWorkingCapitalSource = 'reported';
+              existing.deltaWorkingCapitalMissing = false;
+            }
+            activePriority.set(pKey, tier);
             if (yc.fiscalPeriodEnd && !existing.fiscalPeriodEnd) existing.fiscalPeriodEnd = yc.fiscalPeriodEnd;
             existing.periodMonths = yc.periodMonths ?? (existing.periodMonths === 6 ? 6 : 12);
-            existing.statementScope = tableScope === 'main' ? 'main' : existing.statementScope === 'main' ? 'main' : 'consolidated';
+            existing.statementScope = tableScope;
             existing.unitNote = unit.label;
             existing.issuerProfile = issuerProfile;
             if (yc.isRestated) existing.isRestatedSource = true;
@@ -11107,16 +11884,16 @@ function parseCodalHtmlDatasource(
             if (category === 'income') existing.hasPrimaryIncome = true;
             if (category === 'balance') existing.hasPrimaryBalance = true;
             if (category === 'cashflow') existing.hasPrimaryCashflow = true;
-            byYear.set(yc.year, existing);
+            activeByYear.set(yc.year, existing);
             emptyDiag.mappings.push({
               year: yc.year,
               field: rule.field,
-              sheetName: diag.sheetName,
+              sheetName: tableScope === 'consolidated' ? `${diag.sheetName} (تلفیقی)` : diag.sheetName,
               sheetCategory: category,
               matchedLabel: rawLabel.slice(0, 72),
               rawCell: String(rawCell ?? '').slice(0, 28),
-              unitLabel: unit.label,
-              unitFactor: unit.factor,
+              unitLabel: rule.unscaled ? 'ریال/سهم' : unit.label,
+              unitFactor: rule.unscaled ? 1 : unit.factor,
               valueBillionRial: Number(scaled.toFixed(3)),
               priorityTier: tier,
               status: 'matched',
@@ -11156,16 +11933,19 @@ function parseCodalHtmlDatasource(
       allDsTables.push({ name: String(table.title_Fa ?? sheet.title_Fa ?? 'HTML Table'), rows });
     }
   }
-  applySupplementaryCodalTables(
-    allDsTables,
-    byYear,
-    detectUnitForSheet([[]]),
-    issuerProfile,
-    sourceLabel,
-    emptyDiag.mappings,
-  );
+  const suppUnit = detectUnitForSheet([[]]);
+  if (byYearMain.size > 0) {
+    applySupplementaryCodalTables(allDsTables, byYearMain, suppUnit, issuerProfile, sourceLabel, emptyDiag.mappings);
+  }
+  if (byYearCons.size > 0) {
+    applySupplementaryCodalTables(allDsTables, byYearCons, suppUnit, issuerProfile, sourceLabel, emptyDiag.mappings);
+  }
 
-  const financials = mergeFinancialYears([Array.from(byYear.values())]);
+  const mainFinancials = byYearMain.size > 0 ? mergeFinancialYears([Array.from(byYearMain.values())]) : [];
+  const consFinancials = byYearCons.size > 0 ? mergeFinancialYears([Array.from(byYearCons.values())]) : [];
+  const financials = mainFinancials.length > 0 ? mainFinancials : consFinancials;
+  const consolidatedFinancials = mainFinancials.length > 0 && consFinancials.length > 0 ? consFinancials : undefined;
+
   const accountingSummary: Record<string, CodalAccountingCheck[]> = {};
   for (const row of financials) {
     if (row.accountingChecks?.length) accountingSummary[row.year] = row.accountingChecks;
@@ -11179,6 +11959,7 @@ function parseCodalHtmlDatasource(
 
   return {
     financials,
+    consolidatedFinancials,
     diagnostics: emptyDiag,
   };
 }
@@ -11351,13 +12132,16 @@ function applySupplementaryCodalTables(
     const unit = localUnit.isAssumed ? defaultUnit : localUnit;
 
     // 1) Overhead + G&A/Selling table depreciation (standard direct-method Codal N-10 disclosure)
+    const tableDescCol = findDescriptionCol(matrix, 0);
     for (let r = 0; r < matrix.length; r++) {
       const row = matrix[r] ?? [];
-      const label = normalizeFaText(row[0] ?? '');
+      const row0Text = normalizeFaText(row[0] ?? '');
+      const label = row0Text && parseFaNumber(row0Text) === null ? row0Text : normalizeFaText(row[tableDescCol] ?? row[0] ?? '');
+      const labelColIdx = row0Text && parseFaNumber(row0Text) === null ? 0 : tableDescCol;
       const lKey = stripFaSpaces(label);
       if (!lKey.includes(stripFaSpaces('هزینه استهلاک')) || lKey.includes(stripFaSpaces('انباشته'))) continue;
       // Only treat rows with numeric cells in multiple columns
-      const numVals = row.slice(1).map(parseFaNumber);
+      const numVals = row.slice(labelColIdx + 1).map(parseFaNumber);
       if (!numVals.some((n) => n !== null && n > 0)) continue;
 
       // Scan up to 8 rows above for the column year headers (excluding forecast columns!)
@@ -11592,7 +12376,7 @@ function parseCodalPdfPagesToFinancials(
   pages: ParsedPdfPageInput[],
   sourceLabel = 'pdf:codal',
   options?: { allowSemiAnnual?: boolean },
-): { financials: FinancialYearData[]; diagnostics: CodalParseDiagnostics } {
+): { financials: FinancialYearData[]; consolidatedFinancials?: FinancialYearData[]; diagnostics: CodalParseDiagnostics } {
   const allowSemiAnnual = Boolean(options?.allowSemiAnnual);
   const emptyDiag: CodalParseDiagnostics = {
     sheets: [],
@@ -11613,9 +12397,10 @@ function parseCodalPdfPagesToFinancials(
   const issuerProfile = detectIssuerProfile(corpusParts.join(' '));
   emptyDiag.issuerProfile = issuerProfile;
 
-  const byYear = new Map<string, FinancialYearData>();
-  const matchPriority = new Map<string, number>();
-  const mainFields = new Set<string>();
+  const byYearMain = new Map<string, FinancialYearData>();
+  const byYearCons = new Map<string, FinancialYearData>();
+  const matchPriorityMain = new Map<string, number>();
+  const matchPriorityCons = new Map<string, number>();
   const docDefaultUnit = detectDocumentDefaultUnit(pages.map((p) => ({ rows: p.rows })));
 
   // Remember latest active statement context so continuation pages without repeated headers stay parsed
@@ -11746,13 +12531,14 @@ function parseCodalPdfPagesToFinancials(
               lKey.includes(stripFaSpaces('سنوات قبل')) ||
               lKey.includes(stripFaSpaces('دوره جاری'));
             if (isTaxSubRow && hasAnyNumOnRow) {
+              const activeByYear = tableScope === 'consolidated' ? byYearCons : byYearMain;
+              const activePriority = tableScope === 'consolidated' ? matchPriorityCons : matchPriorityMain;
               for (const yc of accepted) {
                 const rawCell = row[yc.col];
                 const num = parseFaNumber(rawCell);
                 if (num === null) continue;
                 const pTaxKey = `${yc.year}:tax`;
-                if (mainFields.has(pTaxKey) && tableScope === 'consolidated') continue;
-                const existing = byYear.get(yc.year) ?? emptyYear(yc.year);
+                const existing = activeByYear.get(yc.year) ?? emptyYear(yc.year);
                 const taxKey = `${yc.year}:pdf:${page.pageNumber}:${tableScope}`;
                 const subVal = num * unit.factor;
                 if (!taxSubStartedKeys.has(taxKey)) {
@@ -11761,18 +12547,18 @@ function parseCodalPdfPagesToFinancials(
                 } else {
                   existing.tax += subVal;
                 }
-                matchPriority.set(pTaxKey, 0);
-                if (tableScope === 'main') mainFields.add(pTaxKey);
+                activePriority.set(pTaxKey, 0);
+                existing.statementScope = tableScope;
                 existing.hasPrimaryIncome = true;
                 existing.periodMonths = yc.periodMonths ?? (existing.periodMonths === 6 ? 6 : 12);
                 existing.unitNote = unit.label;
                 existing.issuerProfile = issuerProfile;
                 if (sourceLabel) existing.sourceLabel = sourceLabel;
-                byYear.set(yc.year, existing);
+                activeByYear.set(yc.year, existing);
                 emptyDiag.mappings.push({
                   year: yc.year,
                   field: 'tax',
-                  sheetName: diag.sheetName,
+                  sheetName: tableScope === 'consolidated' ? `${diag.sheetName} (تلفیقی)` : diag.sheetName,
                   sheetCategory: category,
                   matchedLabel: `مالیات - ${rawLabel}`.slice(0, 72),
                   rawCell: String(rawCell ?? '').slice(0, 28),
@@ -11808,29 +12594,31 @@ function parseCodalPdfPagesToFinancials(
       }
 
       const { rule, tier } = m;
+      const activeByYear = tableScope === 'consolidated' ? byYearCons : byYearMain;
+      const activePriority = tableScope === 'consolidated' ? matchPriorityCons : matchPriorityMain;
       for (const yc of accepted) {
         const rawCell = row[yc.col];
         const num = parseFaNumber(rawCell);
         if (num === null) continue;
-        const scaled = rule.absValue ? Math.abs(num * unit.factor) : num * unit.factor;
-        const existing = byYear.get(yc.year) ?? emptyYear(yc.year);
+        const scaledRaw = rule.unscaled ? num : num * unit.factor;
+        const scaled = rule.absValue ? Math.abs(scaledRaw) : scaledRaw;
+        const existing = activeByYear.get(yc.year) ?? emptyYear(yc.year);
         const pKey = `${yc.year}:${rule.field}`;
-        const prevTier = matchPriority.get(pKey);
-        if (mainFields.has(pKey) && tableScope === 'consolidated') {
-          continue;
-        }
+        const prevTier = activePriority.get(pKey);
         if (
           prevTier === undefined ||
-          (tableScope === 'main' && !mainFields.has(pKey)) ||
           tier < prevTier ||
           (tier === prevTier && (existing[rule.field] === 0 || existing[rule.field] === undefined))
         ) {
           (existing as unknown as Record<string, number>)[rule.field] = scaled;
-          matchPriority.set(pKey, tier);
-          if (tableScope === 'main') mainFields.add(pKey);
+          if (rule.field === 'deltaWorkingCapital') {
+            existing.deltaWorkingCapitalSource = 'reported';
+            existing.deltaWorkingCapitalMissing = false;
+          }
+          activePriority.set(pKey, tier);
           if (yc.fiscalPeriodEnd && !existing.fiscalPeriodEnd) existing.fiscalPeriodEnd = yc.fiscalPeriodEnd;
           existing.periodMonths = yc.periodMonths ?? (existing.periodMonths === 6 ? 6 : 12);
-          existing.statementScope = tableScope === 'main' ? 'main' : existing.statementScope === 'main' ? 'main' : 'consolidated';
+          existing.statementScope = tableScope;
           existing.unitNote = unit.label;
           existing.issuerProfile = issuerProfile;
           if (yc.isRestated) existing.isRestatedSource = true;
@@ -11838,16 +12626,16 @@ function parseCodalPdfPagesToFinancials(
           if (category === 'income') existing.hasPrimaryIncome = true;
           if (category === 'balance') existing.hasPrimaryBalance = true;
           if (category === 'cashflow') existing.hasPrimaryCashflow = true;
-          byYear.set(yc.year, existing);
+          activeByYear.set(yc.year, existing);
           emptyDiag.mappings.push({
             year: yc.year,
             field: rule.field,
-            sheetName: diag.sheetName,
+            sheetName: tableScope === 'consolidated' ? `${diag.sheetName} (تلفیقی)` : diag.sheetName,
             sheetCategory: category,
             matchedLabel: rawLabel.slice(0, 72),
             rawCell: String(rawCell ?? '').slice(0, 28),
-            unitLabel: unit.label,
-            unitFactor: unit.factor,
+            unitLabel: rule.unscaled ? 'ریال/سهم' : unit.label,
+            unitFactor: rule.unscaled ? 1 : unit.factor,
             valueBillionRial: Number(scaled.toFixed(3)),
             priorityTier: tier,
             status: 'matched',
@@ -11860,16 +12648,20 @@ function parseCodalPdfPagesToFinancials(
   }
 
   // Extract supplementary depreciation (overhead + admin/selling) and declared dividend from raw PDF pages
-  applySupplementaryCodalTables(
-    pages.map((p) => ({ name: `PDF صفحه ${p.pageNumber}`, rows: p.rows })),
-    byYear,
-    docDefaultUnit ?? detectUnitForSheet([[]]),
-    issuerProfile,
-    sourceLabel,
-    emptyDiag.mappings,
-  );
+  const suppPdfTables = pages.map((p) => ({ name: `PDF صفحه ${p.pageNumber}`, rows: p.rows }));
+  const suppPdfUnit = docDefaultUnit ?? detectUnitForSheet([[]]);
+  if (byYearMain.size > 0) {
+    applySupplementaryCodalTables(suppPdfTables, byYearMain, suppPdfUnit, issuerProfile, sourceLabel, emptyDiag.mappings);
+  }
+  if (byYearCons.size > 0) {
+    applySupplementaryCodalTables(suppPdfTables, byYearCons, suppPdfUnit, issuerProfile, sourceLabel, emptyDiag.mappings);
+  }
 
-  const financials = mergeFinancialYears([Array.from(byYear.values())]);
+  const mainFinancials = byYearMain.size > 0 ? mergeFinancialYears([Array.from(byYearMain.values())]) : [];
+  const consFinancials = byYearCons.size > 0 ? mergeFinancialYears([Array.from(byYearCons.values())]) : [];
+  const financials = mainFinancials.length > 0 ? mainFinancials : consFinancials;
+  const consolidatedFinancials = mainFinancials.length > 0 && consFinancials.length > 0 ? consFinancials : undefined;
+
   const accountingSummary: Record<string, CodalAccountingCheck[]> = {};
   for (const row of financials) {
     if (row.accountingChecks?.length) accountingSummary[row.year] = row.accountingChecks;
@@ -11884,7 +12676,7 @@ function parseCodalPdfPagesToFinancials(
     emptyDiag.warnings.push('هیچ جدول صورت مالی قابل‌خواندن متنی در صفحات این PDF یافت نشد (ممکن است فایل اسکن تصویری باشد).');
   }
 
-  return { financials, diagnostics: emptyDiag };
+  return { financials, consolidatedFinancials, diagnostics: emptyDiag };
 }
 
 // Build tokens from positioned glyphs (visual order), then restore logical RTL order
@@ -11975,20 +12767,21 @@ function splitPdfStatementSegments(pages: ParsedPdfPageInput[]) {
       const isStopSection =
         t.startsWith('اطلاعات این فرم') ||
         (row.length === 1 &&
-          t.length < 80 &&
-          /^(درآمدهای عملیاتی و بهای تمام شده|درامدهای عملیاتی و بهای تمام شده|روند فروش و بهای تمام شده|هزینه های سربار و هزینه های عمومی|برنامه شرکت در خصوص تقسیم سود|وضعیت شرکت های سرمایه پذیر|منابع تامین مالی)/.test(
+          t.length < 90 &&
+          /^(درآمدهای عملیاتی و بهای تمام شده|درامدهای عملیاتی و بهای تمام شده|روند فروش و بهای تمام شده|هزینه های سربار و هزینه های عمومی|برنامه شرکت در خصوص تقسیم سود|وضعیت شرکت های سرمایه پذیر|منابع تامین مالی|سایر درامدهای عملیاتی|سایر هزینه های عملیاتی|سایر توضیحات)/.test(
             t,
           ));
       const isTitle =
         isStopSection ||
-        (row.length === 1 && t.length < 60 && /^(صورت (سود|وضعیت|تغییرات|جریان)|ترازنامه)/.test(t));
+        (row.length === 1 && t.length < 90 && /^(صورت (سود|وضعیت|تغییرات|جریان)|ترازنامه)/.test(t));
       if (isTitle) {
         found = true;
         const cat: CodalSheetCategory | null =
           isStopSection || /جامع|تغییرات|اطلاعات/.test(t)
             ? null
             : /جریان/.test(t) ? 'cashflow' : /وضعیت|ترازنامه/.test(t) ? 'balance' : 'income';
-        cur = cat ? { cat, scope: /تلفیقی/.test(t) ? 'consolidated' : 'main' } : null;
+        const cleanScopeTitle = t.replace(/غیر\s*تلفیقی/g, '').replace(/منفرد/g, '');
+        cur = cat ? { cat, scope: /تلفیقی/.test(cleanScopeTitle) ? 'consolidated' : 'main' } : null;
         seg = null;
       }
       if (!cur) continue;
@@ -12073,7 +12866,7 @@ async function parseCodalPdfBuffer(
   buffer: Buffer | ArrayBuffer,
   sourceLabel = 'pdf:codal',
   options?: { allowSemiAnnual?: boolean },
-): Promise<{ financials: FinancialYearData[]; diagnostics: CodalParseDiagnostics; pageCount: number }> {
+): Promise<{ financials: FinancialYearData[]; consolidatedFinancials?: FinancialYearData[]; diagnostics: CodalParseDiagnostics; pageCount: number }> {
   const pages = await extractPdfTableRows(buffer);
   const parsed = parseCodalPdfPagesToFinancials(pages, sourceLabel, options);
   return { ...parsed, pageCount: pages.length };
@@ -12535,8 +13328,10 @@ function computeKeyRatios(stock: StockProfile): KeyRatiosResult {
 
   // Market Cap in Billion Rials = (shares * 1e6 * priceRial) / 1e9 = sharesMillions * priceRial / 1000
   const marketCapBillionRial = hasValidShares ? (sharesMillions * stock.closePrice) / 1000 : 0;
+  const latestLiquidCash = getLiquidCash(latest);
+  const previousLiquidCash = previous ? getLiquidCash(previous) : latestLiquidCash;
   const enterpriseValueBillionRial = hasValidShares
-    ? marketCapBillionRial + latest.totalDebt - latest.cash
+    ? marketCapBillionRial + latest.totalDebt - latestLiquidCash
     : 0;
 
   // Per-share metrics in Rials (Billion Rials * 1000 / sharesMillions)
@@ -12586,8 +13381,8 @@ function computeKeyRatios(stock: StockProfile): KeyRatiosResult {
   // Consistent tax sign check: if ebt > 0 and tax > 0 -> expense; negative tax -> credit (do not clamp silently to wrong positive rate)
   const effectiveTaxRate = latest.ebt > 0 ? Math.min(Math.max(latest.tax / latest.ebt, 0), 0.35) : 0;
   const nopat = latest.ebit * (1 - effectiveTaxRate);
-  const endInvestedCapital = latest.equity + latest.totalDebt - latest.cash;
-  const prevInvestedCapital = previous ? previous.equity + previous.totalDebt - previous.cash : endInvestedCapital;
+  const endInvestedCapital = latest.equity + latest.totalDebt - latestLiquidCash;
+  const prevInvestedCapital = previous ? previous.equity + previous.totalDebt - previousLiquidCash : endInvestedCapital;
   const investedCapital = previous && prevInvestedCapital > 0 && endInvestedCapital > 0
     ? (endInvestedCapital + prevInvestedCapital) / 2
     : endInvestedCapital;
@@ -12655,7 +13450,7 @@ function computeKeyRatios(stock: StockProfile): KeyRatiosResult {
   const rocePct = latest.totalAssets > 0 && capitalEmployed > 0 ? (latest.ebit / capitalEmployed) * 100 : null;
   const cfoMarginPct = latest.revenue > 0 && latest.cfo !== 0 ? (latest.cfo / latest.revenue) * 100 : null;
 
-  const cashRatio = latest.currentLiabilities > 0 ? latest.cash / latest.currentLiabilities : null;
+  const cashRatio = latest.currentLiabilities > 0 ? latestLiquidCash / latest.currentLiabilities : null;
   const nwcBillionRial =
     latest.currentAssets > 0 || latest.currentLiabilities > 0
       ? latest.currentAssets - latest.currentLiabilities
@@ -12872,7 +13667,7 @@ function computeDcfModel(stock: StockProfile, assumptions: DcfAssumptions): DcfR
   const marketCapBillionRial = hasValidShares ? (sharesMillions * stock.closePrice) / 1000 : 0;
 
   const totalDebtBillionRial = latest.totalDebt;
-  const cashBillionRial = latest.cash;
+  const cashBillionRial = getLiquidCash(latest);
   const netDebtBillionRial =
     assumptions.netDebtOverrideBillionRial !== undefined
       ? assumptions.netDebtOverrideBillionRial
@@ -15526,11 +16321,13 @@ function feCompute106Metrics(
   const avgAp = c.accountsPayable !== undefined ? avg(c.accountsPayable, p?.accountsPayable) : null;
   const effTaxRate = c.ebt > 0 && c.tax >= 0 ? feClamp(c.tax / c.ebt, 0, 0.5) : 0.225;
   const nopat = c.ebit * (1 - effTaxRate);
-  const investedCap = Math.max(0, c.totalDebt + c.equity - c.cash);
-  const avgIC = p ? (investedCap + Math.max(0, p.totalDebt + p.equity - p.cash)) / 2 : investedCap;
+  const cLiquid = getLiquidCash(c);
+  const pLiquid = p ? getLiquidCash(p) : cLiquid;
+  const investedCap = Math.max(0, c.totalDebt + c.equity - cLiquid);
+  const avgIC = p ? (investedCap + Math.max(0, p.totalDebt + p.equity - pLiquid)) / 2 : investedCap;
   const nwc = c.currentAssets - c.currentLiabilities;
   const prevNwc = p ? p.currentAssets - p.currentLiabilities : null;
-  const netDebt = c.totalDebt - c.cash;
+  const netDebt = c.totalDebt - cLiquid;
   const fcf = c.cfo - c.capex;
   const prevFcf = p ? p.cfo - p.capex : null;
   const fcfe = fcf + (p ? c.totalDebt - p.totalDebt : 0);
@@ -15544,7 +16341,7 @@ function feCompute106Metrics(
   const roa = feDiv(c.netIncome, avgAssets);
   const roe = c.equity > 0 && avgEquity > 0 ? feDiv(c.netIncome, avgEquity) : null;
   const roic = feDiv(nopat, avgIC);
-  const rnoaDen = (c.totalAssets - c.cash - Math.max(0, c.currentLiabilities - c.shortTermDebt));
+  const rnoaDen = (c.totalAssets - cLiquid - Math.max(0, c.currentLiabilities - c.shortTermDebt));
   const nonBank: FeIndustryId[] = ['banking', 'insurance'];
   const i1 = (key: string, label: string, val: number | null | undefined, unit = 'B-IRR'): FeTraceInput => ({
     key, label, value: feFinite(val) ? val : null, unit, source: c.sourceLabel ?? pl, period: pl,
@@ -15586,15 +16383,15 @@ function feCompute106Metrics(
   // ── 2. LIQUIDITY (12 metrics) ──
   add('LIQ-01', 'liquidity', 'نسبت جاری', 'Current Ratio', feDiv(c.currentAssets, c.currentLiabilities), 'x', 'CurrentAssets / CurrentLiab', [i1('ca', 'دارایی جاری', c.currentAssets), i1('cl', 'بدهی جاری', c.currentLiabilities)], 'توان پوشش تعهدات کوتاه‌مدت از محل دارایی‌های جاری.', { excludedIndustries: nonBank });
   add('LIQ-02', 'liquidity', 'نسبت آنی (سریع)', 'Quick Ratio', feDiv(c.currentAssets - c.inventory, c.currentLiabilities), 'x', '(CA − Inventory) / CL', [i1('ca', 'دارایی جاری', c.currentAssets), i1('inv', 'موجودی کالا', c.inventory), i1('cl', 'بدهی جاری', c.currentLiabilities)], 'پوشش بدهی کوتاه‌مدت بدون وابستگی به فروش موجودی.', { excludedIndustries: nonBank });
-  add('LIQ-03', 'liquidity', 'نسبت وجه نقد', 'Cash Ratio', feDiv(c.cash, c.currentLiabilities), 'x', 'Cash / CurrentLiab', [i1('cash', 'نقد', c.cash), i1('cl', 'بدهی جاری', c.currentLiabilities)], 'سخت‌گیرانه‌ترین معیار نقدینگی آنی.', { excludedIndustries: nonBank });
+  add('LIQ-03', 'liquidity', 'نسبت وجه نقد', 'Cash Ratio', feDiv(cLiquid, c.currentLiabilities), 'x', '(Cash+STInv) / CurrentLiab', [i1('cash', 'نقد', c.cash), i1('stInv', 'سرمایه‌گذاری کوتاه‌مدت', c.shortTermInvestments ?? 0), i1('cl', 'بدهی جاری', c.currentLiabilities)], 'سخت‌گیرانه‌ترین معیار نقدینگی آنی (موجودی نقد + سرمایه‌گذاری کوتاه‌مدت).', { excludedIndustries: nonBank });
   add('LIQ-04', 'liquidity', 'نسبت نقدینگی عملیاتی', 'Operating Cash Flow Ratio', feDiv(c.cfo, c.currentLiabilities), 'x', 'CFO / CurrentLiab', [i1('cfo', 'CFO', c.cfo), i1('cl', 'بدهی جاری', c.currentLiabilities)], 'پوشش بدهی جاری از جریان نقد عملیاتی سالانه.', { excludedIndustries: nonBank });
-  add('LIQ-05', 'liquidity', 'دوره دفاعی (روز)', 'Defensive Interval Ratio', feDiv((c.cash + c.receivables) * 365, c.cogs + c.operatingExpenses), 'days', '(Cash+Receivables)×365 / (COGS+OpEx)', [i1('cash', 'نقد', c.cash), i1('rec', 'مطالبات', c.receivables)], 'تعداد روزهای ادامه فعالیت بدون فروش جدید.', { excludedIndustries: nonBank });
+  add('LIQ-05', 'liquidity', 'دوره دفاعی (روز)', 'Defensive Interval Ratio', feDiv((cLiquid + c.receivables) * 365, c.cogs + c.operatingExpenses), 'days', '(Cash+STInv+Receivables)×365 / (COGS+OpEx)', [i1('cash', 'نقد و معادل', cLiquid), i1('rec', 'مطالبات', c.receivables)], 'تعداد روزهای ادامه فعالیت بدون فروش جدید.', { excludedIndustries: nonBank });
   add('LIQ-06', 'liquidity', 'سرمایه در گردش خالص (NWC)', 'Net Working Capital', nwc, 'B-IRR', 'CurrentAssets − CurrentLiab', [i1('ca', 'دارایی جاری', c.currentAssets), i1('cl', 'بدهی جاری', c.currentLiabilities)], 'ذخیره سرمایه جاری در اختیار عملیات.', { excludedIndustries: nonBank });
   add('LIQ-07', 'liquidity', 'سرمایه در گردش به فروش', 'NWC / Sales', pct(feDiv(nwc, c.revenue)), '%', '(CA − CL) / Revenue × 100', [i1('nwc', 'NWC', nwc), i1('rev', 'درآمد', c.revenue)], 'نیاز نقدی به سرمایه در گردش به ازای هر واحد فروش.', { excludedIndustries: nonBank });
   add('LIQ-08', 'liquidity', 'سرمایه در گردش به کل دارایی', 'NWC / Total Assets', pct(feDiv(nwc, c.totalAssets)), '%', '(CA − CL) / TotalAssets × 100', [i1('nwc', 'NWC', nwc), i1('ta', 'دارایی کل', c.totalAssets)], 'سهم سرمایه در گردش در ساختار کل ترازنامه.', { excludedIndustries: nonBank });
   add('LIQ-09', 'liquidity', 'نسبت دارایی جاری به کل دارایی', 'CA / Total Assets', pct(feDiv(c.currentAssets, c.totalAssets)), '%', 'CA / TotalAssets × 100', [i1('ca', 'دارایی جاری', c.currentAssets), i1('ta', 'دارایی کل', c.totalAssets)], 'درجه نقدشوندگی کلی ترازنامه شرکت.');
-  add('LIQ-10', 'liquidity', 'نقد به کل بدهی مالی', 'Cash / Total Debt', feDiv(c.cash, c.totalDebt), 'x', 'Cash / TotalDebt', [i1('cash', 'نقد', c.cash), i1('debt', 'بدهی مالی', c.totalDebt)], 'بخشی از تسهیلات که بلافاصله با نقد قابل تسویه است.', { excludedIndustries: ['banking'] });
-  add('LIQ-11', 'liquidity', 'شکاف نقدینگی کوتاه‌مدت', 'Cash − Short-Term Debt', c.cash - c.shortTermDebt, 'B-IRR', 'Cash − ShortTermDebt', [i1('cash', 'نقد', c.cash), i1('std', 'بدهی مالی کوتاه‌مدت', c.shortTermDebt)], 'مثبت بودن نشانه حاشیه امن در برابر سررسیدهای نزدیک.');
+  add('LIQ-10', 'liquidity', 'نقد به کل بدهی مالی', 'Cash / Total Debt', feDiv(cLiquid, c.totalDebt), 'x', '(Cash+STInv) / TotalDebt', [i1('cash', 'نقد و معادل', cLiquid), i1('debt', 'بدهی مالی', c.totalDebt)], 'بخشی از تسهیلات که بلافاصله با نقد و سرمایه‌گذاری کوتاه‌مدت قابل تسویه است.', { excludedIndustries: ['banking'] });
+  add('LIQ-11', 'liquidity', 'شکاف نقدینگی کوتاه‌مدت', 'Cash − Short-Term Debt', cLiquid - c.shortTermDebt, 'B-IRR', '(Cash+STInv) − ShortTermDebt', [i1('cash', 'نقد و معادل', cLiquid), i1('std', 'بدهی مالی کوتاه‌مدت', c.shortTermDebt)], 'مثبت بودن نشانه حاشیه امن در برابر سررسیدهای نزدیک.');
   add('LIQ-12', 'liquidity', 'نسبت مطالبات به دارایی جاری', 'Receivables / CA', pct(feDiv(c.receivables, c.currentAssets)), '%', 'Receivables / CurrentAssets × 100', [i1('rec', 'مطالبات', c.receivables), i1('ca', 'دارایی جاری', c.currentAssets)], 'تمرکز نقدینگی روی مطالبات احتمالی یا معوق.');
 
   // ── 3. EFFICIENCY (12 metrics) ──
@@ -15622,9 +16419,9 @@ function feCompute106Metrics(
   add('SOLV-04', 'solvency', 'بدهی بلندمدت به سرمایه کل', 'LT Debt / Total Capital', pct(feDiv(c.longTermDebt, c.longTermDebt + c.equity)), '%', 'LTDebt / (LTDebt+Equity) × 100', [i1('ltd', 'بدهی بلندمدت', c.longTermDebt), i1('eq', 'حقوق مالکانه', c.equity)], 'سهم بدهی بلندمدت در ساختار سرمایه.');
   add('SOLV-05', 'solvency', 'نسبت حقوق مالکانه (مالکیت)', 'Equity Ratio', pct(feDiv(c.equity, c.totalAssets)), '%', 'Equity / TotalAssets × 100', [i1('eq', 'حقوق مالکانه', c.equity), i1('ta', 'دارایی کل', c.totalAssets)], 'سهم سهامداران در تامین مالی کل دارایی‌ها.');
   add('SOLV-06', 'solvency', 'ضریب اهرم مالی (Equity Multiplier)', 'Financial Leverage', c.equity > 0 ? feDiv(c.totalAssets, c.equity) : null, 'x', 'TotalAssets / Equity', [i1('ta', 'دارایی کل', c.totalAssets), i1('eq', 'حقوق مالکانه', c.equity)], 'ضریب سوم مدل دوپونت.');
-  add('SOLV-07', 'solvency', 'بدهی خالص (Net Debt)', 'Net Debt', netDebt, 'B-IRR', 'TotalDebt − Cash', [i1('debt', 'بدهی مالی', c.totalDebt), i1('cash', 'نقد', c.cash)], 'بدهی واقعی پس از کسر نقدینگی.');
-  add('SOLV-08', 'solvency', 'بدهی خالص به EBITDA', 'Net Debt / EBITDA', feDiv(netDebt, c.ebitda), 'x', '(TotalDebt − Cash) / EBITDA', [i1('nd', 'بدهی خالص', netDebt), i1('ebitda', 'EBITDA', c.ebitda)], 'چند سال EBITDA برای بازپرداخت کامل بدهی خالص لازم است.', { excludedIndustries: nonBank });
-  add('SOLV-09', 'solvency', 'بدهی خالص به EBIT', 'Net Debt / EBIT', feDiv(netDebt, c.ebit), 'x', '(TotalDebt − Cash) / EBIT', [i1('nd', 'بدهی خالص', netDebt), i1('ebit', 'EBIT', c.ebit)], 'نسخه سخت‌گیرانه‌تر پوشش بدهی با کسر استهلاک.', { excludedIndustries: nonBank });
+  add('SOLV-07', 'solvency', 'بدهی خالص (Net Debt)', 'Net Debt', netDebt, 'B-IRR', 'TotalDebt − (Cash+STInv)', [i1('debt', 'بدهی مالی', c.totalDebt), i1('cash', 'نقد و معادل', cLiquid)], 'بدهی واقعی پس از کسر نقدینگی و سرمایه‌گذاری‌های کوتاه‌مدت.');
+  add('SOLV-08', 'solvency', 'بدهی خالص به EBITDA', 'Net Debt / EBITDA', feDiv(netDebt, c.ebitda), 'x', '(TotalDebt − Cash−STInv) / EBITDA', [i1('nd', 'بدهی خالص', netDebt), i1('ebitda', 'EBITDA', c.ebitda)], 'چند سال EBITDA برای بازپرداخت کامل بدهی خالص لازم است.', { excludedIndustries: nonBank });
+  add('SOLV-09', 'solvency', 'بدهی خالص به EBIT', 'Net Debt / EBIT', feDiv(netDebt, c.ebit), 'x', '(TotalDebt − Cash−STInv) / EBIT', [i1('nd', 'بدهی خالص', netDebt), i1('ebit', 'EBIT', c.ebit)], 'نسخه سخت‌گیرانه‌تر پوشش بدهی با کسر استهلاک.', { excludedIndustries: nonBank });
   add('SOLV-10', 'solvency', 'بدهی خالص به حقوق مالکانه', 'Net Debt / Equity', c.equity > 0 ? feDiv(netDebt, c.equity) : null, 'x', 'NetDebt / Equity', [i1('nd', 'بدهی خالص', netDebt), i1('eq', 'حقوق مالکانه', c.equity)], 'اهرم خالص شرکت پس از کسر وجه نقد.');
   add('SOLV-11', 'solvency', 'بدهی مالی به جریان نقد عملیاتی', 'Total Debt / CFO', feDiv(c.totalDebt, c.cfo), 'x', 'TotalDebt / CFO', [i1('debt', 'بدهی مالی', c.totalDebt), i1('cfo', 'CFO', c.cfo)], 'توان بازپرداخت تسهیلات از محل جریان نقد عملیاتی.');
   add('SOLV-12', 'solvency', 'نسبت پوشش بهره (TIE)', 'Interest Coverage (EBIT)', feDiv(c.ebit, c.financialExpenses), 'x', 'EBIT / FinancialExpenses', [i1('ebit', 'EBIT', c.ebit), i1('finExp', 'هزینه مالی', c.financialExpenses)], 'حاشیه ایمنی پرداخت هزینه مالی از سود عملیاتی.', { excludedIndustries: ['banking'] });
@@ -15873,10 +16670,12 @@ function feComputeAccrualSuite(
   let dechowFStatus: FeStatus = 'MISSING_INPUT';
   let dechowFNote = 'برای F-Score دچو (۲۰۱۱) دو سال متوالی و اقلام ترازنامه/سود و زیان لازم است. ضرایب بر پایه داده‌های SEC آمریکا هستند.';
   if (c && p && avgA > 0 && p.totalAssets > 0) {
-    const rsst = ((c.currentAssets - c.cash - (c.currentLiabilities - c.shortTermDebt)) - (p.currentAssets - p.cash - (p.currentLiabilities - p.shortTermDebt))) / avgA;
+    const cLiq = getLiquidCash(c);
+    const pLiq = getLiquidCash(p);
+    const rsst = ((c.currentAssets - cLiq - (c.currentLiabilities - c.shortTermDebt)) - (p.currentAssets - pLiq - (p.currentLiabilities - p.shortTermDebt))) / avgA;
     const chgRec = (c.receivables - p.receivables) / avgA;
     const chgInv = (c.inventory - p.inventory) / avgA;
-    const softAssets = (c.totalAssets - c.fixedAssets - c.cash) / c.totalAssets;
+    const softAssets = (c.totalAssets - c.fixedAssets - cLiq) / c.totalAssets;
     const chgCs = p.revenue - (p.receivables - c.receivables) !== 0 ? ((c.revenue - (c.receivables - p.receivables)) / p.revenue - 1) : 0;
     const chgRoa = (c.netIncome / avgA) - (p.netIncome / p.totalAssets);
     const actualIssue = c.sharesMillions && p.sharesMillions ? (c.sharesMillions > p.sharesMillions ? 1 : 0) : null;
@@ -18040,9 +18839,10 @@ function InteractiveChartFrame<T>({
   );
 
   const maxPanStart = Math.max(0, total - windowLen);
+  const parsedHeight = Number(heightClass.match(/h-\[(\d+)px\]/)?.[1] ?? 260);
 
   return (
-    <div className="space-y-1.5 w-full">
+    <div className="space-y-1.5 w-full min-w-0">
       <div className="flex items-center justify-between gap-2 text-[11px]" dir="rtl">
         <div className="flex items-center gap-1.5 min-w-0">
           {title && <span className="font-semibold text-slate-700 dark:text-[#cbd5e1] truncate">{title}</span>}
@@ -18088,7 +18888,7 @@ function InteractiveChartFrame<T>({
           </div>
         )}
       </div>
-      <div className={`${heightClass} w-full`} dir="ltr" onWheel={handleWheel}>
+      <div className={`${heightClass} w-full min-w-0 relative`} style={{ minHeight: parsedHeight }} dir="ltr" onWheel={handleWheel}>
         {children(visibleData)}
       </div>
       {isZoomed && maxPanStart > 0 && (
@@ -18195,6 +18995,7 @@ interface HeaderProps {
   sidebarCollapsed?: boolean;
   onToggleSidebarCollapse?: () => void;
   onOpenThemeCustomizer?: () => void;
+  onOpenDebugConsole?: () => void;
   eduMode?: boolean;
   onToggleEduMode?: () => void;
   mirrors?: MirrorProbeItem[];
@@ -18257,6 +19058,7 @@ const Header: React.FC<HeaderProps> = ({
   sidebarCollapsed = false,
   onToggleSidebarCollapse,
   onOpenThemeCustomizer,
+  onOpenDebugConsole,
   eduMode = false,
   onToggleEduMode,
   mirrors = [],
@@ -18594,6 +19396,31 @@ const Header: React.FC<HeaderProps> = ({
                     سفارشی‌سازی رنگ تم
                   </span>
                   <span className="text-[10px] font-numeric" style={{ color: 'var(--term-muted)' }} dir="ltr">Alt+8</span>
+                </button>
+              )}
+
+              {onOpenDebugConsole && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenDebugConsole();
+                  }}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs transition-colors cursor-pointer"
+                  style={{
+                    borderRadius: 'var(--ot-radius-sm)',
+                    color: 'var(--term-text)',
+                    backgroundColor: 'transparent',
+                    border: 0,
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--term-elevated)'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Bug className="w-3.5 h-3.5" style={{ color: 'var(--term-accent)' }} />
+                    کنسول دیباگ و لاگ سیستم
+                  </span>
+                  <span className="text-[10px]" style={{ color: 'var(--term-muted)' }}>فقط تنظیمات</span>
                 </button>
               )}
 
@@ -35810,8 +36637,8 @@ const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
           <p className="text-[11px] mb-3" style={{ color: 'var(--term-muted)' }}>
             ستون‌ها مقدار ({statementUnitLabel(currencyUnit)}) و خط درصد رشد سالانه (YoY%) را نشان می‌دهند. برای تغییر، روی هر ردیف جدول کلیک کنید.
           </p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[260px] min-w-0" dir="ltr">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <ComposedChart data={selectedChartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
@@ -35820,22 +36647,22 @@ const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
                 <ReferenceLine yAxisId="right" y={0} stroke={c.slate} strokeDasharray="3 3" />
                 <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar yAxisId="left" dataKey="value" name="مقدار" fill={c.cyan} radius={[2, 2, 0, 0]} />
-                <Line yAxisId="right" connectNulls type="monotone" dataKey="yoy" name="رشد YoY%" stroke={c.amber} strokeWidth={2.2} dot={{ r: 3 }} />
+                <Bar yAxisId="left" dataKey="value" name="مقدار" fill={c.cyan} radius={[2, 2, 0, 0]} isAnimationActive={false} />
+                <Line yAxisId="right" connectNulls type="monotone" dataKey="yoy" name="رشد YoY%" stroke={c.amber} strokeWidth={2.2} dot={{ r: 3 }} isAnimationActive={false} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="ot-panel">
+        <div className="ot-panel min-w-0">
           <h3 className="text-xs font-bold mb-1" style={{ color: 'var(--term-accent)' }}>
             نمودار شاخص رشد پایه ۱۰۰ ({analysis.years[0]} = 100)
           </h3>
           <p className="text-[11px] mb-3" style={{ color: 'var(--term-muted)' }}>
             مقایسه شتاب رشد فروش، سود عملیاتی، سود خالص و حقوق صاحبان سهام
           </p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[260px] min-w-0" dir="ltr">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <LineChart data={indexChartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
@@ -35843,10 +36670,10 @@ const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
                 <ReferenceLine y={100} stroke={c.slate} strokeDasharray="4 4" />
                 <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Line connectNulls type="monotone" dataKey="فروش" stroke={c.amber} strokeWidth={2.2} dot={{ r: 3 }} />
-                <Line connectNulls type="monotone" dataKey="EBIT" stroke={c.cyan} strokeWidth={2} dot={{ r: 3 }} />
-                <Line connectNulls type="monotone" dataKey="سود خالص" stroke={c.green} strokeWidth={2.2} dot={{ r: 3 }} />
-                <Line connectNulls type="monotone" dataKey="ح.ص.س" stroke={c.violet} strokeWidth={2} dot={{ r: 3 }} />
+                <Line connectNulls type="monotone" dataKey="فروش" stroke={c.amber} strokeWidth={2.2} dot={{ r: 3 }} isAnimationActive={false} />
+                <Line connectNulls type="monotone" dataKey="EBIT" stroke={c.cyan} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
+                <Line connectNulls type="monotone" dataKey="سود خالص" stroke={c.green} strokeWidth={2.2} dot={{ r: 3 }} isAnimationActive={false} />
+                <Line connectNulls type="monotone" dataKey="ح.ص.س" stroke={c.violet} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -36084,52 +36911,52 @@ const VerticalAnalysisTab: React.FC<SharedChartProps> = ({
 
       {/* Vertical Stacked Composition Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
-        <div className="ot-panel">
+        <div className="ot-panel min-w-0">
           <h3 className="text-xs font-bold mb-1" style={{ color: 'var(--term-accent)' }}>ترکیب عمودی فروش</h3>
           <p className="text-[11px] mb-3" style={{ color: 'var(--term-muted)' }}>سهم بها، هزینه‌ها و سود خالص از هر ۱۰۰ واحد فروش</p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[260px] min-w-0" dir="ltr">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <BarChart data={incomeCompData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 10 }} />
                 <YAxis tick={{ fill: c.axis, fontSize: 10 }} tickFormatter={(v: number) => `${v}%`} />
                 <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} formatter={(v: unknown) => [`${v}%`, '']} />
                 <Legend wrapperStyle={{ fontSize: 10 }} />
-                <Bar dataKey="بهای تمام‌شده" stackId="a" fill={c.red} />
-                <Bar dataKey="هزینه عملیاتی" stackId="a" fill={c.amber} />
-                <Bar dataKey="هزینه مالی و مالیات" stackId="a" fill={c.slate} />
-                <Bar dataKey="سود خالص" stackId="a" fill={c.green} radius={[2, 2, 0, 0]} />
+                <Bar dataKey="بهای تمام‌شده" stackId="a" fill={c.red} isAnimationActive={false} />
+                <Bar dataKey="هزینه عملیاتی" stackId="a" fill={c.amber} isAnimationActive={false} />
+                <Bar dataKey="هزینه مالی و مالیات" stackId="a" fill={c.slate} isAnimationActive={false} />
+                <Bar dataKey="سود خالص" stackId="a" fill={c.green} radius={[2, 2, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="ot-panel">
+        <div className="ot-panel min-w-0">
           <h3 className="text-xs font-bold mb-1" style={{ color: 'var(--term-accent)' }}>ساختار دارایی و تأمین مالی</h3>
           <p className="text-[11px] mb-3" style={{ color: 'var(--term-muted)' }}>مقایسه ترکیب دارایی‌ها با بدهی و حقوق مالکانه</p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[260px] min-w-0" dir="ltr">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <BarChart data={balanceCompData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 10 }} />
                 <YAxis domain={[0, 100]} tick={{ fill: c.axis, fontSize: 10 }} tickFormatter={(v: number) => `${v}%`} />
                 <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} formatter={(v: unknown) => [`${v}%`, '']} />
                 <Legend wrapperStyle={{ fontSize: 10 }} />
-                <Bar dataKey="دارایی جاری" stackId="assets" fill={c.cyan} />
-                <Bar dataKey="دارایی ثابت" stackId="assets" fill={c.amber} />
-                <Bar dataKey="سرمایه‌گذاری بلندمدت" stackId="assets" fill={c.violet} radius={[2, 2, 0, 0]} />
-                <Bar dataKey="بدهی‌ها" stackId="liab" fill={c.red} />
-                <Bar dataKey="ح.ص.س" stackId="liab" fill={c.green} radius={[2, 2, 0, 0]} />
+                <Bar dataKey="دارایی جاری" stackId="assets" fill={c.cyan} isAnimationActive={false} />
+                <Bar dataKey="دارایی ثابت" stackId="assets" fill={c.amber} isAnimationActive={false} />
+                <Bar dataKey="سرمایه‌گذاری بلندمدت" stackId="assets" fill={c.violet} radius={[2, 2, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="بدهی‌ها" stackId="liab" fill={c.red} isAnimationActive={false} />
+                <Bar dataKey="ح.ص.س" stackId="liab" fill={c.green} radius={[2, 2, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="ot-panel">
+        <div className="ot-panel min-w-0">
           <h3 className="text-xs font-bold mb-1" style={{ color: 'var(--term-accent)' }}>تبدیل فروش به نقد (جریان نقد)</h3>
           <p className="text-[11px] mb-3" style={{ color: 'var(--term-muted)' }}>CFO، CapEx و جریان نقد آزاد به درصد از فروش</p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[260px] min-w-0" dir="ltr">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <BarChart data={cashCompData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 10 }} />
@@ -36137,9 +36964,9 @@ const VerticalAnalysisTab: React.FC<SharedChartProps> = ({
                 <ReferenceLine y={0} stroke={c.slate} />
                 <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} formatter={(v: unknown) => [`${v}%`, '']} />
                 <Legend wrapperStyle={{ fontSize: 10 }} />
-                <Bar dataKey="جریان نقد عملیاتی/فروش" fill={c.cyan} radius={[2, 2, 0, 0]} />
-                <Bar dataKey="CapEx/فروش" fill={c.red} radius={[2, 2, 0, 0]} />
-                <Bar dataKey="جریان نقد آزاد/فروش" fill={c.green} radius={[2, 2, 0, 0]} />
+                <Bar dataKey="جریان نقد عملیاتی/فروش" fill={c.cyan} radius={[2, 2, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="CapEx/فروش" fill={c.red} radius={[2, 2, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="جریان نقد آزاد/فروش" fill={c.green} radius={[2, 2, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -36279,8 +37106,8 @@ const DividendStrategyTab: React.FC<SharedChartProps> = ({
           <p className="text-[11px] text-slate-500 dark:text-[#5c7f8c] mb-3">
             مقایسه سودآوری و سیاست تقسیم نقدی هر سهم ({pUnit})
           </p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[260px] min-w-0" dir="ltr">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <ComposedChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
@@ -36288,23 +37115,23 @@ const DividendStrategyTab: React.FC<SharedChartProps> = ({
                 <YAxis yAxisId="right" orientation="right" tick={{ fill: c.amber, fontSize: 11 }} tickFormatter={(v: number) => `${v}%`} />
                 <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar yAxisId="left" dataKey="EPS" fill={c.cyan} radius={[3, 3, 0, 0]} />
-                <Bar yAxisId="left" dataKey="DPS" fill={c.green} radius={[3, 3, 0, 0]} />
-                <Line yAxisId="right" type="monotone" dataKey="DPR" stroke={c.amber} strokeWidth={2.4} dot={{ r: 3.5 }} />
+                <Bar yAxisId="left" dataKey="EPS" fill={c.cyan} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Bar yAxisId="left" dataKey="DPS" fill={c.green} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Line yAxisId="right" type="monotone" dataKey="DPR" stroke={c.amber} strokeWidth={2.4} dot={{ r: 3.5 }} isAnimationActive={false} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4">
+        <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4 min-w-0">
           <h3 className="text-xs font-bold text-slate-900 dark:text-[#00e5ff] mb-1">
             تفکیک بازده کل (Total Return) و روند ROE / Yield
           </h3>
           <p className="text-[11px] text-slate-500 dark:text-[#5c7f8c] mb-3">
             سهم سود قیمتی و سود نقدی در بازده کل سهامدار همراه با بازده حقوق صاحبان سهام
           </p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[260px] min-w-0" dir="ltr">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <ComposedChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
@@ -36312,10 +37139,10 @@ const DividendStrategyTab: React.FC<SharedChartProps> = ({
                 <ReferenceLine y={0} stroke={c.slate} />
                 <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} formatter={(v: unknown) => [`${v}%`, '']} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="بازده قیمتی" stackId="ret" fill={c.amber} />
-                <Bar dataKey="بازده نقدی" stackId="ret" fill={c.green} radius={[3, 3, 0, 0]} />
-                <Line type="monotone" dataKey="ROE" stroke={c.cyan} strokeWidth={2.2} dot={{ r: 3 }} />
-                <Line type="monotone" dataKey="Yield" stroke={c.violet} strokeWidth={2} dot={{ r: 3 }} />
+                <Bar dataKey="بازده قیمتی" stackId="ret" fill={c.amber} isAnimationActive={false} />
+                <Bar dataKey="بازده نقدی" stackId="ret" fill={c.green} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Line type="monotone" dataKey="ROE" stroke={c.cyan} strokeWidth={2.2} dot={{ r: 3 }} isAnimationActive={false} />
+                <Line type="monotone" dataKey="Yield" stroke={c.violet} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
@@ -36460,8 +37287,8 @@ const CapitalStructureTab: React.FC<SharedChartProps> = ({
           <p className="text-[11px] text-slate-500 dark:text-[#5c7f8c] mb-3">
             پایش میزان اتکای شرکت به بدهی در برابر حقوق صاحبان سهام
           </p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[260px] min-w-0" dir="ltr">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <ComposedChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
@@ -36469,22 +37296,22 @@ const CapitalStructureTab: React.FC<SharedChartProps> = ({
                 <YAxis yAxisId="right" orientation="right" tick={{ fill: c.cyan, fontSize: 11 }} tickFormatter={(v: number) => `${v}x`} />
                 <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar yAxisId="left" dataKey="Debt Ratio (%)" fill={c.amber} fillOpacity={0.85} radius={[3, 3, 0, 0]} />
-                <Line yAxisId="right" type="monotone" dataKey="D/E" stroke={c.cyan} strokeWidth={2.4} dot={{ r: 3.5 }} />
+                <Bar yAxisId="left" dataKey="Debt Ratio (%)" fill={c.amber} fillOpacity={0.85} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Line yAxisId="right" type="monotone" dataKey="D/E" stroke={c.cyan} strokeWidth={2.4} dot={{ r: 3.5 }} isAnimationActive={false} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4">
+        <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4 min-w-0">
           <h3 className="text-xs font-bold text-slate-900 dark:text-[#00e5ff] mb-1">
             نسبت پوشش بهره (Interest Coverage) در برابر آستانه ریسک
           </h3>
           <p className="text-[11px] text-slate-500 dark:text-[#5c7f8c] mb-3">
             خط قرمز: آستانه بحرانی 1.5x · خط کهربایی: حاشیه احتیاط 3.0x
           </p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[260px] min-w-0" dir="ltr">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <BarChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
@@ -36492,7 +37319,7 @@ const CapitalStructureTab: React.FC<SharedChartProps> = ({
                 <ReferenceLine y={1.5} stroke={c.red} strokeDasharray="4 4" label={{ value: '1.5x', fill: c.red, fontSize: 10, position: 'insideTopRight' }} />
                 <ReferenceLine y={3.0} stroke={c.amber} strokeDasharray="4 4" label={{ value: '3.0x', fill: c.amber, fontSize: 10, position: 'insideTopRight' }} />
                 <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} formatter={(v: unknown) => [`${v}x`, 'پوشش بهره']} />
-                <Bar dataKey="Interest Coverage" radius={[3, 3, 0, 0]}>
+                <Bar dataKey="Interest Coverage" radius={[3, 3, 0, 0]} isAnimationActive={false}>
                   {chartData.map((entry, idx) => {
                     const v = entry['Interest Coverage'] ?? 0;
                     const fill = v < 1.5 ? c.red : v < 3 ? c.amber : c.green;
@@ -36644,8 +37471,8 @@ const WorkingCapitalTab: React.FC<SharedChartProps> = ({
           <p className="text-[11px] text-slate-500 dark:text-[#5c7f8c] mb-3">
             خط قرمز روی نسبت جاری ۱.۰x (کف نقدینگی کوتاه‌مدت)
           </p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[260px] min-w-0" dir="ltr">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <ComposedChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
@@ -36654,22 +37481,22 @@ const WorkingCapitalTab: React.FC<SharedChartProps> = ({
                 <ReferenceLine yAxisId="right" y={1.0} stroke={c.red} strokeDasharray="4 4" />
                 <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar yAxisId="left" dataKey="سرمایه در گردش" fill={c.amber} radius={[3, 3, 0, 0]} />
-                <Line yAxisId="right" type="monotone" dataKey="نسبت جاری" stroke={c.cyan} strokeWidth={2.4} dot={{ r: 3.5 }} />
+                <Bar yAxisId="left" dataKey="سرمایه در گردش" fill={c.amber} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Line yAxisId="right" type="monotone" dataKey="نسبت جاری" stroke={c.cyan} strokeWidth={2.4} dot={{ r: 3.5 }} isAnimationActive={false} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4">
+        <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4 min-w-0">
           <h3 className="text-xs font-bold text-slate-900 dark:text-[#00e5ff] mb-1">
             اجزای چرخه تبدیل نقدی: DSO، DIO، DPO و CCC (روز)
           </h3>
           <p className="text-[11px] text-slate-500 dark:text-[#5c7f8c] mb-3">
             کاهش منحنی سفید/کهربایی CCC نشان‌دهنده بازگشت سریع‌تر وجه نقد به شرکت است
           </p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[260px] min-w-0" dir="ltr">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <ComposedChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
@@ -36677,10 +37504,10 @@ const WorkingCapitalTab: React.FC<SharedChartProps> = ({
                 <ReferenceLine y={0} stroke={c.slate} />
                 <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="DSO" fill={c.cyan} radius={[3, 3, 0, 0]} />
-                <Bar dataKey="DIO" fill={c.amber} radius={[3, 3, 0, 0]} />
-                <Bar dataKey="DPO" fill={c.green} radius={[3, 3, 0, 0]} />
-                <Line type="monotone" dataKey="CCC" stroke={c.red} strokeWidth={2.5} dot={{ r: 4 }} />
+                <Bar dataKey="DSO" fill={c.cyan} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="DIO" fill={c.amber} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="DPO" fill={c.green} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Line type="monotone" dataKey="CCC" stroke={c.red} strokeWidth={2.5} dot={{ r: 4 }} isAnimationActive={false} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
@@ -36826,31 +37653,31 @@ const InvestmentStrategyTab: React.FC<SharedChartProps> = ({
           <p className="text-[11px] text-slate-500 dark:text-[#5c7f8c] mb-3">
             فراتر رفتن ستون کهربایی از استهلاک نشان‌دهنده سرمایه‌گذاری توسعه‌ای است
           </p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[260px] min-w-0" dir="ltr">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <BarChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
                 <YAxis tick={{ fill: c.axis, fontSize: 11 }} />
                 <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="CapEx محاسباتی" fill={c.amber} radius={[3, 3, 0, 0]} />
-                <Bar dataKey="CapEx جریان نقد" fill={c.cyan} radius={[3, 3, 0, 0]} />
-                <Bar dataKey="استهلاک (D&A)" fill={c.slate} radius={[3, 3, 0, 0]} />
+                <Bar dataKey="CapEx محاسباتی" fill={c.amber} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="CapEx جریان نقد" fill={c.cyan} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="استهلاک (D&A)" fill={c.slate} radius={[3, 3, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4">
+        <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4 min-w-0">
           <h3 className="text-xs font-bold text-slate-900 dark:text-[#00e5ff] mb-1">
             نسبت سرمایه‌گذاری به استهلاک (CapEx / D&A) و شدت سرمایه‌گذاری
           </h3>
           <p className="text-[11px] text-slate-500 dark:text-[#5c7f8c] mb-3">
             خط آستانه ۱.۰x بیانگر مرز حفظ ظرفیت فعلی دارایی‌های ثابت است
           </p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[260px] min-w-0" dir="ltr">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <ComposedChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
@@ -36859,8 +37686,8 @@ const InvestmentStrategyTab: React.FC<SharedChartProps> = ({
                 <ReferenceLine yAxisId="left" y={1.0} stroke={c.red} strokeDasharray="4 4" label={{ value: '1.0x', fill: c.red, fontSize: 10, position: 'insideTopRight' }} />
                 <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar yAxisId="left" dataKey="CapEx / D&A" fill={c.green} radius={[3, 3, 0, 0]} />
-                <Line yAxisId="right" type="monotone" dataKey="CapEx / فروش (%)" stroke={c.amber} strokeWidth={2.4} dot={{ r: 3.5 }} />
+                <Bar yAxisId="left" dataKey="CapEx / D&A" fill={c.green} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Line yAxisId="right" type="monotone" dataKey="CapEx / فروش (%)" stroke={c.amber} strokeWidth={2.4} dot={{ r: 3.5 }} isAnimationActive={false} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
@@ -43652,6 +44479,7 @@ interface CodalStatementsViewProps {
   currencyUnit: CurrencyUnit;
   digitLocale: DigitLocale;
   onUpdateFinancials: (updated: FinancialYearData[], imported?: boolean) => void;
+  onUpdateConsolidatedFinancials?: (updated: FinancialYearData[], imported?: boolean) => void;
   onResetFinancials: () => void;
   onFetchMultiYear?: () => void;
   onCleanAndRefetch?: () => void;
@@ -43671,6 +44499,8 @@ interface StatementRowDef {
   label: string;
   highlight?: boolean;
   editable?: boolean;
+  optional?: boolean;
+  unitKind?: 'money' | 'rialPerShare' | 'millionShares';
 }
 
 const INCOME_ROWS: StatementRowDef[] = [
@@ -43678,39 +44508,66 @@ const INCOME_ROWS: StatementRowDef[] = [
   { key: 'cogs', label: 'بهای تمام شده درآمدهای عملیاتی', editable: true },
   { key: 'grossProfit', label: 'سود (زیان) ناخالص', highlight: true },
   { key: 'operatingExpenses', label: 'هزینه‌های فروش، اداری و عمومی', editable: true },
-  { key: 'otherOperatingIncome', label: 'سایر درآمدها و هزینه‌های عملیاتی', editable: true },
-  { key: 'ebit', label: 'سود عملیاتی (EBIT)', highlight: true },
+  { key: 'otherOperatingIncome', label: 'سایر درآمدهای عملیاتی', editable: true, optional: true },
+  { key: 'otherExpenses', label: 'سایر هزینه‌های عملیاتی', editable: true, optional: true },
+  { key: 'impairmentLoss', label: 'هزینه کاهش ارزش دریافتنی‌ها', optional: true },
+  { key: 'ebit', label: 'سود (زیان) عملیاتی (EBIT)', highlight: true },
   { key: 'depreciation', label: 'هزینه استهلاک (D&A)', editable: true },
   { key: 'ebitda', label: 'سود قبل از بهره، مالیات و استهلاک (EBITDA)', highlight: true },
   { key: 'financialExpenses', label: 'هزینه‌های مالی', editable: true },
   { key: 'otherIncome', label: 'سایر درآمدها و هزینه‌های غیرعملیاتی', editable: true },
-  { key: 'ebt', label: 'سود قبل از مالیات (EBT)', highlight: true },
+  { key: 'shareOfAssociateProfit', label: 'سهم از سود شرکت‌های وابسته', optional: true },
+  { key: 'ebt', label: 'سود (زیان) قبل از مالیات (EBT)', highlight: true },
   { key: 'tax', label: 'مالیات بر درآمد', editable: true },
   { key: 'netIncome', label: 'سود (زیان) خالص', highlight: true },
-  { key: 'dividendPaid', label: 'سود نقدی پرداختنی (مجمع)', editable: true },
+  { key: 'parentNetIncome', label: 'سود خالص قابل انتساب به مالکان شرکت اصلی', optional: true },
+  { key: 'nciNetIncome', label: 'سود خالص منافع فاقد حق کنترل', optional: true },
+  { key: 'epsRial', label: 'سود (زیان) پایه هر سهم (ریال)', optional: true, unitKind: 'rialPerShare' },
+  { key: 'sharesMillions', label: 'سرمایه مبنای EPS (میلیون سهم)', optional: true, unitKind: 'millionShares' },
+  { key: 'declaredDividend', label: 'سود سهام مصوب مجمع', editable: true, optional: true },
 ];
 
 const BALANCE_ROWS: StatementRowDef[] = [
-  { key: 'cash', label: 'موجودی نقد و سرمایه‌گذاری کوتاه‌مدت', editable: true },
+  { key: 'cash', label: 'موجودی نقد', editable: true },
+  { key: 'shortTermInvestments', label: 'سرمایه‌گذاری‌های کوتاه‌مدت', editable: true, optional: true },
+  { key: 'prepayments', label: 'سفارشات و پیش‌پرداخت‌ها', editable: true, optional: true },
   { key: 'receivables', label: 'دریافتنی‌های تجاری و سایر', editable: true },
   { key: 'inventory', label: 'موجودی مواد و کالا', editable: true },
   { key: 'currentAssets', label: 'جمع دارایی‌های جاری', highlight: true },
   { key: 'fixedAssets', label: 'دارایی‌های ثابت مشهود', editable: true },
+  { key: 'intangibleAssets', label: 'دارایی‌های نامشهود', editable: true, optional: true },
   { key: 'longTermInvestments', label: 'سرمایه‌گذاری‌های بلندمدت', editable: true },
+  { key: 'nonCurrentAssets', label: 'جمع دارایی‌های غیرجاری', highlight: true, optional: true },
   { key: 'totalAssets', label: 'جمع کل دارایی‌ها', highlight: true },
-  { key: 'currentLiabilities', label: 'جمع بدهی‌های جاری', editable: true },
+  { key: 'accountsPayable', label: 'پرداختنی‌های تجاری و سایر', editable: true, optional: true },
+  { key: 'taxesPayable', label: 'مالیات پرداختنی', optional: true },
+  { key: 'dividendPayable', label: 'سود سهام پرداختنی', optional: true },
+  { key: 'provisions', label: 'ذخایر', optional: true },
+  { key: 'advancesReceived', label: 'پیش‌دریافت‌ها', optional: true },
   { key: 'shortTermDebt', label: 'تسهیلات مالی کوتاه‌مدت', editable: true },
+  { key: 'currentLiabilities', label: 'جمع بدهی‌های جاری', highlight: true, editable: true },
+  { key: 'longTermPayables', label: 'پرداختنی‌های بلندمدت', optional: true },
+  { key: 'eosbReserve', label: 'ذخیره مزایای پایان خدمت کارکنان', optional: true },
   { key: 'longTermDebt', label: 'تسهیلات مالی بلندمدت', editable: true },
+  { key: 'nonCurrentLiabilities', label: 'جمع بدهی‌های غیرجاری', highlight: true, editable: true, optional: true },
   { key: 'totalDebt', label: 'جمع بدهی‌های مالی بهره‌دار', highlight: true },
   { key: 'totalLiabilities', label: 'جمع کل بدهی‌ها', highlight: true },
-  { key: 'equity', label: 'جمع حقوق صاحبان سهام', highlight: true, editable: true },
+  { key: 'capitalRegistered', label: 'سرمایه ثبت‌شده', optional: true },
+  { key: 'capitalInProgress', label: 'افزایش سرمایه در جریان', optional: true },
+  { key: 'retainedEarnings', label: 'سود (زیان) انباشته', optional: true },
+  { key: 'treasuryShares', label: 'سهام خزانه', optional: true },
+  { key: 'parentEquity', label: 'حقوق مالکانه قابل انتساب به شرکت اصلی', optional: true },
+  { key: 'nonControllingInterest', label: 'منافع فاقد حق کنترل', optional: true },
+  { key: 'equity', label: 'جمع حقوق مالکانه', highlight: true, editable: true },
 ];
 
 const CASHFLOW_ROWS: StatementRowDef[] = [
   { key: 'cfo', label: 'جریان نقد حاصل از فعالیت‌های عملیاتی (CFO)', highlight: true, editable: true },
-  { key: 'capex', label: 'مخارج سرمایه‌ای (CapEx)', editable: true },
+  { key: 'capex', label: 'مخارج سرمایه‌ای (خرید دارایی ثابت - CapEx)', editable: true },
+  { key: 'cfi', label: 'جریان نقد فعالیت‌های سرمایه‌گذاری (CFI)', optional: true },
+  { key: 'cff', label: 'جریان نقد فعالیت‌های تامین مالی (CFF)', optional: true },
   { key: 'deltaWorkingCapital', label: 'تغییر سرمایه در گردش (ΔWC)', editable: true },
-  { key: 'dividendPaid', label: 'سود سهام پرداختی', editable: true },
+  { key: 'dividendPaid', label: 'سود سهام نقدی پرداختی', editable: true },
 ];
 
 const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
@@ -43719,6 +44576,7 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
   currencyUnit,
   digitLocale,
   onUpdateFinancials,
+  onUpdateConsolidatedFinancials,
   onResetFinancials,
   onUpdateMonthlySales,
   onFetchMultiYear,
@@ -43732,32 +44590,60 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
   monthlySalesStatus = null,
 }) => {
   const [tab, setTab] = useState<StatementTab>('income');
+  const [scope, setScope] = useState<'standalone' | 'consolidated'>('standalone');
   const [editMode, setEditMode] = useState(false);
   const [importFeedback, setImportFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const axisColor = '#7E91A8';
-  const gridColor = '#1C2634';
-  const tooltipBg = '#0A0E14';
-  const tooltipBorder = '#2B3A4F';
-  const primarySeries = '#00e5ff';
-  const secondarySeries = '#38bdf8';
-  const greenSeries = '#00e676';
-  const mutedSeries = '#1a4957';
+  const hasConsolidated = Array.isArray(stock.consolidatedFinancials) && stock.consolidatedFinancials.length > 0;
+  const effectiveScope: 'standalone' | 'consolidated' = hasConsolidated && scope === 'consolidated' ? 'consolidated' : 'standalone';
+  const activeFinancials = useMemo(
+    () => (effectiveScope === 'consolidated' && stock.consolidatedFinancials ? stock.consolidatedFinancials : stock.financials),
+    [effectiveScope, stock.consolidatedFinancials, stock.financials],
+  );
+
+  useEffect(() => {
+    if (!hasConsolidated && scope === 'consolidated') {
+      setScope('standalone');
+    }
+  }, [hasConsolidated, scope]);
+
+  const axisColor = 'var(--term-muted)';
+  const gridColor = 'var(--term-border)';
+  const tooltipBg = 'var(--term-panel)';
+  const tooltipBorder = 'var(--term-border-strong)';
+  const tooltipText = 'var(--term-text)';
+  const primarySeries = 'var(--term-accent)';
+  const secondarySeries = 'var(--term-info)';
+  const greenSeries = 'var(--term-positive)';
+  const mutedSeries = '#3b82f6';
+  const negativeSeries = 'var(--term-negative)';
 
   const chartSeries = useMemo(
     () =>
-      stock.financials.map((f) => ({
-        year: f.year,
-        revenue: roundForChart(f.revenue, currencyUnit),
-        ebit: roundForChart(f.ebit, currencyUnit),
-        netIncome: roundForChart(f.netIncome, currencyUnit),
-        cfo: roundForChart(f.cfo, currencyUnit),
-        capex: roundForChart(f.capex, currencyUnit),
-        fcffApprox: roundForChart(f.cfo - f.capex, currencyUnit),
-      })),
-    [stock.financials, currencyUnit],
+      [...activeFinancials]
+        .sort((a, b) => a.year.localeCompare(b.year))
+        .map((f) => ({
+          year: f.year,
+          revenue: roundForChart(f.revenue, currencyUnit),
+          ebit: roundForChart(f.ebit, currencyUnit),
+          netIncome: roundForChart(f.netIncome, currencyUnit),
+          totalAssets: roundForChart(f.totalAssets, currencyUnit),
+          totalLiabilities: roundForChart(f.totalLiabilities, currencyUnit),
+          equity: roundForChart(f.equity, currencyUnit),
+          cfo: roundForChart(f.cfo, currencyUnit),
+          capex: roundForChart(f.capex, currencyUnit),
+          fcffApprox: roundForChart(f.cfo - f.capex, currencyUnit),
+        })),
+    [activeFinancials, currencyUnit],
   );
+
+  const hasChartValues = useMemo(() => {
+    if (chartSeries.length === 0) return false;
+    if (tab === 'cashflow') return chartSeries.some((d) => d.cfo !== 0 || d.capex !== 0 || d.fcffApprox !== 0);
+    if (tab === 'balance') return chartSeries.some((d) => d.totalAssets !== 0 || d.totalLiabilities !== 0 || d.equity !== 0);
+    return chartSeries.some((d) => d.revenue !== 0 || d.ebit !== 0 || d.netIncome !== 0);
+  }, [chartSeries, tab]);
 
   const monthlyYearLabels = useMemo(() => getMonthlyYearsLabels(stock.monthlySales), [stock.monthlySales]);
   const monthlyChartData = useMemo(
@@ -43781,15 +44667,30 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
     // Convert input value symmetrically back to canonical Billion Rials (handles rial, toman, and hemat)
     const billionRialVal = toInternalBillionRial(parsed, currencyUnit);
 
-    const updated = stock.financials.map((row, idx) => {
+    const updated = activeFinancials.map((row, idx) => {
       if (idx !== yearIdx) return row;
       const next: FinancialYearData = { ...row, [key]: billionRialVal };
+      if (key === 'deltaWorkingCapital') {
+        next.deltaWorkingCapitalSource = 'reported';
+        next.deltaWorkingCapitalMissing = false;
+      }
       // Recompute derived totals accurately without clobbering parsed residuals or non-current items
       if (key === 'revenue' || key === 'cogs') {
         next.grossProfit = next.revenue - next.cogs;
       }
-      if (key === 'revenue' || key === 'cogs' || key === 'operatingExpenses' || key === 'otherOperatingIncome') {
-        next.ebit = next.grossProfit - next.operatingExpenses + (next.otherOperatingIncome ?? 0);
+      if (
+        key === 'revenue' ||
+        key === 'cogs' ||
+        key === 'operatingExpenses' ||
+        key === 'otherOperatingIncome' ||
+        key === 'otherExpenses'
+      ) {
+        next.ebit =
+          next.grossProfit -
+          next.operatingExpenses +
+          (next.otherOperatingIncome ?? 0) -
+          (next.otherExpenses ?? 0) -
+          (next.impairmentLoss ?? 0);
       }
       next.ebitda = next.ebit + next.depreciation;
       next.ebt =
@@ -43799,29 +44700,52 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
         (next.shareOfAssociateProfit ?? 0) +
         (next.shareOfJointVentureProfit ?? 0);
       next.netIncome = next.ebt - next.tax;
-      if (key === 'cash' || key === 'receivables' || key === 'inventory') {
-        const otherCurrent = Math.max(row.currentAssets - (row.cash + row.receivables + row.inventory), 0);
-        next.currentAssets = next.cash + next.receivables + next.inventory + otherCurrent;
+      if (
+        key === 'cash' ||
+        key === 'shortTermInvestments' ||
+        key === 'prepayments' ||
+        key === 'receivables' ||
+        key === 'inventory'
+      ) {
+        const prevCore =
+          row.cash +
+          (row.shortTermInvestments ?? 0) +
+          (row.prepayments ?? 0) +
+          row.receivables +
+          row.inventory;
+        const nextCore =
+          next.cash +
+          (next.shortTermInvestments ?? 0) +
+          (next.prepayments ?? 0) +
+          next.receivables +
+          next.inventory;
+        const otherCurrent = Math.max(row.currentAssets - prevCore, 0);
+        next.currentAssets = nextCore + otherCurrent;
       }
       if (
         key === 'cash' ||
+        key === 'shortTermInvestments' ||
+        key === 'prepayments' ||
         key === 'receivables' ||
         key === 'inventory' ||
         key === 'currentAssets' ||
         key === 'fixedAssets' ||
+        key === 'intangibleAssets' ||
         key === 'longTermInvestments' ||
         key === 'nonCurrentAssets'
       ) {
+        const prevNcaCore = row.fixedAssets + (row.intangibleAssets ?? 0) + row.longTermInvestments;
+        const nextNcaCore = next.fixedAssets + (next.intangibleAssets ?? 0) + next.longTermInvestments;
         const otherNonCurrent =
           typeof row.nonCurrentAssets === 'number' && row.nonCurrentAssets > 0
-            ? Math.max(row.nonCurrentAssets - (row.fixedAssets + row.longTermInvestments), 0)
-            : Math.max(row.totalAssets - (row.currentAssets + row.fixedAssets + row.longTermInvestments), 0);
-        if (key === 'fixedAssets' || key === 'longTermInvestments') {
-          next.nonCurrentAssets = next.fixedAssets + next.longTermInvestments + otherNonCurrent;
+            ? Math.max(row.nonCurrentAssets - prevNcaCore, 0)
+            : Math.max(row.totalAssets - (row.currentAssets + prevNcaCore), 0);
+        if (key === 'fixedAssets' || key === 'intangibleAssets' || key === 'longTermInvestments') {
+          next.nonCurrentAssets = nextNcaCore + otherNonCurrent;
         } else if (next.nonCurrentAssets === undefined && row.nonCurrentAssets !== undefined) {
           next.nonCurrentAssets = row.nonCurrentAssets;
         }
-        next.totalAssets = next.currentAssets + (next.nonCurrentAssets ?? next.fixedAssets + next.longTermInvestments + otherNonCurrent);
+        next.totalAssets = next.currentAssets + (next.nonCurrentAssets ?? nextNcaCore + otherNonCurrent);
       }
       if (key === 'shortTermDebt' || key === 'longTermDebt') {
         next.totalDebt = next.shortTermDebt + next.longTermDebt;
@@ -43836,7 +44760,12 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
       return finalizeFinancialYearIntegrity(next);
     });
 
-    onUpdateFinancials(updated, false);
+    const withDerivedWc = applyDerivedWorkingCapitalChanges(updated);
+    if (effectiveScope === 'consolidated' && onUpdateConsolidatedFinancials) {
+      onUpdateConsolidatedFinancials(withDerivedWc, false);
+    } else {
+      onUpdateFinancials(withDerivedWc, false);
+    }
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -43851,6 +44780,7 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
       const file = files[0];
       const latest = stock.financials[stock.financials.length - 1];
       let imported: FinancialYearData[];
+      let importedCons: FinancialYearData[] | undefined;
       const isPdfFile = /\.pdf$/i.test(file.name);
       const isHtmlFile = /\.html?$/i.test(file.name);
       if (isPdfFile) {
@@ -43862,23 +44792,31 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
           },
           body: file,
         }, 'PDF_PARSE');
-        const data = (await resp.json()) as { ok?: boolean; financials?: FinancialYearData[]; error?: string };
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          financials?: FinancialYearData[];
+          consolidatedFinancials?: FinancialYearData[];
+          error?: string;
+        };
         if (!resp.ok || !data.ok || !data.financials?.length) {
           throw new Error(data.error || 'جدول صورت مالی متنی در این فایل PDF شناسایی نشد.');
         }
         imported = latest ? mergeFinancialYears([[latest], data.financials]) : data.financials;
+        importedCons = data.consolidatedFinancials?.length ? data.consolidatedFinancials : undefined;
       } else if (isHtmlFile) {
         const buffer = await file.arrayBuffer();
         const decoded = decodeTextBuffer(buffer);
         const dsRes = parseCodalHtmlDatasource(decoded, `upload-html:${file.name.slice(0, 18)}`);
         if (dsRes.financials.length > 0) {
           imported = latest ? mergeFinancialYears([[latest], dsRes.financials]) : dsRes.financials;
+          importedCons = dsRes.consolidatedFinancials?.length ? dsRes.consolidatedFinancials : undefined;
         } else {
           const parsed = parseCodalWorkbookBuffer(buffer, `upload-html:${file.name.slice(0, 18)}`);
           if (parsed.financials.length === 0) {
             throw new Error('جدول var datasource یا صورت مالی استاندارد در این فایل HTML شناسایی نشد.');
           }
           imported = latest ? mergeFinancialYears([[latest], parsed.financials]) : parsed.financials;
+          importedCons = parsed.consolidatedFinancials?.length ? parsed.consolidatedFinancials : undefined;
         }
       } else {
         const buffer = await file.arrayBuffer();
@@ -43887,8 +44825,12 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
           throw new Error('ردیف‌های استاندارد صورت مالی در این فایل اکسل شناسایی نشد.');
         }
         imported = latest ? mergeFinancialYears([[latest], parsed.financials]) : parsed.financials;
+        importedCons = parsed.consolidatedFinancials?.length ? parsed.consolidatedFinancials : undefined;
       }
       onUpdateFinancials(imported, true);
+      if (importedCons?.length && onUpdateConsolidatedFinancials) {
+        onUpdateConsolidatedFinancials(importedCons, true);
+      }
       setImportFeedback({
         type: 'ok',
         text: `${imported.length} دوره مالی با موفقیت از فایل «${file.name}» بارگذاری و در مدل‌های DCF و نسبت‌ها اعمال شد.`,
@@ -43904,8 +44846,8 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
   };
 
   const unbalancedYears = useMemo(
-    () => stock.financials.filter((f) => f.isBalanced === false),
-    [stock.financials],
+    () => activeFinancials.filter((f) => f.isBalanced === false),
+    [activeFinancials],
   );
 
   const activeRows =
@@ -44034,10 +44976,10 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
           </div>
         )}
 
-        {stock.financials.length > 0 && (() => {
-          const scopes = new Set(stock.financials.map((f) => f.statementScope ?? 'main'));
-          const hasUnaudited = stock.financials.some((f) => f.isAudited === false);
-          const hasAudited = stock.financials.some((f) => f.isAudited !== false);
+        {activeFinancials.length > 0 && (() => {
+          const scopes = new Set(activeFinancials.map((f) => f.statementScope ?? 'main'));
+          const hasUnaudited = activeFinancials.some((f) => f.isAudited === false);
+          const hasAudited = activeFinancials.some((f) => f.isAudited !== false);
           const isMixedBasis = scopes.size > 1 || (hasUnaudited && hasAudited);
           return (
             <div className="mt-4 space-y-2">
@@ -44051,12 +44993,12 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
               )}
               <div className="flex flex-wrap items-center gap-2 text-[11px]">
                 <span className="text-slate-500 dark:text-[#6e93a0]">کنترل کیفیت سالانه:</span>
-                {stock.financials.map((f) => {
+                {activeFinancials.map((f) => {
                   const isFundRow = f.issuerProfile === 'fund' || (f.periodMonths !== undefined && f.periodMonths !== 12);
                   const scopeText = isFundRow
                     ? `صندوق (${f.periodMonths ?? 12} ماهه)`
                     : f.statementScope === 'main'
-                      ? 'اصلی'
+                      ? 'جداگانه'
                       : f.statementScope === 'consolidated'
                         ? 'تلفیقی'
                         : 'دستی';
@@ -44071,15 +45013,16 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                   const tipParts = [
                     f.sourceLabel ? `منبع: ${f.sourceLabel}` : '',
                     f.fiscalPeriodEnd ? `پایان سال مالی: ${f.fiscalPeriodEnd}` : '',
-                    f.unitNote ? `واحد اکسل: ${f.unitNote}` : '',
+                    f.unitNote ? `واحد گزارش: ${f.unitNote}` : '',
                     f.isAudited === true ? 'حسابرسی‌شده' : f.isAudited === false ? 'حسابرسی‌نشده' : '',
                   ].filter(Boolean);
+                  const isHealthy = f.isBalanced === true && f.isAudited !== false && (effectiveScope === 'consolidated' || f.statementScope !== 'consolidated');
                   return (
                     <span
                       key={`qc-${f.year}`}
                       title={tipParts.join(' | ')}
                       className={`px-2 py-0.5 rounded border font-numeric ${
-                        f.isBalanced === true && f.statementScope !== 'consolidated' && f.isAudited !== false
+                        isHealthy
                           ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-[#03201b] dark:text-[#00e676] dark:border-[#00e676]/40'
                           : f.isBalanced === false
                             ? 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-[#240a10] dark:text-[#ff4d4f] dark:border-[#ff4d4f]/40'
@@ -44104,59 +45047,105 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                 key={item.year}
                 title={item.error || item.title}
                 className={`px-2 py-0.5 rounded border font-numeric ${
-                  item.method === 'excel' || item.method === 'html+excel'
+                  item.method === 'pdf' || item.method === 'html+excel+pdf' || item.method === 'excel' || item.method === 'html+excel'
                     ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-[#03201b] dark:text-[#00e676] dark:border-[#00e676]/40'
                     : item.method === 'html' || item.method === 'cache'
                       ? 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-[#081c29] dark:text-[#38bdf8] dark:border-[#38bdf8]/40'
                       : 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-[#240a10] dark:text-[#ff4d4f] dark:border-[#ff4d4f]/40'
                 }`}
               >
-                {item.year}: {item.method === 'html+excel' ? 'HTML+اکسل ✓' : item.method === 'excel' ? 'اکسل ✓' : item.method === 'html' ? 'HTML ✓' : item.method === 'cache' ? 'کش ✓' : 'ناموفق ✗'}
+                {item.year}: {item.method === 'html+excel+pdf' ? 'PDF+ترکیبی ✓' : item.method === 'pdf' ? 'PDF ✓' : item.method === 'excel' ? 'اکسل ✓' : item.method === 'html+excel' ? 'اکسل+HTML ✓' : item.method === 'html' ? 'HTML ✓' : item.method === 'cache' ? 'کش ✓' : 'ناموفق ✗'}
               </span>
             ))}
           </div>
         )}
 
-        {/* Tabs */}
-        <div className="mt-4 ot-tabs-bar flex items-center gap-0.5 overflow-x-auto no-scrollbar">
-          {([
-            { id: 'income', label: 'سود و زیان', tip: FINANCIAL_TOOLTIPS.stmtIncome },
-            { id: 'balance', label: 'ترازنامه', tip: FINANCIAL_TOOLTIPS.stmtBalance },
-            { id: 'cashflow', label: 'جریان نقد', tip: FINANCIAL_TOOLTIPS.stmtCashflow },
-            { id: 'monthly', label: 'فروش ماهانه', tip: FINANCIAL_TOOLTIPS.stmtMonthly },
-            { id: 'filings', label: 'اطلاعیه‌های کدال', tip: FINANCIAL_TOOLTIPS.stmtFilings },
-          ] as Array<{ id: StatementTab; label: string; tip: GlassTooltipContent }>).map((t) => (
-            <div key={t.id} className="ot-tab-wrap">
+        {/* Scope switcher + Tabs */}
+        <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="ot-tabs-bar flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+            {([
+              { id: 'income', label: 'سود و زیان', tip: FINANCIAL_TOOLTIPS.stmtIncome },
+              { id: 'balance', label: 'ترازنامه', tip: FINANCIAL_TOOLTIPS.stmtBalance },
+              { id: 'cashflow', label: 'جریان نقد', tip: FINANCIAL_TOOLTIPS.stmtCashflow },
+              { id: 'monthly', label: 'فروش ماهانه', tip: FINANCIAL_TOOLTIPS.stmtMonthly },
+              { id: 'filings', label: 'اطلاعیه‌های کدال', tip: FINANCIAL_TOOLTIPS.stmtFilings },
+            ] as Array<{ id: StatementTab; label: string; tip: GlassTooltipContent }>).map((t) => (
+              <div key={t.id} className="ot-tab-wrap">
+                <button
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={`ot-tab ${tab === t.id ? 'ot-tab-active' : ''}`}
+                >
+                  {t.label}
+                </button>
+                <HelpTipButton content={t.tip} label={`راهنمای ${t.label}`} />
+              </div>
+            ))}
+          </div>
+          {hasConsolidated && (tab === 'income' || tab === 'balance' || tab === 'cashflow') && (
+            <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#04151c] border border-slate-200 dark:border-[#0f2e38] shrink-0 self-start sm:self-auto">
               <button
                 type="button"
-                onClick={() => setTab(t.id)}
-                className={`ot-tab ${tab === t.id ? 'ot-tab-active' : ''}`}
+                onClick={() => setScope('standalone')}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  effectiveScope === 'standalone'
+                    ? 'bg-white dark:bg-[#00e5ff] text-slate-900 dark:text-black shadow-sm'
+                    : 'text-slate-600 dark:text-[#6e93a0] hover:text-slate-900 dark:hover:text-[#d8eef2]'
+                }`}
               >
-                {t.label}
+                جداگانه (شرکت اصلی)
               </button>
-              <HelpTipButton content={t.tip} label={`راهنمای ${t.label}`} />
+              <button
+                type="button"
+                onClick={() => setScope('consolidated')}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  effectiveScope === 'consolidated'
+                    ? 'bg-white dark:bg-[#00e5ff] text-slate-900 dark:text-black shadow-sm'
+                    : 'text-slate-600 dark:text-[#6e93a0] hover:text-slate-900 dark:hover:text-[#d8eef2]'
+                }`}
+              >
+                تلفیقی (گروه)
+              </button>
             </div>
-          ))}
+          )}
         </div>
       </section>
 
       {/* Financial Charts for Income/Balance/Cashflow */}
       {(tab === 'income' || tab === 'balance' || tab === 'cashflow') && (
         <>
-          <section className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-5">
+          <section className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-5 min-w-0">
             <h2 className="text-sm font-bold text-slate-900 dark:text-[#d8eef2] mb-4">
               {tab === 'cashflow'
                 ? `روند جریان نقد عملیاتی، مخارج سرمایه‌ای و جریان نقد آزاد (${statementUnitLabel(currencyUnit)})`
-                : `روند فروش، سود عملیاتی و سود خالص (${statementUnitLabel(currencyUnit)})`}
+                : tab === 'balance'
+                  ? `ساختار دارایی‌ها، بدهی‌ها و حقوق مالکانه (${statementUnitLabel(currencyUnit)})`
+                  : `روند فروش، سود عملیاتی و سود خالص (${statementUnitLabel(currencyUnit)})`}
             </h2>
+            {!hasChartValues ? (
+              <div className="h-[220px] flex flex-col items-center justify-center gap-2 text-xs text-slate-500 dark:text-[#6e93a0] text-center">
+                <span>داده‌ای برای رسم نمودار در این بخش ثبت نشده است.</span>
+                {onFetchMultiYear && (
+                  <button
+                    type="button"
+                    disabled={multiYearBusy}
+                    onClick={onFetchMultiYear}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-sky-400/40 text-sky-700 dark:text-[#38bdf8] hover:bg-sky-50 dark:hover:bg-[#081c29]"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${multiYearBusy ? 'animate-spin' : ''}`} />
+                    دریافت گزارش از کدال
+                  </button>
+                )}
+              </div>
+            ) : (
             <InteractiveChartFrame
               data={chartSeries}
               minWindow={2}
               heightClass="h-[260px]"
-              tooltip={tab === 'cashflow' ? FINANCIAL_TOOLTIPS.stmtCashflow : FINANCIAL_TOOLTIPS.stmtIncome}
+              tooltip={tab === 'cashflow' ? FINANCIAL_TOOLTIPS.stmtCashflow : tab === 'balance' ? FINANCIAL_TOOLTIPS.stmtBalance : FINANCIAL_TOOLTIPS.stmtIncome}
             >
               {(visibleChartSeries) => (
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height={260} minWidth={0}>
                 <BarChart data={visibleChartSeries} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                   <XAxis dataKey="year" tick={{ fill: axisColor, fontSize: 11 }} tickLine={false} />
@@ -44166,19 +45155,23 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                     axisLine={false}
                     tickFormatter={(v: number) => formatNumber(v, { decimals: 0, locale: digitLocale })}
                   />
+                  <ReferenceLine y={0} stroke={axisColor} strokeOpacity={0.35} />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: tooltipBg,
                       borderColor: tooltipBorder,
                       borderRadius: '8px',
                       fontSize: '12px',
-                      color: '#d8eef2',
+                      color: tooltipText,
                     }}
                     formatter={(val: unknown, name: unknown) => {
                       const names: Record<string, string> = {
                         revenue: 'درآمد عملیاتی',
                         ebit: 'سود عملیاتی',
                         netIncome: 'سود خالص',
+                        totalAssets: 'جمع کل دارایی‌ها',
+                        totalLiabilities: 'جمع کل بدهی‌ها',
+                        equity: 'جمع حقوق مالکانه',
                         cfo: 'جریان نقد عملیاتی',
                         capex: 'مخارج سرمایه‌ای',
                         fcffApprox: 'CFO - CapEx',
@@ -44195,6 +45188,9 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                         revenue: 'فروش خالص',
                         ebit: 'سود عملیاتی',
                         netIncome: 'سود خالص',
+                        totalAssets: 'دارایی کل',
+                        totalLiabilities: 'بدهی کل',
+                        equity: 'حقوق مالکانه',
                         cfo: 'جریان نقد عملیاتی',
                         capex: 'مخارج سرمایه‌ای',
                         fcffApprox: 'جریان نقد آزاد تقریبی',
@@ -44204,21 +45200,28 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                   />
                   {tab === 'cashflow' ? (
                     <>
-                      <Bar dataKey="cfo" fill={greenSeries} radius={[3, 3, 0, 0]} />
-                      <Bar dataKey="capex" fill={primarySeries} radius={[3, 3, 0, 0]} />
-                      <Bar dataKey="fcffApprox" fill={secondarySeries} radius={[3, 3, 0, 0]} />
+                      <Bar dataKey="cfo" fill={greenSeries} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="capex" fill={primarySeries} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="fcffApprox" fill={secondarySeries} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                    </>
+                  ) : tab === 'balance' ? (
+                    <>
+                      <Bar dataKey="totalAssets" fill={secondarySeries} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="totalLiabilities" fill={negativeSeries} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="equity" fill={greenSeries} radius={[3, 3, 0, 0]} isAnimationActive={false} />
                     </>
                   ) : (
                     <>
-                      <Bar dataKey="revenue" fill={mutedSeries} radius={[3, 3, 0, 0]} />
-                      <Bar dataKey="ebit" fill={secondarySeries} radius={[3, 3, 0, 0]} />
-                      <Bar dataKey="netIncome" fill={greenSeries} radius={[3, 3, 0, 0]} />
+                      <Bar dataKey="revenue" fill={mutedSeries} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="ebit" fill={secondarySeries} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="netIncome" fill={greenSeries} radius={[3, 3, 0, 0]} isAnimationActive={false} />
                     </>
                   )}
                 </BarChart>
               </ResponsiveContainer>
               )}
             </InteractiveChartFrame>
+            )}
           </section>
 
           {/* Spreadsheet-style Statements Table */}
@@ -44230,7 +45233,7 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                     <th className="text-right font-semibold text-xs text-slate-600 dark:text-slate-300 px-4 py-3 ot-sticky-col min-w-[230px]">
                       شرح قلم ({statementUnitLabel(currencyUnit)})
                     </th>
-                    {stock.financials.map((f) => (
+                    {activeFinancials.map((f) => (
                       <th
                         key={f.year}
                         className="text-left font-semibold text-xs text-slate-600 dark:text-slate-300 px-4 py-3 font-numeric whitespace-nowrap"
@@ -44253,9 +45256,33 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                       <td className="px-4 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-slate-100 ot-sticky-col whitespace-nowrap">
                         {rowDef.label}
                       </td>
-                      {stock.financials.map((yearData, yIdx) => {
-                        const rawVal = Number(yearData[rowDef.key]);
-                        const dispVal = convertBillionRial(rawVal, currencyUnit);
+                      {activeFinancials.map((yearData, yIdx) => {
+                        const rawField = yearData[rowDef.key];
+                        const isDeltaWcMissing =
+                          rowDef.key === 'deltaWorkingCapital' && yearData.deltaWorkingCapitalMissing === true;
+                        const isDeltaWcDerived =
+                          rowDef.key === 'deltaWorkingCapital' && yearData.deltaWorkingCapitalSource === 'derived';
+                        const isMissingOptional =
+                          (rowDef.optional && (typeof rawField !== 'number' || !Number.isFinite(rawField))) ||
+                          isDeltaWcMissing;
+
+                        if (isMissingOptional && !(editMode && rowDef.editable)) {
+                          return (
+                            <td
+                              key={`${rowDef.key}-${yearData.year}`}
+                              className="px-4 py-2 text-left font-numeric text-xs sm:text-sm whitespace-nowrap text-slate-400 dark:text-[#4e6d78]"
+                            >
+                              —
+                            </td>
+                          );
+                        }
+
+                        const rawVal = typeof rawField === 'number' && Number.isFinite(rawField) ? rawField : 0;
+                        const isRialPerShare = rowDef.unitKind === 'rialPerShare';
+                        const isMillionShares = rowDef.unitKind === 'millionShares';
+                        const dispVal = isRialPerShare || isMillionShares
+                          ? rawVal
+                          : convertBillionRial(rawVal, currencyUnit);
                         const isNeg = dispVal < 0;
 
                         return (
@@ -44283,8 +45310,30 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                                   {formatUnitCrossCheck(rawVal, currencyUnit, digitLocale)}
                                 </span>
                               </div>
+                            ) : isRialPerShare ? (
+                              <span>
+                                {formatNumber(dispVal, { decimals: 0, locale: digitLocale })}{' '}
+                                <span className="text-[10px] text-slate-400 dark:text-[#6e93a0]">ریال</span>
+                              </span>
+                            ) : isMillionShares ? (
+                              <span>
+                                {formatNumber(dispVal, { decimals: 0, locale: digitLocale })}{' '}
+                                <span className="text-[10px] text-slate-400 dark:text-[#6e93a0]">م.سهم</span>
+                              </span>
                             ) : (
-                              formatNumber(dispVal, { decimals: statementDisplayDecimals(currencyUnit, rawVal), locale: digitLocale })
+                              <span className="inline-flex items-center gap-1.5 justify-end">
+                                {isDeltaWcDerived && (
+                                  <span
+                                    title="محاسبه‌شده از تغییر ترازنامه دو سال متوالی: (دارایی جاری − نقد − س.کوتاه‌مدت) − (بدهی جاری − تسهیلات کوتاه‌مدت)"
+                                    className="text-[10px] font-sans text-slate-500 dark:text-[#6e93a0]"
+                                  >
+                                    محاسبه‌شده
+                                  </span>
+                                )}
+                                <span>
+                                  {formatNumber(dispVal, { decimals: statementDisplayDecimals(currencyUnit, rawVal), locale: digitLocale })}
+                                </span>
+                              </span>
                             )}
                           </td>
                         );
@@ -44433,7 +45482,7 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
               tooltip={FINANCIAL_TOOLTIPS.stmtMonthly}
             >
               {(visibleMonthly) => (
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height={300} minWidth={0}>
                 <BarChart data={visibleMonthly} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                   <XAxis dataKey="month" tick={{ fill: axisColor, fontSize: 11 }} tickLine={false} />
@@ -44449,7 +45498,7 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                       borderColor: tooltipBorder,
                       borderRadius: '3px',
                       fontSize: '12px',
-                      color: '#e6edf3',
+                      color: tooltipText,
                     }}
                     formatter={(val: unknown, name: unknown) => [
                       `${formatNumber(Number(val), { decimals: 0, locale: digitLocale })} ${statementUnitLabel(currencyUnit)}`,
@@ -44461,8 +45510,8 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                       <span className="text-xs">{v === 'prevVal' ? monthlyYearLabels.prevYear : monthlyYearLabels.curYear}</span>
                     )}
                   />
-                  <Bar dataKey="prevVal" fill={mutedSeries} radius={[2, 2, 0, 0]} />
-                  <Bar dataKey="curVal" fill={primarySeries} radius={[2, 2, 0, 0]} />
+                  <Bar dataKey="prevVal" fill={mutedSeries} radius={[2, 2, 0, 0]} isAnimationActive={false} />
+                  <Bar dataKey="curVal" fill={primarySeries} radius={[2, 2, 0, 0]} isAnimationActive={false} />
                 </BarChart>
               </ResponsiveContainer>
               )}
@@ -45603,7 +46652,7 @@ const RiskCapmView: React.FC<RiskCapmViewProps> = ({
       {/* 3 Quantitative Diagnostic Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Chart 1: CAPM Regression Scatter */}
-        <section className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4">
+        <section className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4 min-w-0">
           <div className="mb-3">
             <h3 className="text-sm font-bold text-slate-900 dark:text-[#d8eef2]">
               رگرسیون CAPM (پراکنش بازده)
@@ -45612,9 +46661,9 @@ const RiskCapmView: React.FC<RiskCapmViewProps> = ({
               محور افقی: بازده معیار (%) · محور عمودی: بازده سهم (%)
             </p>
           </div>
-          <div className="h-[240px] w-full" dir="ltr">
+          <div className="h-[240px] w-full min-w-0" dir="ltr">
             {report.scatter.length >= 5 ? (
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height={240} minWidth={0}>
                 <ScatterChart margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                   <XAxis
@@ -45645,7 +46694,7 @@ const RiskCapmView: React.FC<RiskCapmViewProps> = ({
                       name === 'stockRetPct' ? stock.symbol : 'معیار',
                     ]}
                   />
-                  <Scatter data={report.scatter} fill={primaryColor} fillOpacity={0.6} />
+                  <Scatter data={report.scatter} fill={primaryColor} fillOpacity={0.6} isAnimationActive={false} />
                   {fitSegment && (
                     <ReferenceLine
                       segment={fitSegment}
@@ -45678,7 +46727,7 @@ const RiskCapmView: React.FC<RiskCapmViewProps> = ({
             {report.drawdownSeries.length >= 2 ? (
               <InteractiveChartFrame data={report.drawdownSeries} minWindow={10} heightClass="h-[240px]" tooltip={FINANCIAL_TOOLTIPS.sharpeQuant}>
                 {(visibleDd) => (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height={240} minWidth={0}>
                   <AreaChart data={visibleDd} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                     <XAxis dataKey="date" tick={{ fill: axisColor, fontSize: 10 }} minTickGap={28} />
@@ -45732,7 +46781,7 @@ const RiskCapmView: React.FC<RiskCapmViewProps> = ({
             {report.histogram.length > 0 ? (
               <InteractiveChartFrame data={report.histogram} minWindow={3} heightClass="h-[240px]" tooltip={FINANCIAL_TOOLTIPS.sharpeQuant}>
                 {(visibleHist) => (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height={240} minWidth={0}>
                   <BarChart data={visibleHist} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                     <XAxis dataKey="rangeLabel" tick={{ fill: axisColor, fontSize: 10 }} minTickGap={16} />
@@ -46073,9 +47122,11 @@ const NestedMarketTreemap: React.FC<{
   num: (v: number | null | undefined, d?: number) => string;
   pct: (v: number | null | undefined, signed?: boolean) => string;
 }> = ({ groups, zoomedSector, hasQuery, fullscreen, isDark, onZoomSector, onSelectRow, num, pct }) => {
+  const uid = React.useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 960, h: 520 });
   const [hover, setHover] = useState<{ row: MarketRow; metricText: string; x: number; y: number } | null>(null);
+  const [hoverSector, setHoverSector] = useState<{ group: NestedMapGroupData; x: number; y: number } | null>(null);
 
   useLayoutEffect(() => {
     const el = wrapRef.current;
@@ -46102,8 +47153,8 @@ const NestedMarketTreemap: React.FC<{
     }
     const gRects = layoutSquarified(groups.map((g) => ({ item: g, weight: g.weight })), outer);
     return gRects.map(({ item: g, rect }) => {
-      const showHeader = rect.w >= 54 && rect.h >= 34;
-      const headerH = showHeader ? (rect.h >= 72 ? 21 : 17) : 0;
+      const showHeader = rect.w >= 68 && rect.h >= 38;
+      const headerH = showHeader ? (rect.h >= 78 && rect.w >= 110 ? 24 : 20) : 0;
       const inner: SqRect = {
         x: rect.x + 1.5,
         y: rect.y + headerH + 1,
@@ -46117,293 +47168,409 @@ const NestedMarketTreemap: React.FC<{
     });
   }, [groups, size.w, size.h, zoomedSector]);
 
+  const compactGroups = useMemo(() => {
+    if (zoomedSector) return [];
+    return placedGroups.filter((p) => p.headerH === 0).map((p) => p.group);
+  }, [placedGroups, zoomedSector]);
+
   const handleMove = (e: React.MouseEvent, row: MarketRow, metricText: string) => {
     const r = wrapRef.current?.getBoundingClientRect();
     if (!r) return;
+    setHoverSector(null);
     setHover({ row, metricText, x: e.clientX - r.left, y: e.clientY - r.top });
   };
 
+  const handleSectorMove = (e: React.MouseEvent, group: NestedMapGroupData) => {
+    const r = wrapRef.current?.getBoundingClientRect();
+    if (!r) return;
+    setHover(null);
+    setHoverSector({ group, x: e.clientX - r.left, y: e.clientY - r.top });
+  };
+
+  const handleSectorFocus = (e: React.FocusEvent<HTMLButtonElement>, group: NestedMapGroupData) => {
+    const r = wrapRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const br = e.currentTarget.getBoundingClientRect();
+    setHover(null);
+    setHoverSector({ group, x: br.left - r.left + br.width / 2, y: br.bottom - r.top });
+  };
+
   const borderOuter = isDark ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.18)';
-  const headerBg = isDark ? 'rgba(15,23,36,0.94)' : 'rgba(241,245,249,0.96)';
   const tileStroke = isDark ? '#0b0e11' : '#ffffff';
   const accentColor = isDark ? '#f59e0b' : '#0f4c81';
 
   return (
-    <div
-      ref={wrapRef}
-      dir="ltr"
-      className={`ot-ntm-wrap relative w-full select-none overflow-hidden rounded-[4px] border ${fullscreen ? 'ot-ntm-wrap-full' : ''}`}
-      style={{
-        borderColor: 'var(--term-border-strong)',
-        backgroundColor: 'var(--term-bg)',
-        height: fullscreen ? undefined : 'clamp(420px, 66vh, 680px)',
-      }}
-      onMouseLeave={() => setHover(null)}
-    >
-      <svg width={size.w} height={size.h} viewBox={`0 0 ${size.w} ${size.h}`} className="block w-full h-full">
-        {placedGroups.map(({ group: g, rect, headerH, tiles }) => {
-          const clipHeadId = `ntmh-${Math.round(rect.x)}-${Math.round(rect.y)}-${Math.round(rect.w)}`;
-          const groupDimmed = hasQuery && !g.hasMatch;
-          const showCount = rect.w >= 150;
-          const chgColor = g.changePct > 0.05 ? (isDark ? '#34d399' : '#047857') : g.changePct < -0.05 ? (isDark ? '#fb7185' : '#b91c1c') : 'var(--term-muted)';
-          const maxHeadChars = Math.max(4, Math.floor((rect.w - (showCount ? 64 : 18)) / 6.2));
-          const shortSector = g.sector.length > maxHeadChars ? `${g.sector.slice(0, Math.max(3, maxHeadChars - 1))}…` : g.sector;
-          return (
-            <g key={g.sector} style={{ opacity: groupDimmed ? 0.35 : 1, transition: 'opacity 140ms ease' }}>
-              <rect
-                x={rect.x + 0.5}
-                y={rect.y + 0.5}
-                width={Math.max(rect.w - 1, 1)}
-                height={Math.max(rect.h - 1, 1)}
-                rx={2}
-                fill={isDark ? '#0f141c' : '#f8fafc'}
-                stroke={hasQuery && g.hasMatch ? accentColor : borderOuter}
-                strokeWidth={hasQuery && g.hasMatch ? 1.5 : 1}
-              />
-              {headerH > 0 && (
-                <g
-                  className="ot-ntm-head"
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => onZoomSector(g.sector)}
+    <div className={`space-y-2 ${fullscreen ? 'flex flex-col flex-1 min-h-0' : ''}`}>
+      {compactGroups.length > 0 && (
+        <div
+          dir="rtl"
+          className="ot-ntm-compact-strip"
+          role="region"
+          aria-label="صنایع کوچک بدون هدر داخلی"
+        >
+          <span className="ot-ntm-compact-label">
+            صنایع کوچک ({num(compactGroups.length)}):
+          </span>
+          {compactGroups.map((g) => {
+            const chgColor = g.changePct > 0.05
+              ? (isDark ? '#34d399' : '#047857')
+              : g.changePct < -0.05
+                ? (isDark ? '#fb7185' : '#b91c1c')
+                : 'var(--term-muted)';
+            const dimmed = hasQuery && !g.hasMatch;
+            return (
+              <button
+                key={g.sector}
+                type="button"
+                className="ot-ntm-compact-btn"
+                style={{ opacity: dimmed ? 0.4 : 1 }}
+                title={`${g.sector} · ${num(g.count)} نماد · ${g.changePct >= 0 ? '+' : ''}${g.changePct.toFixed(1)}%`}
+                onClick={() => onZoomSector(g.sector)}
+              >
+                <span className="ot-ntm-compact-name">{g.sector}</span>
+                <span
+                  dir="ltr"
+                  className="font-numeric tabular-nums ot-ntm-compact-stat"
+                  style={{ color: chgColor }}
                 >
-                  <defs>
-                    <clipPath id={clipHeadId}>
-                      <rect x={rect.x + 2} y={rect.y + 1} width={Math.max(rect.w - 4, 1)} height={headerH} />
-                    </clipPath>
-                  </defs>
-                  <rect
-                    x={rect.x + 1}
-                    y={rect.y + 1}
-                    width={Math.max(rect.w - 2, 1)}
-                    height={headerH - 0.5}
-                    fill={headerBg}
-                  />
-                  <g clipPath={`url(#${clipHeadId})`}>
-                    <text
-                      x={rect.x + rect.w - 5}
-                      y={rect.y + headerH / 2 + 0.5}
-                      textAnchor="end"
-                      dominantBaseline="central"
-                      fontSize={headerH >= 20 ? 11 : 10}
-                      fontWeight={700}
-                      fill={isDark ? '#e6edf3' : '#0f172a'}
-                      style={{ fontFamily: 'Vazirmatn, Tahoma, sans-serif', direction: 'rtl' }}
+                  {`${g.changePct >= 0 ? '+' : ''}${g.changePct.toFixed(1)}%`}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div
+        ref={wrapRef}
+        dir="ltr"
+        className={`ot-ntm-wrap relative w-full select-none overflow-hidden rounded-[4px] border ${fullscreen ? 'ot-ntm-wrap-full' : ''}`}
+        style={{
+          borderColor: 'var(--term-border-strong)',
+          backgroundColor: 'var(--term-bg)',
+          height: fullscreen ? undefined : 'clamp(380px, 64vh, 720px)',
+        }}
+        onMouseLeave={() => { setHover(null); setHoverSector(null); }}
+      >
+        <svg
+          width={size.w}
+          height={size.h}
+          viewBox={`0 0 ${size.w} ${size.h}`}
+          className="block w-full h-full relative z-0"
+        >
+          {placedGroups.map(({ group: g, rect, tiles }, gi) => {
+            const groupDimmed = hasQuery && !g.hasMatch;
+            return (
+              <g key={g.sector} style={{ opacity: groupDimmed ? 0.35 : 1, transition: 'opacity 140ms ease' }}>
+                <rect
+                  x={rect.x + 0.5}
+                  y={rect.y + 0.5}
+                  width={Math.max(rect.w - 1, 1)}
+                  height={Math.max(rect.h - 1, 1)}
+                  rx={2}
+                  fill={isDark ? '#0f141c' : '#f8fafc'}
+                  stroke={hasQuery && g.hasMatch ? accentColor : borderOuter}
+                  strokeWidth={hasQuery && g.hasMatch ? 1.5 : 1}
+                />
+                {tiles.map(({ item: t, rect: tr }, ti) => {
+                  const rw = Math.max(tr.w - 1, 0.5);
+                  const rh = Math.max(tr.h - 1, 0.5);
+                  const tx = tr.x + 0.5;
+                  const ty = tr.y + 0.5;
+                  const showSym = rw >= 26 && rh >= 16;
+                  const showVal = rw >= 40 && rh >= 32;
+                  const showExtra = rw >= 76 && rh >= 52 && t.queueTag !== null;
+                  const fontSize = Math.max(9.2, Math.min(16, Math.min(rw / 4.8, rh / 2.6)));
+                  const metricSize = Math.max(8.5, Math.min(12, fontSize - 1.5));
+                  const maxSymChars = Math.max(2, Math.floor((rw - 5) / (fontSize * 0.62)));
+                  const symLabel = t.row.symbol.length > maxSymChars ? t.row.symbol.slice(0, maxSymChars) : t.row.symbol;
+                  const dimmed = hasQuery && !t.matched;
+                  const queueStroke = t.queueTag === 'buy' ? '#34d399' : t.queueTag === 'sell' ? '#fb7185' : null;
+                  const clipId = `ntmt-${uid}-${gi}-${ti}`;
+                  const cy = ty + rh / 2;
+                  const symY = showVal ? cy - metricSize * 0.58 - (showExtra ? 5 : 0) : cy;
+                  const valY = cy + fontSize * 0.52 - (showExtra ? 5 : 0);
+                  return (
+                    <g
+                      key={t.row.insCode || t.row.symbol}
+                      className="ot-tm-tile"
+                      style={{ cursor: 'pointer', opacity: dimmed ? 0.22 : 1, transition: 'opacity 140ms ease' }}
+                      onMouseMove={(e) => handleMove(e, t.row, t.metricText)}
+                      onClick={() => onSelectRow(t.row)}
                     >
-                      {shortSector}
-                    </text>
-                    {rect.w >= 115 && (
-                      <text
-                        x={rect.x + 5}
-                        y={rect.y + headerH / 2 + 0.5}
-                        textAnchor="start"
-                        dominantBaseline="central"
-                        fontSize={9.5}
-                        fontWeight={600}
-                        fill={chgColor}
-                        style={{ fontFamily: 'IBM Plex Mono, monospace' }}
-                      >
-                        {`${g.changePct >= 0 ? '+' : ''}${g.changePct.toFixed(1)}%${showCount ? ` · ${g.count}` : ''}`}
-                      </text>
-                    )}
-                  </g>
-                </g>
-              )}
-              {tiles.map(({ item: t, rect: tr }) => {
-                const rw = Math.max(tr.w - 1, 0.5);
-                const rh = Math.max(tr.h - 1, 0.5);
-                const tx = tr.x + 0.5;
-                const ty = tr.y + 0.5;
-                const showSym = rw >= 26 && rh >= 16;
-                const showVal = rw >= 40 && rh >= 32;
-                const showExtra = rw >= 76 && rh >= 52 && t.queueTag !== null;
-                const fontSize = Math.max(9.2, Math.min(16, Math.min(rw / 4.8, rh / 2.6)));
-                const metricSize = Math.max(8.5, Math.min(12, fontSize - 1.5));
-                const maxSymChars = Math.max(2, Math.floor((rw - 5) / (fontSize * 0.62)));
-                const symLabel = t.row.symbol.length > maxSymChars ? t.row.symbol.slice(0, maxSymChars) : t.row.symbol;
-                const dimmed = hasQuery && !t.matched;
-                const queueStroke = t.queueTag === 'buy' ? '#34d399' : t.queueTag === 'sell' ? '#fb7185' : null;
-                const clipId = `ntmt-${Math.round(tx * 2)}-${Math.round(ty * 2)}`;
-                const cy = ty + rh / 2;
-                const symY = showVal ? cy - metricSize * 0.58 - (showExtra ? 5 : 0) : cy;
-                const valY = cy + fontSize * 0.52 - (showExtra ? 5 : 0);
-                return (
-                  <g
-                    key={t.row.insCode || t.row.symbol}
-                    className="ot-tm-tile"
-                    style={{ cursor: 'pointer', opacity: dimmed ? 0.22 : 1, transition: 'opacity 140ms ease' }}
-                    onMouseMove={(e) => handleMove(e, t.row, t.metricText)}
-                    onClick={() => onSelectRow(t.row)}
-                  >
-                    <defs>
-                      <clipPath id={clipId}>
-                        <rect x={tx + 1} y={ty + 1} width={Math.max(rw - 2, 1)} height={Math.max(rh - 2, 1)} />
-                      </clipPath>
-                    </defs>
-                    <rect
-                      x={tx}
-                      y={ty}
-                      width={rw}
-                      height={rh}
-                      rx={1.5}
-                      fill={t.fill}
-                      stroke={hasQuery && t.matched ? accentColor : tileStroke}
-                      strokeWidth={hasQuery && t.matched ? 2 : 0.9}
-                    />
-                    {queueStroke && rw >= 14 && rh >= 14 && (
+                      <defs>
+                        <clipPath id={clipId}>
+                          <rect x={tx + 1} y={ty + 1} width={Math.max(rw - 2, 1)} height={Math.max(rh - 2, 1)} />
+                        </clipPath>
+                      </defs>
                       <rect
-                        x={tx + 1.2}
-                        y={ty + 1.2}
-                        width={Math.max(rw - 2.4, 1)}
-                        height={Math.max(rh - 2.4, 1)}
-                        rx={1}
-                        fill="none"
-                        stroke={queueStroke}
-                        strokeWidth={1.3}
-                        strokeOpacity={0.9}
-                        style={{ pointerEvents: 'none' }}
+                        x={tx}
+                        y={ty}
+                        width={rw}
+                        height={rh}
+                        rx={1.5}
+                        fill={t.fill}
+                        stroke={hasQuery && t.matched ? accentColor : tileStroke}
+                        strokeWidth={hasQuery && t.matched ? 2 : 0.9}
                       />
-                    )}
-                    {showSym && (
-                      <g clipPath={`url(#${clipId})`} style={{ pointerEvents: 'none' }}>
-                        <text
-                          x={tx + rw / 2}
-                          y={symY}
-                          textAnchor="middle"
-                          dominantBaseline="central"
-                          fill={t.text}
-                          fontSize={fontSize}
-                          fontWeight={700}
-                          style={{ fontFamily: 'Vazirmatn, Tahoma, sans-serif' }}
-                        >
-                          {symLabel}
-                        </text>
-                        {showVal && (
+                      {queueStroke && rw >= 14 && rh >= 14 && (
+                        <rect
+                          x={tx + 1.2}
+                          y={ty + 1.2}
+                          width={Math.max(rw - 2.4, 1)}
+                          height={Math.max(rh - 2.4, 1)}
+                          rx={1}
+                          fill="none"
+                          stroke={queueStroke}
+                          strokeWidth={1.3}
+                          strokeOpacity={0.9}
+                          style={{ pointerEvents: 'none' }}
+                        />
+                      )}
+                      {showSym && (
+                        <g clipPath={`url(#${clipId})`} style={{ pointerEvents: 'none' }}>
                           <text
                             x={tx + rw / 2}
-                            y={valY}
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            fill={t.subText}
-                            fontSize={metricSize}
-                            fontWeight={600}
-                            style={{ fontFamily: 'IBM Plex Mono, monospace' }}
-                          >
-                            {t.metricText}
-                          </text>
-                        )}
-                        {showExtra && (
-                          <text
-                            x={tx + rw / 2}
-                            y={valY + metricSize + 2.5}
+                            y={symY}
                             textAnchor="middle"
                             dominantBaseline="central"
                             fill={t.text}
-                            fontSize={9.5}
+                            fontSize={fontSize}
                             fontWeight={700}
                             style={{ fontFamily: 'Vazirmatn, Tahoma, sans-serif' }}
                           >
-                            {t.queueTag === 'buy' ? 'صف خرید' : 'صف فروش'}
+                            {symLabel}
                           </text>
-                        )}
-                      </g>
-                    )}
-                  </g>
-                );
-              })}
-            </g>
-          );
-        })}
-      </svg>
+                          {showVal && (
+                            <text
+                              x={tx + rw / 2}
+                              y={valY}
+                              textAnchor="middle"
+                              dominantBaseline="central"
+                              fill={t.subText}
+                              fontSize={metricSize}
+                              fontWeight={600}
+                              style={{ fontFamily: 'IBM Plex Mono, monospace' }}
+                            >
+                              {t.metricText}
+                            </text>
+                          )}
+                          {showExtra && (
+                            <text
+                              x={tx + rw / 2}
+                              y={valY + metricSize + 2.5}
+                              textAnchor="middle"
+                              dominantBaseline="central"
+                              fill={t.text}
+                              fontSize={9.5}
+                              fontWeight={700}
+                              style={{ fontFamily: 'Vazirmatn, Tahoma, sans-serif' }}
+                            >
+                              {t.queueTag === 'buy' ? 'صف خرید' : 'صف فروش'}
+                            </text>
+                          )}
+                        </g>
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+            );
+          })}
+        </svg>
 
-      {/* Viewport-clamped live hover tooltip */}
-      {hover && (() => {
-        const r = hover.row;
-        const nm = computeRowNetMoney(r);
-        const pw = computeRowPower(r);
-        const dp = computeRowDepthImbalance(r);
-        const lastChg = computeRowLastChangePct(r);
-        const lvc = computeRowLastVsClosePct(r);
-        const tipW = 246;
-        const left = hover.x + 16 + tipW > size.w ? Math.max(8, hover.x - tipW - 14) : hover.x + 16;
-        const top = Math.max(8, Math.min(size.h - 210, hover.y - 14));
-        return (
-          <div
-            dir="rtl"
-            className="ot-tip-static pointer-events-none absolute z-30 text-xs space-y-1 shadow-xl"
-            style={{ left, top, width: tipW }}
-          >
-            <div className="flex items-start justify-between gap-2 border-b pb-1" style={{ borderColor: 'var(--term-border)' }}>
-              <div className="min-w-0">
-                <div className="font-bold truncate" style={{ color: 'var(--term-accent)' }}>{r.symbol}</div>
-                <div className="text-[10.5px] opacity-75 truncate">{r.name}</div>
-              </div>
-              <span className="text-[10px] px-1.5 py-0.5 rounded shrink-0" style={{ background: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
-                {exchangeLabelOf(r)}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
-              <span style={{ color: 'var(--term-muted)' }}>پایانی:</span>
-              <strong className="font-numeric text-left" style={{ color: r.changePct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
-                {num(r.price, 0)} ({pct(r.changePct)})
-              </strong>
-              <span style={{ color: 'var(--term-muted)' }}>آخرین معامله:</span>
-              <strong className="font-numeric text-left" style={{ color: (lastChg ?? 0) >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
-                {r.last ? num(r.last, 0) : '—'} ({lastChg !== null ? pct(lastChg) : '—'})
-              </strong>
-              {lvc !== null && (
-                <>
-                  <span style={{ color: 'var(--term-muted)' }}>اختلاف آخرین/پایانی:</span>
-                  <strong className="font-numeric text-left">{pct(lvc)}</strong>
-                </>
-              )}
-              <span style={{ color: 'var(--term-muted)' }}>ارزش معاملات:</span>
-              <strong className="font-numeric text-left">{num(r.tradeValue / 1e10, 1)} م.ت</strong>
-              {r.volume !== undefined && (
-                <>
-                  <span style={{ color: 'var(--term-muted)' }}>حجم معاملات:</span>
-                  <strong className="font-numeric text-left">{num(r.volume / 1e6, 2)} م</strong>
-                </>
-              )}
-              {nm !== null && (
-                <>
-                  <span style={{ color: 'var(--term-muted)' }}>پول حقیقی:</span>
-                  <strong className="font-numeric text-left" style={{ color: nm >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
-                    {nm >= 0 ? '+' : ''}{num(nm / 1e10, 1)} م.ت
-                  </strong>
-                </>
-              )}
-              {pw !== null && (
-                <>
-                  <span style={{ color: 'var(--term-muted)' }}>قدرت خریدار:</span>
-                  <strong className="font-numeric text-left">{num(pw, 2)}×</strong>
-                </>
-              )}
-              {dp !== null && (
-                <>
-                  <span style={{ color: 'var(--term-muted)' }}>عدم تعادل عمق:</span>
-                  <strong className="font-numeric text-left" style={{ color: dp >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
-                    {dp >= 0 ? '+' : ''}{dp.toFixed(0)}%
-                  </strong>
-                </>
-              )}
-              {r.isFund ? (
-                <>
-                  <span style={{ color: 'var(--term-muted)' }}>حباب NAV:</span>
-                  <strong className="font-numeric text-left">{r.bubblePct !== null && r.bubblePct !== undefined ? pct(r.bubblePct) : '—'}</strong>
-                </>
-              ) : r.pe !== null && (
-                <>
-                  <span style={{ color: 'var(--term-muted)' }}>P/E:</span>
-                  <strong className="font-numeric text-left">{num(r.pe, 1)}</strong>
-                </>
-              )}
-            </div>
-            <div className="text-[10.5px] opacity-75 pt-0.5 border-t" style={{ borderColor: 'var(--term-border)' }}>
-              کلیک برای بازکردن خلاصه تابلو و دفتر سفارش ۵ خطی
-            </div>
+        {/* Native RTL HTML overlay for crisp, unclipped sector headers above SVG tiles */}
+        {!zoomedSector && (
+          <div className="ot-ntm-overlay" aria-label="هدر صنایع نقشه بازار">
+            {placedGroups.map(({ group: g, rect, headerH }) => {
+              if (headerH <= 0) return null;
+              const groupDimmed = hasQuery && !g.hasMatch;
+              const showPct = rect.w >= 125;
+              const showCount = rect.w >= 175;
+              const chgColor = g.changePct > 0.05
+                ? (isDark ? '#34d399' : '#047857')
+                : g.changePct < -0.05
+                  ? (isDark ? '#fb7185' : '#b91c1c')
+                  : 'var(--term-muted)';
+              const isTall = headerH >= 23;
+              return (
+                <button
+                  key={g.sector}
+                  type="button"
+                  dir="rtl"
+                  className={`ot-ntm-head-btn ${isDark ? 'ot-ntm-head-dark' : 'ot-ntm-head-light'} ${isTall ? 'ot-ntm-head-lg' : ''}`}
+                  style={{
+                    left: `${rect.x + 1}px`,
+                    top: `${rect.y + 1}px`,
+                    width: `${Math.max(rect.w - 2, 1)}px`,
+                    height: `${headerH - 0.5}px`,
+                    opacity: groupDimmed ? 0.38 : 1,
+                    borderBottomColor: hasQuery && g.hasMatch ? accentColor : undefined,
+                  }}
+                  aria-label={`${g.sector} — ${num(g.count)} نماد، ${g.changePct >= 0 ? '+' : ''}${g.changePct.toFixed(1)}%`}
+                  onClick={() => onZoomSector(g.sector)}
+                  onMouseMove={(e) => handleSectorMove(e, g)}
+                  onMouseLeave={() => setHoverSector(null)}
+                  onFocus={(e) => handleSectorFocus(e, g)}
+                  onBlur={() => setHoverSector(null)}
+                >
+                  <span className="ot-ntm-head-name">{g.sector}</span>
+                  {showPct && (
+                    <span
+                      dir="ltr"
+                      className="ot-ntm-head-stat font-numeric tabular-nums"
+                      style={{ color: chgColor }}
+                    >
+                      {`${g.changePct >= 0 ? '+' : ''}${g.changePct.toFixed(1)}%${showCount ? ` · ${num(g.count)}` : ''}`}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
-        );
-      })()}
+        )}
+
+        {/* Viewport-clamped live sector hover/focus tooltip */}
+        {hoverSector && !hover && (() => {
+          const g = hoverSector.group;
+          const chgColor = g.changePct > 0.05 ? 'var(--term-positive)' : g.changePct < -0.05 ? 'var(--term-negative)' : 'var(--term-muted)';
+          const tipW = Math.min(256, Math.max(180, size.w - 16));
+          const left = Math.max(8, Math.min(size.w - tipW - 8, hoverSector.x - tipW / 2));
+          const top = hoverSector.y + 16 + 150 > size.h
+            ? Math.max(8, hoverSector.y - 148)
+            : Math.max(8, hoverSector.y + 16);
+          return (
+            <div
+              dir="rtl"
+              className="ot-tip-static pointer-events-none absolute z-30 text-xs space-y-1 shadow-xl"
+              style={{ left, top, width: tipW }}
+            >
+              <div className="border-b pb-1" style={{ borderColor: 'var(--term-border)' }}>
+                <div className="font-bold leading-snug" style={{ color: 'var(--term-accent)' }}>{g.sector}</div>
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
+                <span style={{ color: 'var(--term-muted)' }}>تعداد نماد:</span>
+                <strong className="font-numeric tabular-nums text-left">{num(g.count)}</strong>
+                <span style={{ color: 'var(--term-muted)' }}>میانگین تغییر:</span>
+                <strong dir="ltr" className="font-numeric tabular-nums text-left" style={{ color: chgColor }}>
+                  {pct(g.changePct)}
+                </strong>
+                {g.metricText && (
+                  <>
+                    <span style={{ color: 'var(--term-muted)' }}>شاخص منتخب:</span>
+                    <strong dir="ltr" className="font-numeric tabular-nums text-left">{g.metricText}</strong>
+                  </>
+                )}
+                {(g.buyQ > 0 || g.sellQ > 0) && (
+                  <>
+                    <span style={{ color: 'var(--term-muted)' }}>صف خرید / فروش:</span>
+                    <strong dir="ltr" className="font-numeric tabular-nums text-left">
+                      <span style={{ color: 'var(--term-positive)' }}>{num(g.buyQ)}</span>
+                      {' / '}
+                      <span style={{ color: 'var(--term-negative)' }}>{num(g.sellQ)}</span>
+                    </strong>
+                  </>
+                )}
+              </div>
+              <div className="text-[10.5px] opacity-75 pt-0.5 border-t" style={{ borderColor: 'var(--term-border)' }}>
+                کلیک برای بزرگ‌نمایی نمادهای این صنعت
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Viewport-clamped live hover tooltip */}
+        {hover && (() => {
+          const r = hover.row;
+          const nm = computeRowNetMoney(r);
+          const pw = computeRowPower(r);
+          const dp = computeRowDepthImbalance(r);
+          const lastChg = computeRowLastChangePct(r);
+          const lvc = computeRowLastVsClosePct(r);
+          const tipW = Math.min(246, Math.max(190, size.w - 16));
+          const left = hover.x + 16 + tipW > size.w
+            ? Math.max(8, Math.min(size.w - tipW - 8, hover.x - tipW - 14))
+            : hover.x + 16;
+          const top = Math.max(8, Math.min(size.h - 210, hover.y - 14));
+          return (
+            <div
+              dir="rtl"
+              className="ot-tip-static pointer-events-none absolute z-30 text-xs space-y-1 shadow-xl"
+              style={{ left, top, width: tipW }}
+            >
+              <div className="flex items-start justify-between gap-2 border-b pb-1" style={{ borderColor: 'var(--term-border)' }}>
+                <div className="min-w-0">
+                  <div className="font-bold truncate" style={{ color: 'var(--term-accent)' }}>{r.symbol}</div>
+                  <div className="text-[10.5px] opacity-75 truncate">{r.name}</div>
+                </div>
+                <span className="text-[10px] px-1.5 py-0.5 rounded shrink-0" style={{ background: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                  {exchangeLabelOf(r)}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
+                <span style={{ color: 'var(--term-muted)' }}>پایانی:</span>
+                <strong className="font-numeric tabular-nums text-left" style={{ color: r.changePct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                  {num(r.price, 0)} ({pct(r.changePct)})
+                </strong>
+                <span style={{ color: 'var(--term-muted)' }}>آخرین معامله:</span>
+                <strong className="font-numeric tabular-nums text-left" style={{ color: (lastChg ?? 0) >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                  {r.last ? num(r.last, 0) : '—'} ({lastChg !== null ? pct(lastChg) : '—'})
+                </strong>
+                {lvc !== null && (
+                  <>
+                    <span style={{ color: 'var(--term-muted)' }}>اختلاف آخرین/پایانی:</span>
+                    <strong className="font-numeric tabular-nums text-left">{pct(lvc)}</strong>
+                  </>
+                )}
+                <span style={{ color: 'var(--term-muted)' }}>ارزش معاملات:</span>
+                <strong className="font-numeric tabular-nums text-left">{num(r.tradeValue / 1e10, 1)} م.ت</strong>
+                {r.volume !== undefined && (
+                  <>
+                    <span style={{ color: 'var(--term-muted)' }}>حجم معاملات:</span>
+                    <strong className="font-numeric tabular-nums text-left">{num(r.volume / 1e6, 2)} م</strong>
+                  </>
+                )}
+                {nm !== null && (
+                  <>
+                    <span style={{ color: 'var(--term-muted)' }}>پول حقیقی:</span>
+                    <strong className="font-numeric tabular-nums text-left" style={{ color: nm >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                      {nm >= 0 ? '+' : ''}{num(nm / 1e10, 1)} م.ت
+                    </strong>
+                  </>
+                )}
+                {pw !== null && (
+                  <>
+                    <span style={{ color: 'var(--term-muted)' }}>قدرت خریدار:</span>
+                    <strong className="font-numeric tabular-nums text-left">{num(pw, 2)}×</strong>
+                  </>
+                )}
+                {dp !== null && (
+                  <>
+                    <span style={{ color: 'var(--term-muted)' }}>عدم تعادل عمق:</span>
+                    <strong className="font-numeric tabular-nums text-left" style={{ color: dp >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                      {dp >= 0 ? '+' : ''}{dp.toFixed(0)}%
+                    </strong>
+                  </>
+                )}
+                {r.isFund ? (
+                  <>
+                    <span style={{ color: 'var(--term-muted)' }}>حباب NAV:</span>
+                    <strong className="font-numeric tabular-nums text-left">{r.bubblePct !== null && r.bubblePct !== undefined ? pct(r.bubblePct) : '—'}</strong>
+                  </>
+                ) : r.pe !== null && (
+                  <>
+                    <span style={{ color: 'var(--term-muted)' }}>P/E:</span>
+                    <strong className="font-numeric tabular-nums text-left">{num(r.pe, 1)}</strong>
+                  </>
+                )}
+              </div>
+              <div className="text-[10.5px] opacity-75 pt-0.5 border-t" style={{ borderColor: 'var(--term-border)' }}>
+                کلیک برای بازکردن خلاصه تابلو و دفتر سفارش ۵ خطی
+              </div>
+            </div>
+          );
+        })()}
+      </div>
     </div>
   );
 };
@@ -47910,33 +49077,62 @@ const MarketHubPanel: React.FC<{
           className={`ot-panel space-y-2.5 ot-view-enter ${fullscreen ? 'ot-map-fullscreen' : ''}`}
           key={`${assetMode}-${mapViewMode}-${fullscreen ? 'fs' : 'norm'}`}
         >
-          {/* Map Top Breadcrumb & Fullscreen Control */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
+          {/* Map Top Breadcrumb & Fullscreen Control (responsive across mobile, tablet, desktop) */}
+          <div className="ot-ntm-topbar flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 min-w-0">
               {sector ? (
                 <>
-                  <button type="button" className="ot-btn py-1 px-2.5 inline-flex items-center gap-1" onClick={() => setSector('')}>
+                  <button
+                    type="button"
+                    className="ot-btn py-1.5 px-2.5 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                    onClick={() => setSector('')}
+                  >
                     <ChevronRight className="w-3.5 h-3.5" />
                     <span>همه {assetMode === 'funds' ? 'دسته‌ها' : 'صنایع'}</span>
                   </button>
-                  <span className="font-bold" style={{ color: 'var(--term-accent)' }}>{sector} ({num(nestedGroups[0]?.count ?? inSector.length)} نماد)</span>
+                  <span className="font-bold min-w-0 break-words leading-snug" style={{ color: 'var(--term-accent)' }}>
+                    {sector}
+                    <span className="font-normal mx-1" style={{ color: 'var(--term-muted)' }}>·</span>
+                    <span className="font-numeric tabular-nums whitespace-nowrap" style={{ color: 'var(--term-text)' }}>
+                      {num(nestedGroups[0]?.count ?? inSector.length)} نماد
+                    </span>
+                  </span>
                 </>
               ) : (
-                <span className="font-semibold" style={{ color: 'var(--term-text)' }}>
-                  نقشه تودرتوی {assetMode === 'funds' ? 'صندوق‌های ETF' : 'بازار سهام'} · {num(nestedGroups.length)} {assetMode === 'funds' ? 'دسته' : 'صنعت'} · {num(rows.length)} نماد
+                <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0 leading-snug">
+                  <span className="font-semibold" style={{ color: 'var(--term-text)' }}>
+                    نقشه تودرتوی {assetMode === 'funds' ? 'صندوق‌های ETF' : 'بازار سهام'}
+                  </span>
+                  <span aria-hidden="true" style={{ color: 'var(--term-muted)' }}>·</span>
+                  <span className="font-numeric tabular-nums whitespace-nowrap" style={{ color: 'var(--term-muted)' }}>
+                    {num(nestedGroups.length)} {assetMode === 'funds' ? 'دسته' : 'صنعت'}
+                  </span>
+                  <span aria-hidden="true" style={{ color: 'var(--term-muted)' }}>·</span>
+                  <span className="font-numeric tabular-nums whitespace-nowrap" style={{ color: 'var(--term-muted)' }}>
+                    {num(rows.length)} نماد
+                  </span>
+                </div>
+              )}
+              {sizeMetric === 'queue' && (
+                <span className="text-[11px] whitespace-nowrap" style={{ color: 'var(--term-muted)' }}>
+                  · فقط نمادهای صف‌دار
                 </span>
               )}
-              {sizeMetric === 'queue' && <span className="text-[11px] px-1.5 py-0.5 rounded-[3px] border" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}>فقط نمادهای صف‌دار</span>}
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center justify-end gap-1.5 shrink-0">
               {fullscreen && (
-                <button type="button" className="ot-btn py-1 px-2.5 text-[11px]" onClick={() => (assetMode === 'funds' ? void loadFunds(true) : void load(true))} disabled={activeLoading}>
+                <button
+                  type="button"
+                  className="ot-btn py-1.5 px-2.5 text-[11px] whitespace-nowrap shrink-0"
+                  onClick={() => (assetMode === 'funds' ? void loadFunds(true) : void load(true))}
+                  disabled={activeLoading}
+                >
                   تازه‌سازی
                 </button>
               )}
               <button
                 type="button"
-                className="ot-btn py-1 px-2.5 text-[11px] inline-flex items-center gap-1"
+                className="ot-btn py-1.5 px-2.5 text-[11px] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                 onClick={() => setFullscreen((f) => !f)}
                 title={fullscreen ? 'خروج از تمام‌صفحه (Esc)' : 'حالت تمام‌صفحه نقشه'}
               >
@@ -48056,118 +49252,26 @@ const MarketHubPanel: React.FC<{
       {tab === 'sectors' && !sector && rows.length > 0 && (
         <div className="space-y-3">
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-            {/* Quadrant Rotation Map */}
-            <div className="ot-panel">
-              <div className="mb-2">
-                <h4 className="text-xs font-bold" style={{ color: 'var(--term-accent)' }}>نقشه چرخش صنایع (بازده در برابر ورود پول حقیقی)</h4>
-                <p className="text-[11px]" style={{ color: 'var(--term-muted)' }}>
-                  ربع بالا-راست: رهبران بازار (رشد + ورود پول) · بالا-چپ: انباشت آرام · پایین-راست: تخلیه در رشد · پایین-چپ: فشار فروش
-                </p>
-              </div>
-              {quadrantData.length === 0 ? (
-                <div className="text-xs py-12 text-center" style={{ color: 'var(--term-muted)' }}>برای نمودار چرخش، داده‌های حقیقی/حقوقی زنده TSETMC لازم است.</div>
-              ) : (
-                <div dir="ltr" style={{ height: 320 }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <ScatterChart margin={{ top: 14, right: 16, bottom: 12, left: 6 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
-                      <XAxis type="number" dataKey="x" name="بازده وزنی" unit="%" tick={{ fill: c.axis, fontSize: 10 }} />
-                      <YAxis type="number" dataKey="y" name="پول حقیقی" tick={{ fill: c.axis, fontSize: 10 }} />
-                      <ZAxis type="number" dataKey="z" range={[40, 380]} />
-                      <ReferenceLine x={0} stroke={c.slate} strokeDasharray="4 4" />
-                      <ReferenceLine y={0} stroke={c.slate} strokeDasharray="4 4" />
-                      <Tooltip
-                        cursor={{ strokeDasharray: '3 3' }}
-                        content={({ payload }) => {
-                          const d = payload?.[0]?.payload as { sector: string; x: number; y: number; z: number; power: number | null; count: number } | undefined;
-                          if (!d) return null;
-                          return (
-                            <div dir="rtl" className="ot-tip-static text-xs space-y-0.5">
-                              <div className="font-bold" style={{ color: 'var(--term-accent)' }}>{d.sector} ({num(d.count)} نماد)</div>
-                              <div>بازده وزنی: <strong className="font-numeric">{pct(d.x)}</strong></div>
-                              <div>خالص پول حقیقی: <strong className="font-numeric">{d.y >= 0 ? '+' : ''}{num(d.y, 1)} م.ت</strong></div>
-                              <div>ارزش معاملات: <strong className="font-numeric">{num(d.z, 0)} م.ت</strong></div>
-                              {d.power !== null && <div>قدرت خریدار: <strong className="font-numeric">{num(d.power, 2)}×</strong></div>}
-                            </div>
-                          );
-                        }}
-                      />
-                      <Scatter
-                        data={quadrantData}
-                        onClick={(d) => {
-                          const raw = d as unknown as { sector?: string; payload?: { sector?: string } };
-                          const sec = raw?.sector ?? raw?.payload?.sector;
-                          if (sec) setSector(sec);
-                        }}
-                      >
-                        {quadrantData.map((d) => (
-                          <Cell key={d.sector} fill={d.y >= 0 && d.x >= 0 ? '#10b981' : d.y >= 0 ? '#38bdf8' : d.x >= 0 ? '#f59e0b' : '#ef4444'} fillOpacity={0.82} style={{ cursor: 'pointer' }} />
-                        ))}
-                      </Scatter>
-                    </ScatterChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </div>
+            {/* Quadrant Rotation Map (RTL HTML overlay + SVG bubbles + collision-free Persian labels) */}
+            <SectorRotationMap
+              data={quadrantData}
+              isDark={isDark}
+              digitLocale={digitLocale}
+              onSelectSector={(sec) => setSector(sec)}
+            />
 
-            {/* Flexible Horizontal Bar Chart */}
-            <div className="ot-panel">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                <h4 className="text-xs font-bold" style={{ color: 'var(--term-accent)' }}>{sectorBarMeta[sectorChartMetric].title}</h4>
-                <div className="fw-chips">
-                  {([
-                    ['netMoney', 'پول حقیقی'],
-                    ['changePct', 'وزنی'],
-                    ['eqChangePct', 'هم‌وزن'],
-                    ['power', 'قدرت خریدار'],
-                    ['turnoverPct', 'گردش'],
-                  ] as const).map(([id, label]) => (
-                    <button key={id} type="button" aria-pressed={sectorChartMetric === id} onClick={() => setSectorChartMetric(id)}>{label}</button>
-                  ))}
-                </div>
-              </div>
-              {barData.length === 0 ? (
-                <div className="text-xs py-12 text-center" style={{ color: 'var(--term-muted)' }}>داده‌ای برای این شاخص موجود نیست.</div>
-              ) : (
-                <div dir="ltr" style={{ height: 320 }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={barData} layout="vertical" margin={{ left: 6, right: 16, top: 4, bottom: 4 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
-                      <XAxis type="number" tick={{ fill: c.axis, fontSize: 10 }} />
-                      <YAxis
-                        type="category"
-                        dataKey="sector"
-                        width={136}
-                        tick={{ fill: c.axis, fontSize: 11 }}
-                        tickFormatter={(v: unknown) => {
-                          const s = String(v ?? '');
-                          return s.length > 18 ? `${s.slice(0, 17)}…` : s;
-                        }}
-                      />
-                      <Tooltip
-                        contentStyle={{ background: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }}
-                        formatter={(v: unknown) => [`${num(Number(v), 2)}${sectorBarMeta[sectorChartMetric].unit}`, sectorBarMeta[sectorChartMetric].title]}
-                      />
-                      <ReferenceLine x={sectorChartMetric === 'power' ? 1 : 0} stroke={c.slate} />
-                      <Bar
-                        dataKey="v"
-                        radius={[0, 2, 2, 0]}
-                        onClick={(d) => {
-                          const raw = d as unknown as { sector?: string; payload?: { sector?: string } };
-                          const sec = raw?.sector ?? raw?.payload?.sector;
-                          if (sec) setSector(sec);
-                        }}
-                      >
-                        {barData.map((d) => {
-                          const good = sectorChartMetric === 'power' ? d.v >= 1 : d.v >= 0;
-                          return <Cell key={d.sector} fill={good ? '#10b981' : '#ef4444'} style={{ cursor: 'pointer' }} />;
-                        })}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </div>
+            {/* RTL-Native Horizontal Diverging Bar Chart (zero truncated Persian Y-axis labels) */}
+            <SectorDivergingBars
+              title={sectorBarMeta[sectorChartMetric].title}
+              unit={sectorBarMeta[sectorChartMetric].unit}
+              metric={sectorChartMetric}
+              onChangeMetric={setSectorChartMetric}
+              data={barData}
+              baseline={sectorChartMetric === 'power' ? 1 : 0}
+              isDark={isDark}
+              digitLocale={digitLocale}
+              onSelectSector={(sec) => setSector(sec)}
+            />
           </div>
 
           {/* Sortable Sector Table */}
@@ -49168,7 +50272,7 @@ const FundsArenaView: React.FC<{
   );
 };
 
-// ============ آپشن آرنا (Options Arena: Chain + Screener + Strategy Builder & Payoff Canvas) ============
+// ============ آپشن آرنا پیشرفته (Options Arena: Dashboard + Watchlist + Chain + Volatility/Heatmap + Scanner + Strategy/Matrix + History) ============
 interface OptLegApi {
   insCode: string; symbol: string; title: string; side: 'call' | 'put';
   closePrice: number; lastPrice: number; bid: number; bidQty: number; ask: number; askQty: number;
@@ -49177,11 +50281,54 @@ interface OptLegApi {
   intrinsicValue: number; timeValue: number;
   spreadPct: number | null; iv: number | null; delta: number | null; gamma: number | null;
   theta: number | null; vega: number | null; leverage: number | null;
+  yesterdayPrice?: number; changePct?: number | null; tradesCount?: number;
 }
 interface OptRowApi {
   key: string; underlying: string; uaInsCode: string; spotPrice: number; strike: number;
   endDate: string; remainedDays: number; contractSize: number;
   call?: OptLegApi; put?: OptLegApi;
+}
+interface OptUnderlyingStat {
+  underlying: string; uaInsCode: string; spotPrice: number; count: number; totalOi: number;
+  callOi?: number; putOi?: number; callVol?: number; putVol?: number; totalVol?: number;
+  callVal?: number; putVal?: number; totalValueRial?: number;
+}
+interface OptExpiryBucket {
+  endDate: string; remainedDays: number; count: number;
+  callOi: number; putOi: number; callVol: number; putVol: number; callVal: number; putVal: number;
+}
+interface OptMarketStats {
+  totalContracts: number; activeWithTrades: number;
+  totalCallVol: number; totalPutVol: number;
+  totalCallOi: number; totalPutOi: number;
+  totalCallValueRial: number; totalPutValueRial: number; totalValueRial: number;
+  putCallVolumeRatio: number | null; putCallOiRatio: number | null; putCallValueRatio: number | null;
+  expiryBuckets: OptExpiryBucket[];
+}
+interface OptSummaryApi {
+  rowsCount?: number; totalRowsRaw?: number;
+  totalCallVol?: number; totalPutVol?: number;
+  maxPainStrike: number | null; putCallOiRatio: number | null; putCallVolumeRatio: number | null;
+  totalCallOi: number; totalPutOi: number;
+}
+interface OptMarketSnapshot {
+  dateKey: string;
+  jalaliDate: string;
+  savedAt: string;
+  flow: '1' | '2';
+  totalContracts: number;
+  activeWithTrades: number;
+  totalValueRial: number;
+  callValueRial: number;
+  putValueRial: number;
+  totalCallVol: number;
+  totalPutVol: number;
+  totalCallOi: number;
+  totalPutOi: number;
+  putCallOiRatio: number | null;
+  putCallVolRatio: number | null;
+  avgAtmIv: number | null;
+  topUnderlyings: Array<{ underlying: string; valueRial: number; oi: number }>;
 }
 interface StrategyLeg {
   id: string;
@@ -49195,6 +50342,104 @@ interface StrategyLeg {
   contractSize: number;
   label: string;
 }
+interface FlatOptionRow {
+  row: OptRowApi;
+  leg: OptLegApi;
+  refPrice: number;
+  breakeven: number | null;
+  distToBePct: number | null;
+  distToStrikePct: number | null;
+  omegaLeverage: number | null;
+  timeRatioPct: number | null;
+  coveredCallStaticPct: number | null;
+  coveredCallAnnualPct: number | null;
+  shortPutAnnualPct: number | null;
+  downsideProtectionPct: number | null;
+  liquidityWarn: boolean;
+}
+interface OptionOpportunity {
+  id: string;
+  kind: 'covered_call' | 'conversion' | 'reverse_conv' | 'bull_call_spread' | 'bear_put_spread';
+  kindLabel: string;
+  underlying: string;
+  endDate: string;
+  remainedDays: number;
+  strikeText: string;
+  capitalPerLot: number;
+  profitPerLot: number;
+  returnPct: number;
+  annualizedPct: number;
+  breakeven: number | null;
+  protectionPct: number | null;
+  maxSpreadPct: number | null;
+  minVolume: number;
+  liquidityFlag: 'ok' | 'thin' | 'wide';
+  legs: StrategyLeg[];
+}
+type OptSubTab = 'dashboard' | 'watch' | 'chain' | 'volatility' | 'scanner' | 'strategy' | 'history';
+type OptPriceSource = 'quote' | 'last';
+type OptWatchColId =
+  | 'symbol' | 'underlying' | 'side' | 'moneyness' | 'strike' | 'spot' | 'endDate' | 'dte'
+  | 'last' | 'changePct' | 'bid' | 'ask' | 'spreadPct' | 'volume' | 'valueMt' | 'oi'
+  | 'iv' | 'delta' | 'gamma' | 'theta' | 'vega' | 'leverage' | 'omega'
+  | 'breakeven' | 'distBePct' | 'distStrikePct' | 'intrinsic' | 'timeVal'
+  | 'ccAnnual' | 'putAnnual' | 'protectionPct';
+
+const OPT_SNAPSHOT_KEY = 'boursnegar_options_snapshots_v1';
+const OPT_WATCH_COLS_KEY = 'boursnegar_options_watch_cols_v1';
+
+const OPT_WATCH_COLUMNS: Array<{ id: OptWatchColId; label: string; align?: 'right' | 'center' }> = [
+  { id: 'symbol', label: 'نماد قرارداد', align: 'right' },
+  { id: 'underlying', label: 'سهم پایه', align: 'right' },
+  { id: 'side', label: 'نوع', align: 'center' },
+  { id: 'moneyness', label: 'وضعیت', align: 'center' },
+  { id: 'strike', label: 'اعمال', align: 'center' },
+  { id: 'spot', label: 'اسپات', align: 'center' },
+  { id: 'endDate', label: 'سررسید', align: 'center' },
+  { id: 'dte', label: 'روز', align: 'center' },
+  { id: 'last', label: 'آخرین', align: 'center' },
+  { id: 'changePct', label: 'تغییر%', align: 'center' },
+  { id: 'bid', label: 'خرید', align: 'center' },
+  { id: 'ask', label: 'فروش', align: 'center' },
+  { id: 'spreadPct', label: 'اسپرد%', align: 'center' },
+  { id: 'volume', label: 'حجم', align: 'center' },
+  { id: 'valueMt', label: 'ارزش (م.ت)', align: 'center' },
+  { id: 'oi', label: 'موقعیت باز', align: 'center' },
+  { id: 'iv', label: 'IV%', align: 'center' },
+  { id: 'delta', label: 'Δ', align: 'center' },
+  { id: 'gamma', label: 'Γ', align: 'center' },
+  { id: 'theta', label: 'Θ', align: 'center' },
+  { id: 'vega', label: 'ν', align: 'center' },
+  { id: 'leverage', label: 'اهرم', align: 'center' },
+  { id: 'omega', label: 'امگا', align: 'center' },
+  { id: 'breakeven', label: 'سربه‌سر', align: 'center' },
+  { id: 'distBePct', label: 'فاصله سربه‌سر%', align: 'center' },
+  { id: 'distStrikePct', label: 'فاصله اعمال%', align: 'center' },
+  { id: 'intrinsic', label: 'ذاتی', align: 'center' },
+  { id: 'timeVal', label: 'زمانی', align: 'center' },
+  { id: 'ccAnnual', label: 'بازده CC سالانه%', align: 'center' },
+  { id: 'putAnnual', label: 'بازده شورت‌پوت%', align: 'center' },
+  { id: 'protectionPct', label: 'پوشش ریسک%', align: 'center' },
+];
+
+const OPT_WATCH_TEMPLATES: Record<'tape' | 'greeks' | 'yield' | 'all', { label: string; cols: OptWatchColId[] }> = {
+  tape: {
+    label: 'تابلوخوانی',
+    cols: ['symbol', 'underlying', 'side', 'moneyness', 'strike', 'endDate', 'dte', 'last', 'bid', 'ask', 'spreadPct', 'volume', 'valueMt', 'oi'],
+  },
+  greeks: {
+    label: 'یونانی‌ها و IV',
+    cols: ['symbol', 'underlying', 'side', 'strike', 'dte', 'last', 'iv', 'delta', 'gamma', 'theta', 'vega', 'leverage', 'omega', 'timeVal'],
+  },
+  yield: {
+    label: 'بازدهی و سربه‌سر',
+    cols: ['symbol', 'underlying', 'side', 'moneyness', 'strike', 'spot', 'dte', 'last', 'breakeven', 'distBePct', 'distStrikePct', 'ccAnnual', 'putAnnual', 'protectionPct', 'valueMt'],
+  },
+  all: {
+    label: 'همه ستون‌ها',
+    cols: OPT_WATCH_COLUMNS.map((c) => c.id),
+  },
+};
 
 const optNormCdf = (x: number) => {
   const s = x < 0 ? -1 : 1;
@@ -49203,177 +50448,2338 @@ const optNormCdf = (x: number) => {
   const erf = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-z * z);
   return 0.5 * (1 + s * erf);
 };
+const optNormPdf = (x: number) => Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
 const optBsVal = (kind: 'call' | 'put', S: number, K: number, T: number, r: number, sigma: number) => {
   if (T <= 0 || sigma <= 0 || S <= 0 || K <= 0) return Math.max(0, kind === 'call' ? S - K : K - S);
-  const d1 = (Math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (sigma * Math.sqrt(T));
-  const d2 = d1 - sigma * Math.sqrt(T);
-  return kind === 'call' ? S * optNormCdf(d1) - K * Math.exp(-r * T) * optNormCdf(d2) : K * Math.exp(-r * T) * optNormCdf(-d2) - S * optNormCdf(-d1);
+  const sqrtT = Math.sqrt(T);
+  const d1 = (Math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (sigma * sqrtT);
+  const d2 = d1 - sigma * sqrtT;
+  return kind === 'call'
+    ? S * optNormCdf(d1) - K * Math.exp(-r * T) * optNormCdf(d2)
+    : K * Math.exp(-r * T) * optNormCdf(-d2) - S * optNormCdf(-d1);
+};
+const optBsGreeks = (kind: 'call' | 'put', S: number, K: number, T: number, r: number, sigma: number) => {
+  if (T <= 1e-6 || sigma <= 1e-6 || S <= 0 || K <= 0) {
+    const intr = Math.max(0, kind === 'call' ? S - K : K - S);
+    const delta = kind === 'call' ? (S > K ? 1 : 0) : (S < K ? -1 : 0);
+    return { price: intr, delta, gamma: 0, thetaDaily: 0, vega1Pct: 0 };
+  }
+  const sqrtT = Math.sqrt(T);
+  const d1 = (Math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (sigma * sqrtT);
+  const d2 = d1 - sigma * sqrtT;
+  const pdf = optNormPdf(d1);
+  const disc = Math.exp(-r * T);
+  const price = kind === 'call'
+    ? S * optNormCdf(d1) - K * disc * optNormCdf(d2)
+    : K * disc * optNormCdf(-d2) - S * optNormCdf(-d1);
+  const delta = kind === 'call' ? optNormCdf(d1) : optNormCdf(d1) - 1;
+  const gamma = pdf / (S * sigma * sqrtT);
+  const thetaYear = kind === 'call'
+    ? -(S * pdf * sigma) / (2 * sqrtT) - r * K * disc * optNormCdf(d2)
+    : -(S * pdf * sigma) / (2 * sqrtT) + r * K * disc * optNormCdf(-d2);
+  const vega1Pct = (S * pdf * sqrtT) * 0.01;
+  return { price, delta, gamma, thetaDaily: thetaYear / 365, vega1Pct };
 };
 
-const StrategyPayoffCanvas: React.FC<{ legs: StrategyLeg[]; spot: number; rfPct: number }> = ({ legs, spot, rfPct }) => {
+const optToJalaliLabel = (input: string) => {
+  if (!input) return '—';
+  const cleaned = input.replace(/\D/g, '');
+  let dt: Date | null = null;
+  if (cleaned.length === 8) {
+    const y = Number(cleaned.slice(0, 4));
+    const m = Number(cleaned.slice(4, 6));
+    const d = Number(cleaned.slice(6, 8));
+    if (y > 1900 && y < 2200) dt = new Date(Date.UTC(y, m - 1, d));
+    else return `${cleaned.slice(0, 4)}/${cleaned.slice(4, 6)}/${cleaned.slice(6, 8)}`;
+  } else {
+    const parsed = new Date(input);
+    if (!Number.isNaN(parsed.getTime())) dt = parsed;
+  }
+  if (!dt) return input;
+  try {
+    return new Intl.DateTimeFormat('fa-IR-u-ca-persian', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(dt);
+  } catch {
+    return input;
+  }
+};
+
+const optLoadSnapshots = (): OptMarketSnapshot[] => {
+  try {
+    const raw = safeStorage.get(OPT_SNAPSHOT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as OptMarketSnapshot[]).slice(-120) : [];
+  } catch {
+    return [];
+  }
+};
+const optSaveSnapshots = (list: OptMarketSnapshot[]) => {
+  try {
+    safeStorage.set(OPT_SNAPSHOT_KEY, JSON.stringify(list.slice(-120)));
+  } catch { /* quota */ }
+};
+
+const optExportCsv = (filename: string, headers: string[], rows: Array<Array<string | number>>) => {
+  const esc = (v: string | number) => {
+    const s = String(v ?? '');
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const body = [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\r\n');
+  const blob = new Blob([`\uFEFF${body}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+const optExportXlsx = (filename: string, sheetName: string, records: Array<Record<string, string | number>>) => {
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(records);
+  XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
+  XLSX.writeFile(wb, filename);
+};
+
+const optHeatBg = (norm: number, isDark: boolean, mode: 'pnl' | 'seq' = 'pnl'): { bg: string; fg: string } => {
+  const n = Math.max(-1, Math.min(1, Number.isFinite(norm) ? norm : 0));
+  if (mode === 'seq') {
+    const t = Math.max(0, Math.min(1, (n + 1) * 0.5));
+    if (isDark) {
+      const r = Math.round(18 + (56 - 18) * t);
+      const g = Math.round(28 + (189 - 28) * t);
+      const b = Math.round(42 + (248 - 42) * t);
+      return { bg: `rgba(${r},${g},${b},${0.18 + t * 0.52})`, fg: t > 0.62 ? '#04121d' : '#e2ecf5' };
+    }
+    const r = Math.round(241 - (241 - 14) * t);
+    const g = Math.round(245 - (245 - 116) * t);
+    const b = Math.round(249 - (249 - 144) * t);
+    return { bg: `rgb(${r},${g},${b})`, fg: t > 0.55 ? '#ffffff' : '#0f172a' };
+  }
+  const abs = Math.abs(n);
+  if (abs < 0.04) {
+    return isDark
+      ? { bg: 'rgba(148,163,184,0.10)', fg: '#cbd5e1' }
+      : { bg: 'rgba(148,163,184,0.16)', fg: '#334155' };
+  }
+  if (n > 0) {
+    if (isDark) return { bg: `rgba(16,185,129,${0.14 + abs * 0.62})`, fg: abs > 0.55 ? '#ecfdf5' : '#6ee7b7' };
+    return { bg: `rgba(16,185,129,${0.10 + abs * 0.48})`, fg: abs > 0.62 ? '#064e3b' : '#065f46' };
+  }
+  if (isDark) return { bg: `rgba(244,63,94,${0.14 + abs * 0.62})`, fg: abs > 0.55 ? '#fff1f2' : '#fda4af' };
+  return { bg: `rgba(244,63,94,${0.10 + abs * 0.46})`, fg: abs > 0.62 ? '#881337' : '#9f1239' };
+};
+
+const optCalcFlatRow = (row: OptRowApi, leg: OptLegApi, priceSource: OptPriceSource, commissionPct: number): FlatOptionRow => {
+  const quoteEntry = leg.ask > 0 ? leg.ask : leg.bid > 0 ? leg.bid : (leg.lastPrice || leg.closePrice);
+  const lastRef = leg.lastPrice > 0 ? leg.lastPrice : leg.closePrice > 0 ? leg.closePrice : (leg.bid + leg.ask) / 2;
+  const refPrice = priceSource === 'quote' ? (quoteEntry > 0 ? quoteEntry : lastRef) : (lastRef > 0 ? lastRef : quoteEntry);
+  const spot = row.spotPrice > 0 ? row.spotPrice : 0;
+  const dte = Math.max(row.remainedDays, 1);
+  const comm = commissionPct / 100;
+  const breakeven = refPrice > 0 && row.strike > 0
+    ? (leg.side === 'call' ? row.strike + refPrice : Math.max(0, row.strike - refPrice))
+    : null;
+  const distToBePct = breakeven !== null && spot > 0 ? ((breakeven - spot) / spot) * 100 : null;
+  const distToStrikePct = row.strike > 0 && spot > 0 ? ((row.strike - spot) / spot) * 100 : null;
+  const omegaLeverage = leg.delta !== null && spot > 0 && refPrice > 0 ? Math.abs(leg.delta) * (spot / refPrice) : null;
+  const timeRatioPct = refPrice > 0 ? (leg.timeValue / refPrice) * 100 : null;
+  const sellPrem = leg.bid > 0 ? leg.bid : lastRef;
+  let coveredCallStaticPct: number | null = null;
+  let coveredCallAnnualPct: number | null = null;
+  let downsideProtectionPct: number | null = null;
+  let shortPutAnnualPct: number | null = null;
+  if (leg.side === 'call' && spot > 0 && sellPrem > 0) {
+    const netCost = spot * (1 + comm) - sellPrem * (1 - comm);
+    if (netCost > 0) {
+      const staticRet = ((Math.min(spot, row.strike) - netCost) / netCost) * 100;
+      const calledRet = ((row.strike * (1 - comm) - netCost) / netCost) * 100;
+      coveredCallStaticPct = staticRet;
+      coveredCallAnnualPct = calledRet * (365 / dte);
+      downsideProtectionPct = ((spot - netCost) / spot) * 100;
+    }
+  }
+  if (leg.side === 'put' && row.strike > 0 && sellPrem > 0) {
+    const netCollat = row.strike - sellPrem * (1 - comm);
+    if (netCollat > 0) {
+      const ret = ((sellPrem * (1 - comm)) / netCollat) * 100;
+      shortPutAnnualPct = ret * (365 / dte);
+    }
+  }
+  const liquidityWarn = leg.volume <= 0 || (leg.spreadPct !== null && leg.spreadPct > 12);
+  return {
+    row, leg, refPrice, breakeven, distToBePct, distToStrikePct, omegaLeverage, timeRatioPct,
+    coveredCallStaticPct, coveredCallAnnualPct, shortPutAnnualPct, downsideProtectionPct, liquidityWarn,
+  };
+};
+
+const StrategyPayoffCanvas: React.FC<{
+  legs: StrategyLeg[];
+  spot: number;
+  rfPct: number;
+  ivShockPct?: number;
+  isDark?: boolean;
+}> = ({ legs, spot, rfPct, ivShockPct = 0, isDark = true }) => {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const W = canvas.clientWidth || 720;
-    const H = canvas.clientHeight || 280;
-    canvas.width = Math.round(W * dpr);
-    canvas.height = Math.round(H * dpr);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#070b11';
-    ctx.fillRect(0, 0, W, H);
+    const draw = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const W = Math.max(280, canvas.clientWidth || 720);
+      const H = Math.max(220, canvas.clientHeight || 280);
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = isDark ? '#0b1118' : '#f8fafc';
+      ctx.fillRect(0, 0, W, H);
 
-    if (!legs.length || !(spot > 0)) {
-      ctx.fillStyle = '#94a6bc';
-      ctx.font = '12px Vazirmatn, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('حداقل یک موقعیت از زنجیره یا الگوهای آماده اضافه کنید.', W / 2, H / 2);
-      return;
-    }
+      const muted = isDark ? '#94a6bc' : '#475569';
+      const gridColor = isDark ? 'rgba(148,166,188,0.16)' : 'rgba(15,23,42,0.09)';
+      const zeroColor = isDark ? 'rgba(148,166,188,0.48)' : 'rgba(15,23,42,0.35)';
+      const accentColor = isDark ? '#38bdf8' : '#0284c7';
+      const profitStroke = isDark ? '#10b981' : '#059669';
 
-    const r = rfPct / 100;
-    const sMin = Math.max(1, spot * 0.6);
-    const sMax = spot * 1.4;
-    const steps = 160;
-    const expPts: Array<{ s: number; y: number }> = [];
-    const t0Pts: Array<{ s: number; y: number }> = [];
-    for (let i = 0; i <= steps; i++) {
-      const s = sMin + ((sMax - sMin) * i) / steps;
-      let yExp = 0;
-      let yT0 = 0;
-      for (const leg of legs) {
-        const sign = leg.direction === 'long' ? 1 : -1;
-        const mult = leg.qty * (leg.kind === 'stock' ? leg.contractSize : leg.contractSize);
-        if (leg.kind === 'stock') {
-          const pnl = sign * (s - leg.premium) * mult;
-          yExp += pnl;
-          yT0 += pnl;
-        } else {
-          const intr = Math.max(0, leg.kind === 'call' ? s - leg.strike : leg.strike - s);
-          yExp += sign * (intr - leg.premium) * mult;
-          const th = optBsVal(leg.kind, s, leg.strike, Math.max(leg.remainedDays, 1) / 365, r, Math.max(leg.ivPct, 10) / 100);
-          yT0 += sign * (th - leg.premium) * mult;
+      if (!legs.length || !(spot > 0)) {
+        ctx.fillStyle = muted;
+        ctx.font = '12px Vazirmatn, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('حداقل یک موقعیت از زنجیره، دیده‌بان، اسکنر یا الگوهای آماده اضافه کنید.', W / 2, H / 2);
+        return;
+      }
+
+      const r = rfPct / 100;
+      const sMin = Math.max(1, spot * 0.6);
+      const sMax = spot * 1.4;
+      const steps = 160;
+      const expPts: Array<{ s: number; y: number }> = [];
+      const t0Pts: Array<{ s: number; y: number }> = [];
+      for (let i = 0; i <= steps; i++) {
+        const s = sMin + ((sMax - sMin) * i) / steps;
+        let yExp = 0;
+        let yT0 = 0;
+        for (const leg of legs) {
+          const sign = leg.direction === 'long' ? 1 : -1;
+          const mult = leg.qty * leg.contractSize;
+          if (leg.kind === 'stock') {
+            const pnl = sign * (s - leg.premium) * mult;
+            yExp += pnl;
+            yT0 += pnl;
+          } else {
+            const intr = Math.max(0, leg.kind === 'call' ? s - leg.strike : leg.strike - s);
+            yExp += sign * (intr - leg.premium) * mult;
+            const shockedIv = Math.max(5, leg.ivPct + ivShockPct) / 100;
+            const th = optBsVal(leg.kind, s, leg.strike, Math.max(leg.remainedDays, 1) / 365, r, shockedIv);
+            yT0 += sign * (th - leg.premium) * mult;
+          }
+        }
+        expPts.push({ s, y: yExp });
+        t0Pts.push({ s, y: yT0 });
+      }
+      const allY = [...expPts.map((p) => p.y), ...t0Pts.map((p) => p.y), 0];
+      const yLo = Math.min(...allY);
+      const yHi = Math.max(...allY);
+      const yPad = Math.max((yHi - yLo) * 0.14, 1);
+      const minY = yLo - yPad;
+      const maxY = yHi + yPad;
+      const padL = 68, padR = 16, padT = 20, padB = 30;
+      const xOf = (s: number) => padL + ((s - sMin) / (sMax - sMin)) * (W - padL - padR);
+      const yOf = (y: number) => padT + ((maxY - y) / (maxY - minY)) * (H - padT - padB);
+
+      // Horizontal subtle grid
+      ctx.strokeStyle = gridColor;
+      ctx.lineWidth = 1;
+      for (let g = 0; g <= 4; g++) {
+        const gy = padT + ((H - padT - padB) * g) / 4;
+        ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W - padR, gy); ctx.stroke();
+      }
+
+      // Zero line
+      const y0 = yOf(0);
+      ctx.strokeStyle = zeroColor;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(padL, y0); ctx.lineTo(W - padR, y0); ctx.stroke();
+
+      // Spot vertical line
+      const xS = xOf(spot);
+      ctx.strokeStyle = isDark ? 'rgba(56,189,248,0.5)' : 'rgba(2,132,199,0.5)';
+      ctx.beginPath(); ctx.moveTo(xS, padT); ctx.lineTo(xS, H - padB); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Profit/Loss fills
+      ctx.save();
+      ctx.beginPath(); ctx.rect(padL, padT, W - padL - padR, Math.max(0, y0 - padT)); ctx.clip();
+      ctx.fillStyle = isDark ? 'rgba(16,185,129,0.18)' : 'rgba(16,185,129,0.14)';
+      ctx.beginPath(); ctx.moveTo(xOf(expPts[0].s), y0);
+      for (const p of expPts) ctx.lineTo(xOf(p.s), yOf(p.y));
+      ctx.lineTo(xOf(expPts[expPts.length - 1].s), y0); ctx.closePath(); ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath(); ctx.rect(padL, y0, W - padL - padR, Math.max(0, H - padB - y0)); ctx.clip();
+      ctx.fillStyle = isDark ? 'rgba(244,63,94,0.18)' : 'rgba(244,63,94,0.14)';
+      ctx.beginPath(); ctx.moveTo(xOf(expPts[0].s), y0);
+      for (const p of expPts) ctx.lineTo(xOf(p.s), yOf(p.y));
+      ctx.lineTo(xOf(expPts[expPts.length - 1].s), y0); ctx.closePath(); ctx.fill();
+      ctx.restore();
+
+      // Expiration curve
+      ctx.strokeStyle = profitStroke;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      expPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(xOf(p.s), yOf(p.y)) : ctx.lineTo(xOf(p.s), yOf(p.y))));
+      ctx.stroke();
+
+      // T+0 curve
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      t0Pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(xOf(p.s), yOf(p.y)) : ctx.lineTo(xOf(p.s), yOf(p.y))));
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Breakeven markers
+      for (let i = 1; i < expPts.length; i++) {
+        if ((expPts[i - 1].y <= 0 && expPts[i].y >= 0) || (expPts[i - 1].y >= 0 && expPts[i].y <= 0)) {
+          const xBe = xOf((expPts[i - 1].s + expPts[i].s) / 2);
+          ctx.fillStyle = '#f59e0b';
+          ctx.beginPath();
+          ctx.arc(xBe, y0, 3.5, 0, Math.PI * 2);
+          ctx.fill();
         }
       }
-      expPts.push({ s, y: yExp });
-      t0Pts.push({ s, y: yT0 });
-    }
-    const allY = [...expPts.map((p) => p.y), ...t0Pts.map((p) => p.y), 0];
-    const yLo = Math.min(...allY);
-    const yHi = Math.max(...allY);
-    const yPad = Math.max((yHi - yLo) * 0.14, 1);
-    const minY = yLo - yPad;
-    const maxY = yHi + yPad;
-    const padL = 62, padR = 16, padT = 18, padB = 28;
-    const xOf = (s: number) => padL + ((s - sMin) / (sMax - sMin)) * (W - padL - padR);
-    const yOf = (y: number) => padT + ((maxY - y) / (maxY - minY)) * (H - padT - padB);
 
-    // Zero line
-    const y0 = yOf(0);
-    ctx.strokeStyle = 'rgba(148,166,188,0.45)';
-    ctx.setLineDash([4, 4]);
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(padL, y0); ctx.lineTo(W - padR, y0); ctx.stroke();
-
-    // Spot vertical line
-    const xS = xOf(spot);
-    ctx.strokeStyle = 'rgba(56,189,248,0.45)';
-    ctx.beginPath(); ctx.moveTo(xS, padT); ctx.lineTo(xS, H - padB); ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Expiration fill (green above 0, red below 0)
-    ctx.save();
-    ctx.beginPath(); ctx.rect(padL, padT, W - padL - padR, Math.max(0, y0 - padT)); ctx.clip();
-    ctx.fillStyle = 'rgba(16,185,129,0.18)';
-    ctx.beginPath(); ctx.moveTo(xOf(expPts[0].s), y0);
-    for (const p of expPts) ctx.lineTo(xOf(p.s), yOf(p.y));
-    ctx.lineTo(xOf(expPts[expPts.length - 1].s), y0); ctx.closePath(); ctx.fill();
-    ctx.restore();
-
-    ctx.save();
-    ctx.beginPath(); ctx.rect(padL, y0, W - padL - padR, Math.max(0, H - padB - y0)); ctx.clip();
-    ctx.fillStyle = 'rgba(239,68,68,0.18)';
-    ctx.beginPath(); ctx.moveTo(xOf(expPts[0].s), y0);
-    for (const p of expPts) ctx.lineTo(xOf(p.s), yOf(p.y));
-    ctx.lineTo(xOf(expPts[expPts.length - 1].s), y0); ctx.closePath(); ctx.fill();
-    ctx.restore();
-
-    // Expiration curve
-    ctx.strokeStyle = '#10b981';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    expPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(xOf(p.s), yOf(p.y)) : ctx.lineTo(xOf(p.s), yOf(p.y))));
-    ctx.stroke();
-
-    // T+0 curve
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([5, 3]);
-    ctx.beginPath();
-    t0Pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(xOf(p.s), yOf(p.y)) : ctx.lineTo(xOf(p.s), yOf(p.y))));
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Axes labels
-    ctx.fillStyle = '#94a6bc';
-    ctx.font = '10px IBM Plex Mono, monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(`${Math.round(maxY / 1e6)}M`, padL - 6, padT + 8);
-    ctx.fillText('0', padL - 6, y0 + 3);
-    ctx.fillText(`${Math.round(minY / 1e6)}M`, padL - 6, H - padB);
-    ctx.textAlign = 'center';
-    for (let k = 0; k <= 4; k++) {
-      const sv = sMin + ((sMax - sMin) * k) / 4;
-      ctx.fillText(`${Math.round(sv).toLocaleString('en-US')}`, xOf(sv), H - 10);
-    }
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillText('Spot', xS, padT + 10);
-  }, [legs, spot, rfPct]);
+      // Labels
+      ctx.fillStyle = muted;
+      ctx.font = '10.5px IBM Plex Mono, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(`${(maxY / 1e7).toFixed(1)} م.ت`, padL - 6, padT + 9);
+      ctx.fillText('0', padL - 6, Math.min(H - padB - 4, Math.max(padT + 10, y0 + 3)));
+      ctx.fillText(`${(minY / 1e7).toFixed(1)} م.ت`, padL - 6, H - padB);
+      ctx.textAlign = 'center';
+      for (let k = 0; k <= 4; k++) {
+        const sv = sMin + ((sMax - sMin) * k) / 4;
+        ctx.fillText(`${Math.round(sv).toLocaleString('en-US')}`, xOf(sv), H - 10);
+      }
+      ctx.fillStyle = accentColor;
+      ctx.fillText('Spot', xS, padT - 6);
+    };
+    draw();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(draw) : null;
+    if (ro) ro.observe(canvas);
+    return () => ro?.disconnect();
+  }, [legs, spot, rfPct, ivShockPct, isDark]);
 
   return <canvas ref={ref} className="w-full h-[270px] rounded-[4px] border" style={{ borderColor: 'var(--term-border)' }} />;
 };
 
+const OptionsDashboardPanel: React.FC<{
+  underlyings: OptUnderlyingStat[];
+  marketStats: OptMarketStats | null;
+  chain: OptRowApi[];
+  loading: boolean;
+  error?: string;
+  onRetry?: () => void;
+  isDark: boolean;
+  digitLocale: DigitLocale;
+  onJumpUnderlying: (symbol: string, tab: OptSubTab) => void;
+  onJumpExpiry: (endDate: string) => void;
+}> = ({ underlyings, marketStats, chain, loading, error, onRetry, isDark, digitLocale, onJumpUnderlying, onJumpExpiry }) => {
+  const [chartMetric, setChartMetric] = useState<'value' | 'oi' | 'vol'>('value');
+  const num = (v: number | null | undefined, d = 0) => formatNumber(v ?? null, { decimals: d, locale: digitLocale });
+
+  const stats = useMemo<OptMarketStats>(() => {
+    if (marketStats && marketStats.totalContracts > 0) return marketStats;
+    let cVol = 0, pVol = 0, cOi = 0, pOi = 0, cVal = 0, pVal = 0, cnt = 0, act = 0;
+    const exMap = new Map<string, OptExpiryBucket>();
+    for (const r of chain) {
+      const ex = exMap.get(r.endDate) ?? { endDate: r.endDate, remainedDays: r.remainedDays, count: 0, callOi: 0, putOi: 0, callVol: 0, putVol: 0, callVal: 0, putVal: 0 };
+      ex.count += 1;
+      if (r.call) {
+        cnt += 1; if (r.call.volume > 0) act += 1;
+        cVol += r.call.volume; cOi += r.call.openInterest; cVal += r.call.valueRial;
+        ex.callOi += r.call.openInterest; ex.callVol += r.call.volume; ex.callVal += r.call.valueRial;
+      }
+      if (r.put) {
+        cnt += 1; if (r.put.volume > 0) act += 1;
+        pVol += r.put.volume; pOi += r.put.openInterest; pVal += r.put.valueRial;
+        ex.putOi += r.put.openInterest; ex.putVol += r.put.volume; ex.putVal += r.put.valueRial;
+      }
+      if (r.endDate) exMap.set(r.endDate, ex);
+    }
+    return {
+      totalContracts: cnt, activeWithTrades: act,
+      totalCallVol: cVol, totalPutVol: pVol, totalCallOi: cOi, totalPutOi: pOi,
+      totalCallValueRial: cVal, totalPutValueRial: pVal, totalValueRial: cVal + pVal,
+      putCallVolumeRatio: cVol > 0 ? Math.round((pVol / cVol) * 100) / 100 : null,
+      putCallOiRatio: cOi > 0 ? Math.round((pOi / cOi) * 100) / 100 : null,
+      putCallValueRatio: cVal > 0 ? Math.round((pVal / cVal) * 100) / 100 : null,
+      expiryBuckets: Array.from(exMap.values()).sort((a, b) => a.endDate.localeCompare(b.endDate)),
+    };
+  }, [marketStats, chain]);
+
+  // Real Call/Put trade values per underlying (fallback from chain, NEVER estimated from OI)
+  const realValByUa = useMemo(() => {
+    const m = new Map<string, { callVal: number; putVal: number }>();
+    for (const r of chain) {
+      const prev = m.get(r.underlying) ?? { callVal: 0, putVal: 0 };
+      if (r.call) prev.callVal += r.call.valueRial || 0;
+      if (r.put) prev.putVal += r.put.valueRial || 0;
+      m.set(r.underlying, prev);
+    }
+    return m;
+  }, [chain]);
+
+  const callValShare = stats.totalValueRial > 0 ? (stats.totalCallValueRial / stats.totalValueRial) * 100 : 50;
+  const callOiShare = (stats.totalCallOi + stats.totalPutOi) > 0 ? (stats.totalCallOi / (stats.totalCallOi + stats.totalPutOi)) * 100 : 50;
+
+  const topUaChart = useMemo(() => {
+    const sorted = [...underlyings].sort((a, b) => {
+      if (chartMetric === 'value') return (b.totalValueRial ?? 0) - (a.totalValueRial ?? 0) || b.totalOi - a.totalOi;
+      if (chartMetric === 'oi') return b.totalOi - a.totalOi;
+      return (b.totalVol ?? 0) - (a.totalVol ?? 0);
+    });
+    return sorted.slice(0, 12).map((u) => {
+      const chainVals = realValByUa.get(u.underlying);
+      const callValRial = typeof u.callVal === 'number' ? u.callVal : (chainVals?.callVal ?? 0);
+      const putValRial = typeof u.putVal === 'number' ? u.putVal : (chainVals?.putVal ?? 0);
+      return {
+        name: u.underlying,
+        call: chartMetric === 'value' ? Math.round((callValRial / 1e7) * 10) / 10 : chartMetric === 'oi' ? (u.callOi ?? 0) : (u.callVol ?? 0),
+        put: chartMetric === 'value' ? Math.round((putValRial / 1e7) * 10) / 10 : chartMetric === 'oi' ? (u.putOi ?? 0) : (u.putVol ?? 0),
+        totalValMt: Math.round((u.totalValueRial ?? 0) / 1e7),
+      };
+    });
+  }, [underlyings, chartMetric, realValByUa]);
+
+  const expiryChart = useMemo(() => stats.expiryBuckets.slice(0, 10).map((b) => ({
+    endDate: b.endDate,
+    label: b.endDate ? b.endDate.slice(4) || b.endDate : `${b.remainedDays}d`,
+    dte: b.remainedDays,
+    callOi: b.callOi,
+    putOi: b.putOi,
+    count: b.count,
+  })), [stats.expiryBuckets]);
+
+  const axisColor = isDark ? '#98acc2' : '#475569';
+  const gridColor = isDark ? 'rgba(148,163,184,0.14)' : 'rgba(15,23,42,0.08)';
+  const tooltipStyle = {
+    backgroundColor: isDark ? '#0f172a' : '#ffffff',
+    borderColor: isDark ? 'rgba(148,163,184,0.28)' : 'rgba(15,23,42,0.16)',
+    color: isDark ? '#e2e8f0' : '#0f172a',
+    fontSize: 12,
+    borderRadius: 4,
+  };
+
+  if (loading && chain.length === 0) {
+    return (
+      <div className="space-y-3">
+        <div className="ot-kpi-strip">{[0, 1, 2, 3].map((i) => <div key={i} className="ot-kpi-cell h-16 ot-map-pulse" style={{ backgroundColor: 'var(--term-elevated)' }} />)}</div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="ot-panel h-72 ot-map-pulse" style={{ backgroundColor: 'var(--term-elevated)' }} />
+          <div className="ot-panel h-72 ot-map-pulse" style={{ backgroundColor: 'var(--term-elevated)' }} />
+        </div>
+      </div>
+    );
+  }
+
+  if (chain.length === 0 && underlyings.length === 0 && stats.totalContracts === 0) {
+    return (
+      <div className="ot-panel py-12 px-4 text-center space-y-3">
+        <div className="text-sm font-bold" style={{ color: 'var(--term-text)' }}>
+          داده زنده بازار اختیار معامله در دسترس نیست
+        </div>
+        <p className="text-xs max-w-md mx-auto leading-relaxed" style={{ color: 'var(--term-muted)' }}>
+          {error
+            ? `علت: ${error}`
+            : 'ارتباط با سرور دیده‌بان اختیار معامله (TSETMC) برقرار نشد یا پاسخی دریافت نگردید. جزئیات فنی این درخواست را می‌توانید در تنظیمات ← کنسول دیباگ ببینید.'}
+        </p>
+        {onRetry && (
+          <button type="button" className="ot-btn px-4 py-1.5 text-xs font-semibold" onClick={onRetry}>
+            تلاش مجدد دریافت داده زنده
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {/* Macro KPIs */}
+      <div className="ot-kpi-strip">
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">ارزش کل معاملات بازار</span>
+          <div className="text-sm font-numeric font-bold mt-0.5"><bdi dir="ltr">{num(stats.totalValueRial / 1e10, 1)} میلیارد ت</bdi></div>
+          <div className="text-[11px] mt-0.5" style={{ color: 'var(--term-muted)' }}>
+            خرید {num(stats.totalCallValueRial / 1e10, 1)} · فروش {num(stats.totalPutValueRial / 1e10, 1)}
+          </div>
+        </div>
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">قراردادهای فعال / معامله‌شده</span>
+          <div className="text-sm font-numeric font-bold mt-0.5"><bdi dir="ltr">{num(stats.activeWithTrades)} / {num(stats.totalContracts)}</bdi></div>
+          <div className="text-[11px] mt-0.5" style={{ color: 'var(--term-muted)' }}>
+            حجم کل: {num((stats.totalCallVol + stats.totalPutVol) / 1e3, 1)} هزار قرارداد
+          </div>
+        </div>
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">مجموع موقعیت‌های باز (OI)</span>
+          <div className="text-sm font-numeric font-bold mt-0.5"><bdi dir="ltr">{num(stats.totalCallOi + stats.totalPutOi)}</bdi></div>
+          <div className="text-[11px] mt-0.5" style={{ color: 'var(--term-muted)' }}>
+            خرید {num(stats.totalCallOi)} · فروش {num(stats.totalPutOi)}
+          </div>
+        </div>
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">نسبت Put/Call (OI · حجم · ارزش)</span>
+          <div className="text-sm font-numeric font-bold mt-0.5" style={{ color: 'var(--term-accent)' }}>
+            <bdi dir="ltr">{stats.putCallOiRatio ?? '—'} · {stats.putCallVolumeRatio ?? '—'} · {stats.putCallValueRatio ?? '—'}</bdi>
+          </div>
+          <div className="text-[11px] mt-0.5" style={{ color: 'var(--term-muted)' }}>
+            بالاتر از ۱ نشانه برتری سمت فروش
+          </div>
+        </div>
+      </div>
+
+      {/* Call / Put split bar */}
+      <div className="ot-panel py-2.5 px-3 space-y-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span style={{ color: 'var(--term-muted)' }}>سهم ارزش معاملات خرید به فروش</span>
+              <span className="font-numeric"><strong style={{ color: 'var(--term-positive)' }}>{num(callValShare, 1)}% خرید</strong> · <strong style={{ color: 'var(--term-negative)' }}>{num(100 - callValShare, 1)}% فروش</strong></span>
+            </div>
+            <div className="ot-opt-split-track">
+              <div className="ot-opt-split-call" style={{ width: `${callValShare}%` }} />
+              <div className="ot-opt-split-put" style={{ width: `${100 - callValShare}%` }} />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span style={{ color: 'var(--term-muted)' }}>سهم موقعیت‌های باز خرید به فروش</span>
+              <span className="font-numeric"><strong style={{ color: 'var(--term-positive)' }}>{num(callOiShare, 1)}% خرید</strong> · <strong style={{ color: 'var(--term-negative)' }}>{num(100 - callOiShare, 1)}% فروش</strong></span>
+            </div>
+            <div className="ot-opt-split-track">
+              <div className="ot-opt-split-call" style={{ width: `${callOiShare}%` }} />
+              <div className="ot-opt-split-put" style={{ width: `${100 - callOiShare}%` }} />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Charts (dir="ltr" + min-w-0 so Recharts SVG axes/bars render properly inside RTL) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div className="ot-panel min-w-0 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold">برترین دارایی‌های پایه</h3>
+            <div className="fw-chips">
+              <button type="button" aria-pressed={chartMetric === 'value'} onClick={() => setChartMetric('value')}>ارزش (م.ت)</button>
+              <button type="button" aria-pressed={chartMetric === 'oi'} onClick={() => setChartMetric('oi')}>OI</button>
+              <button type="button" aria-pressed={chartMetric === 'vol'} onClick={() => setChartMetric('vol')}>حجم</button>
+            </div>
+          </div>
+          {topUaChart.length === 0 ? (
+            <div className="h-[260px] flex items-center justify-center text-xs" style={{ color: 'var(--term-muted)' }}>
+              داده‌ای برای رسم نمودار برترین دارایی‌های پایه موجود نیست.
+            </div>
+          ) : (
+            <div dir="ltr" className="h-[260px] w-full min-w-0">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <BarChart data={topUaChart} margin={{ top: 8, right: 8, left: 0, bottom: 20 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
+                  <XAxis dataKey="name" tick={{ fill: axisColor, fontSize: 10.5 }} interval={0} angle={-28} textAnchor="end" height={46} />
+                  <YAxis tick={{ fill: axisColor, fontSize: 10 }} width={56} tickFormatter={(v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}K` : String(v))} />
+                  <Tooltip contentStyle={tooltipStyle} formatter={(v: unknown, name: unknown) => [num(Number(v), chartMetric === 'value' ? 1 : 0), String(name)]} />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                  <Bar dataKey="call" name="اختیار خرید (Call)" stackId="a" fill="#10b981" radius={[0, 0, 0, 0]} />
+                  <Bar dataKey="put" name="اختیار فروش (Put)" stackId="a" fill="#f43f5e" radius={[3, 3, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+
+        <div className="ot-panel min-w-0 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold">توزیع موقعیت‌های باز بر حسب سررسید</h3>
+            <span className="text-[11px]" style={{ color: 'var(--term-muted)' }}>کلیک روی ردیف جدول پایین برای فیلتر سررسید</span>
+          </div>
+          {expiryChart.length === 0 ? (
+            <div className="h-[260px] flex items-center justify-center text-xs" style={{ color: 'var(--term-muted)' }}>
+              داده توزیع سررسیدها در دسترس نیست.
+            </div>
+          ) : (
+            <div dir="ltr" className="h-[260px] w-full min-w-0">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <ComposedChart data={expiryChart} margin={{ top: 8, right: 8, left: 0, bottom: 18 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
+                  <XAxis dataKey="label" tick={{ fill: axisColor, fontSize: 10.5 }} height={34} />
+                  <YAxis yAxisId="oi" tick={{ fill: axisColor, fontSize: 10 }} width={54} tickFormatter={(v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}K` : String(v))} />
+                  <YAxis yAxisId="cnt" orientation="right" tick={{ fill: axisColor, fontSize: 10 }} width={36} />
+                  <Tooltip contentStyle={tooltipStyle} formatter={(v: unknown, name: unknown) => [num(Number(v), 0), String(name)]} />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                  <Bar yAxisId="oi" dataKey="callOi" name="OI خرید" fill="#10b981" radius={[2, 2, 0, 0]} />
+                  <Bar yAxisId="oi" dataKey="putOi" name="OI فروش" fill="#f43f5e" radius={[2, 2, 0, 0]} />
+                  <Line yAxisId="cnt" type="monotone" dataKey="count" name="تعداد ردیف" stroke="#38bdf8" strokeWidth={2} dot={{ r: 2.5 }} />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Top Underlyings Ranking Table */}
+      <div className="ot-panel p-0 overflow-hidden">
+        <div className="px-3 py-2 border-b flex items-center justify-between" style={{ borderColor: 'var(--term-border)' }}>
+          <h3 className="text-sm font-bold">رتبه‌بندی دارایی‌های پایه بازار آپشن</h3>
+          <span className="text-[11px]" style={{ color: 'var(--term-muted)' }}>{num(underlyings.length)} دارایی فعال</span>
+        </div>
+        <div className="overflow-x-auto max-h-[380px]">
+          <table className="ot-market-table w-full text-right text-xs border-collapse">
+            <thead className="sticky top-0 z-10" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+              <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                <th className="py-2 px-2.5 ot-sticky-col">دارایی پایه</th>
+                <th className="px-2 text-center">اسپات</th>
+                <th className="px-2 text-center">ردیف‌ها</th>
+                <th className="px-2 text-center">OI خرید</th>
+                <th className="px-2 text-center">OI فروش</th>
+                <th className="px-2 text-center">نسبت P/C</th>
+                <th className="px-2 text-center">حجم کل</th>
+                <th className="px-2 text-center">ارزش (م.ت)</th>
+                <th className="px-2 text-center">ورود سریع</th>
+              </tr>
+            </thead>
+            <tbody>
+              {underlyings.slice(0, 35).map((u) => {
+                const cOi = u.callOi ?? 0;
+                const pOi = u.putOi ?? 0;
+                const pcr = cOi > 0 ? pOi / cOi : null;
+                return (
+                  <tr key={u.underlying} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                    <td className="py-1.5 px-2.5 font-bold ot-sticky-col" style={{ color: 'var(--term-accent)' }}>{u.underlying}</td>
+                    <td className="px-2 text-center font-numeric tabular-nums"><bdi dir="ltr">{u.spotPrice > 0 ? num(u.spotPrice) : '—'}</bdi></td>
+                    <td className="px-2 text-center font-numeric tabular-nums"><bdi dir="ltr">{num(u.count)}</bdi></td>
+                    <td className="px-2 text-center font-numeric tabular-nums" style={{ color: 'var(--term-positive)' }}><bdi dir="ltr">{num(cOi)}</bdi></td>
+                    <td className="px-2 text-center font-numeric tabular-nums" style={{ color: 'var(--term-negative)' }}><bdi dir="ltr">{num(pOi)}</bdi></td>
+                    <td className="px-2 text-center font-numeric tabular-nums"><bdi dir="ltr">{pcr !== null ? pcr.toFixed(2) : '—'}</bdi></td>
+                    <td className="px-2 text-center font-numeric tabular-nums"><bdi dir="ltr">{num(u.totalVol ?? 0)}</bdi></td>
+                    <td className="px-2 text-center font-numeric tabular-nums font-semibold"><bdi dir="ltr">{num((u.totalValueRial ?? 0) / 1e7, 1)}</bdi></td>
+                    <td className="px-2 text-center whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        <button type="button" className="ot-btn py-0.5 px-1.5 text-[10.5px]" onClick={() => onJumpUnderlying(u.underlying, 'watch')}>دیده‌بان</button>
+                        <button type="button" className="ot-btn py-0.5 px-1.5 text-[10.5px]" onClick={() => onJumpUnderlying(u.underlying, 'chain')}>زنجیره</button>
+                        <button type="button" className="ot-btn py-0.5 px-1.5 text-[10.5px]" onClick={() => onJumpUnderlying(u.underlying, 'volatility')}>تلاطم</button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Expiry Summary Strip */}
+      {stats.expiryBuckets.length > 0 && (
+        <div className="ot-panel space-y-2">
+          <h3 className="text-sm font-bold">خلاصه سررسیدهای فعال</h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-center text-xs border-collapse">
+              <thead style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                  <th className="py-1.5 px-2">تاریخ سررسید</th>
+                  <th className="px-2">روز مانده</th>
+                  <th className="px-2">ردیف</th>
+                  <th className="px-2">OI خرید</th>
+                  <th className="px-2">OI فروش</th>
+                  <th className="px-2">حجم کل</th>
+                  <th className="px-2">ارزش (م.ت)</th>
+                  <th className="px-2">فیلتر</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stats.expiryBuckets.slice(0, 12).map((b) => (
+                  <tr key={b.endDate} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                    <td className="py-1.5 px-2 font-numeric"><bdi dir="ltr">{b.endDate}</bdi></td>
+                    <td className="px-2 font-numeric">{num(b.remainedDays)}</td>
+                    <td className="px-2 font-numeric">{num(b.count)}</td>
+                    <td className="px-2 font-numeric" style={{ color: 'var(--term-positive)' }}>{num(b.callOi)}</td>
+                    <td className="px-2 font-numeric" style={{ color: 'var(--term-negative)' }}>{num(b.putOi)}</td>
+                    <td className="px-2 font-numeric">{num(b.callVol + b.putVol)}</td>
+                    <td className="px-2 font-numeric font-semibold">{num((b.callVal + b.putVal) / 1e7, 1)}</td>
+                    <td className="px-2"><button type="button" className="ot-btn py-0.5 px-2 text-[10.5px]" onClick={() => onJumpExpiry(b.endDate)}>انتخاب</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const OptionsWatchlistPanel: React.FC<{
+  chain: OptRowApi[];
+  selectedUa: string;
+  selectedExpiry: string;
+  priceSource: OptPriceSource;
+  commissionPct: number;
+  digitLocale: DigitLocale;
+  onAddLeg: (row: OptRowApi, side: 'call' | 'put', dir: 'long' | 'short') => void;
+  onInspectHistory: (insCode: string, symbol: string, uaInsCode: string, uaSymbol: string) => void;
+}> = ({ chain, selectedUa, selectedExpiry, priceSource, commissionPct, digitLocale, onAddLeg, onInspectHistory }) => {
+  const [search, setSearch] = useState('');
+  const [side, setSide] = useState<'all' | 'call' | 'put'>('all');
+  const [moneyness, setMoneyness] = useState<'all' | 'ITM' | 'ATM' | 'OTM'>('all');
+  const [minVol, setMinVol] = useState(0);
+  const [minOi, setMinOi] = useState(0);
+  const [minValMt, setMinValMt] = useState(0);
+  const [maxSpread, setMaxSpread] = useState(0);
+  const [minDte, setMinDte] = useState(0);
+  const [maxDte, setMaxDte] = useState(365);
+  const [onlyQuoted, setOnlyQuoted] = useState(false);
+  const [sortCol, setSortCol] = useState<OptWatchColId>('valueMt');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [colMenuOpen, setColMenuOpen] = useState(false);
+  const [templateKey, setTemplateKey] = useState<'tape' | 'greeks' | 'yield' | 'all' | 'custom'>('tape');
+  const [visibleCols, setVisibleCols] = useState<OptWatchColId[]>(() => {
+    try {
+      const saved = safeStorage.get(OPT_WATCH_COLS_KEY);
+      if (saved) {
+        const arr = JSON.parse(saved) as OptWatchColId[];
+        if (Array.isArray(arr) && arr.length > 0) return arr;
+      }
+    } catch { /* ignore */ }
+    return OPT_WATCH_TEMPLATES.tape.cols;
+  });
+  const [pageLimit, setPageLimit] = useState(100);
+  const [exportNote, setExportNote] = useState('');
+  const num = (v: number | null | undefined, d = 0) => formatNumber(v ?? null, { decimals: d, locale: digitLocale });
+
+  const saveCols = (cols: OptWatchColId[], tpl: 'tape' | 'greeks' | 'yield' | 'all' | 'custom') => {
+    const clean = cols.length ? cols : ['symbol', 'strike', 'last'];
+    setVisibleCols(clean as OptWatchColId[]);
+    setTemplateKey(tpl);
+    try { safeStorage.set(OPT_WATCH_COLS_KEY, JSON.stringify(clean)); } catch { /* ignore */ }
+  };
+  const toggleCol = (id: OptWatchColId) => {
+    if (id === 'symbol') return;
+    const exists = visibleCols.includes(id);
+    const next = exists ? visibleCols.filter((x) => x !== id) : [...visibleCols, id];
+    saveCols(next, 'custom');
+  };
+
+  const flatRows = useMemo<FlatOptionRow[]>(() => {
+    const q = search.trim().toLowerCase();
+    const out: FlatOptionRow[] = [];
+    for (const r of chain) {
+      if (selectedUa && r.underlying !== selectedUa) continue;
+      if (selectedExpiry && r.endDate !== selectedExpiry) continue;
+      if (r.remainedDays < minDte || r.remainedDays > maxDte) continue;
+      for (const s of ['call', 'put'] as const) {
+        const leg = s === 'call' ? r.call : r.put;
+        if (!leg) continue;
+        if (side !== 'all' && s !== side) continue;
+        if (moneyness !== 'all' && leg.moneyness !== moneyness) continue;
+        if (leg.volume < minVol) continue;
+        if (leg.openInterest < minOi) continue;
+        if (leg.valueRial / 1e7 < minValMt) continue;
+        if (maxSpread > 0 && (leg.spreadPct === null || leg.spreadPct > maxSpread)) continue;
+        if (onlyQuoted && !(leg.bid > 0 && leg.ask > 0)) continue;
+        if (q && !`${leg.symbol} ${leg.title} ${r.underlying} ${r.endDate}`.toLowerCase().includes(q)) continue;
+        out.push(optCalcFlatRow(r, leg, priceSource, commissionPct));
+      }
+    }
+    return out;
+  }, [chain, selectedUa, selectedExpiry, minDte, maxDte, side, moneyness, minVol, minOi, minValMt, maxSpread, onlyQuoted, search, priceSource, commissionPct]);
+
+  const valOf = useCallback((f: FlatOptionRow, col: OptWatchColId): string | number => {
+    switch (col) {
+      case 'symbol': return f.leg.symbol;
+      case 'underlying': return f.row.underlying;
+      case 'side': return f.leg.side;
+      case 'moneyness': return f.leg.moneyness;
+      case 'strike': return f.row.strike;
+      case 'spot': return f.row.spotPrice;
+      case 'endDate': return f.row.endDate;
+      case 'dte': return f.row.remainedDays;
+      case 'last': return f.leg.lastPrice || f.leg.closePrice;
+      case 'changePct': return f.leg.changePct ?? -9999;
+      case 'bid': return f.leg.bid;
+      case 'ask': return f.leg.ask;
+      case 'spreadPct': return f.leg.spreadPct ?? 9999;
+      case 'volume': return f.leg.volume;
+      case 'valueMt': return f.leg.valueRial / 1e7;
+      case 'oi': return f.leg.openInterest;
+      case 'iv': return f.leg.iv ?? -9999;
+      case 'delta': return f.leg.delta ?? -9999;
+      case 'gamma': return f.leg.gamma ?? -9999;
+      case 'theta': return f.leg.theta ?? -9999;
+      case 'vega': return f.leg.vega ?? -9999;
+      case 'leverage': return f.leg.leverage ?? -9999;
+      case 'omega': return f.omegaLeverage ?? -9999;
+      case 'breakeven': return f.breakeven ?? -9999;
+      case 'distBePct': return f.distToBePct ?? -9999;
+      case 'distStrikePct': return f.distToStrikePct ?? -9999;
+      case 'intrinsic': return f.leg.intrinsicValue;
+      case 'timeVal': return f.leg.timeValue;
+      case 'ccAnnual': return f.coveredCallAnnualPct ?? -9999;
+      case 'putAnnual': return f.shortPutAnnualPct ?? -9999;
+      case 'protectionPct': return f.downsideProtectionPct ?? -9999;
+    }
+  }, []);
+
+  const sortedRows = useMemo(() => {
+    const arr = [...flatRows];
+    arr.sort((a, b) => {
+      const va = valOf(a, sortCol);
+      const vb = valOf(b, sortCol);
+      const cmp = typeof va === 'string' && typeof vb === 'string'
+        ? va.localeCompare(vb, 'fa')
+        : Number(va) - Number(vb);
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+    return arr;
+  }, [flatRows, sortCol, sortDir, valOf]);
+
+  const orderedActiveCols = useMemo(
+    () => OPT_WATCH_COLUMNS.filter((c) => visibleCols.includes(c.id)),
+    [visibleCols],
+  );
+
+  const rawExportVal = (f: FlatOptionRow, col: OptWatchColId): string | number => {
+    switch (col) {
+      case 'symbol': return f.leg.symbol;
+      case 'underlying': return f.row.underlying;
+      case 'side': return f.leg.side === 'call' ? 'اختیار خرید' : 'اختیار فروش';
+      case 'moneyness': return f.leg.moneyness;
+      case 'strike': return f.row.strike;
+      case 'spot': return f.row.spotPrice;
+      case 'endDate': return f.row.endDate;
+      case 'dte': return f.row.remainedDays;
+      case 'last': return f.leg.lastPrice || f.leg.closePrice;
+      case 'changePct': return f.leg.changePct ?? '';
+      case 'bid': return f.leg.bid;
+      case 'ask': return f.leg.ask;
+      case 'spreadPct': return f.leg.spreadPct ?? '';
+      case 'volume': return f.leg.volume;
+      case 'valueMt': return Math.round((f.leg.valueRial / 1e7) * 100) / 100;
+      case 'oi': return f.leg.openInterest;
+      case 'iv': return f.leg.iv ?? '';
+      case 'delta': return f.leg.delta ?? '';
+      case 'gamma': return f.leg.gamma ?? '';
+      case 'theta': return f.leg.theta ?? '';
+      case 'vega': return f.leg.vega ?? '';
+      case 'leverage': return f.leg.leverage ?? '';
+      case 'omega': return f.omegaLeverage !== null ? Math.round(f.omegaLeverage * 100) / 100 : '';
+      case 'breakeven': return f.breakeven !== null ? Math.round(f.breakeven) : '';
+      case 'distBePct': return f.distToBePct !== null ? Math.round(f.distToBePct * 100) / 100 : '';
+      case 'distStrikePct': return f.distToStrikePct !== null ? Math.round(f.distToStrikePct * 100) / 100 : '';
+      case 'intrinsic': return f.leg.intrinsicValue;
+      case 'timeVal': return f.leg.timeValue;
+      case 'ccAnnual': return f.coveredCallAnnualPct !== null ? Math.round(f.coveredCallAnnualPct * 10) / 10 : '';
+      case 'putAnnual': return f.shortPutAnnualPct !== null ? Math.round(f.shortPutAnnualPct * 10) / 10 : '';
+      case 'protectionPct': return f.downsideProtectionPct !== null ? Math.round(f.downsideProtectionPct * 10) / 10 : '';
+    }
+  };
+
+  const handleExport = (format: 'xlsx' | 'csv') => {
+    if (!sortedRows.length) return;
+    const headers = orderedActiveCols.map((c) => c.label);
+    const stamp = new Date().toISOString().slice(0, 10);
+    if (format === 'csv') {
+      optExportCsv(`options-watch-${stamp}.csv`, headers, sortedRows.map((f) => orderedActiveCols.map((c) => rawExportVal(f, c.id))));
+    } else {
+      const records = sortedRows.map((f) => {
+        const rec: Record<string, string | number> = {};
+        for (const c of orderedActiveCols) rec[c.label] = rawExportVal(f, c.id);
+        return rec;
+      });
+      optExportXlsx(`options-watch-${stamp}.xlsx`, 'دیده‌بان اختیار', records);
+    }
+    setExportNote(`${num(sortedRows.length)} قرارداد در فایل ${format.toUpperCase()} ذخیره شد.`);
+    setTimeout(() => setExportNote(''), 3500);
+  };
+
+  const handleSort = (col: OptWatchColId) => {
+    if (sortCol === col) setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'));
+    else { setSortCol(col); setSortDir(col === 'symbol' || col === 'underlying' || col === 'endDate' ? 'asc' : 'desc'); }
+  };
+
+  const resetFilters = () => {
+    setSearch(''); setSide('all'); setMoneyness('all');
+    setMinVol(0); setMinOi(0); setMinValMt(0); setMaxSpread(0);
+    setMinDte(0); setMaxDte(365); setOnlyQuoted(false);
+  };
+
+  const renderCell = (f: FlatOptionRow, col: OptWatchColId) => {
+    switch (col) {
+      case 'symbol':
+        return (
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="font-bold" style={{ color: f.leg.side === 'call' ? 'var(--term-positive)' : 'var(--term-negative)' }}>{f.leg.symbol}</span>
+            {f.liquidityWarn && <span className="text-[10px]" style={{ color: 'var(--term-muted)' }} title="حجم پایین یا اسپرد بالا">·</span>}
+          </div>
+        );
+      case 'underlying': return <span className="font-medium whitespace-nowrap">{f.row.underlying}</span>;
+      case 'side': return <span style={{ color: f.leg.side === 'call' ? 'var(--term-positive)' : 'var(--term-negative)' }}>{f.leg.side === 'call' ? 'خرید' : 'فروش'}</span>;
+      case 'moneyness': return <span className="font-numeric">{f.leg.moneyness}</span>;
+      case 'strike': return <bdi dir="ltr">{num(f.row.strike)}</bdi>;
+      case 'spot': return <bdi dir="ltr">{num(f.row.spotPrice)}</bdi>;
+      case 'endDate': return <bdi dir="ltr">{f.row.endDate}</bdi>;
+      case 'dte': return num(f.row.remainedDays);
+      case 'last': return <strong className="font-numeric"><bdi dir="ltr">{num(f.leg.lastPrice || f.leg.closePrice)}</bdi></strong>;
+      case 'changePct': {
+        const c = f.leg.changePct;
+        if (c === null || c === undefined) return '—';
+        return <bdi dir="ltr" style={{ color: c >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>{c > 0 ? '+' : ''}{c.toFixed(2)}%</bdi>;
+      }
+      case 'bid': return <bdi dir="ltr" style={{ color: 'var(--term-positive)' }}>{f.leg.bid > 0 ? num(f.leg.bid) : '—'}</bdi>;
+      case 'ask': return <bdi dir="ltr" style={{ color: 'var(--term-negative)' }}>{f.leg.ask > 0 ? num(f.leg.ask) : '—'}</bdi>;
+      case 'spreadPct': return <bdi dir="ltr" style={f.leg.spreadPct !== null && f.leg.spreadPct > 10 ? { color: '#f59e0b' } : undefined}>{f.leg.spreadPct !== null ? `${f.leg.spreadPct}%` : '—'}</bdi>;
+      case 'volume': return <bdi dir="ltr">{num(f.leg.volume)}</bdi>;
+      case 'valueMt': return <bdi dir="ltr">{num(f.leg.valueRial / 1e7, 1)}</bdi>;
+      case 'oi': return <bdi dir="ltr">{num(f.leg.openInterest)}</bdi>;
+      case 'iv': return <bdi dir="ltr">{f.leg.iv !== null ? `${f.leg.iv}%` : '—'}</bdi>;
+      case 'delta': return <bdi dir="ltr">{f.leg.delta ?? '—'}</bdi>;
+      case 'gamma': return <bdi dir="ltr">{f.leg.gamma ?? '—'}</bdi>;
+      case 'theta': return <bdi dir="ltr">{f.leg.theta ?? '—'}</bdi>;
+      case 'vega': return <bdi dir="ltr">{f.leg.vega ?? '—'}</bdi>;
+      case 'leverage': return <bdi dir="ltr">{f.leg.leverage ? `${f.leg.leverage}×` : '—'}</bdi>;
+      case 'omega': return <bdi dir="ltr">{f.omegaLeverage !== null ? `${f.omegaLeverage.toFixed(1)}×` : '—'}</bdi>;
+      case 'breakeven': return <bdi dir="ltr">{f.breakeven !== null ? num(f.breakeven) : '—'}</bdi>;
+      case 'distBePct': return f.distToBePct !== null ? <bdi dir="ltr">{f.distToBePct > 0 ? '+' : ''}{f.distToBePct.toFixed(1)}%</bdi> : '—';
+      case 'distStrikePct': return f.distToStrikePct !== null ? <bdi dir="ltr">{f.distToStrikePct > 0 ? '+' : ''}{f.distToStrikePct.toFixed(1)}%</bdi> : '—';
+      case 'intrinsic': return <bdi dir="ltr">{num(f.leg.intrinsicValue)}</bdi>;
+      case 'timeVal': return <bdi dir="ltr">{num(f.leg.timeValue)}</bdi>;
+      case 'ccAnnual': return f.coveredCallAnnualPct !== null ? <bdi dir="ltr" style={{ color: f.coveredCallAnnualPct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>{f.coveredCallAnnualPct.toFixed(1)}%</bdi> : '—';
+      case 'putAnnual': return f.shortPutAnnualPct !== null ? <bdi dir="ltr" style={{ color: 'var(--term-positive)' }}>{f.shortPutAnnualPct.toFixed(1)}%</bdi> : '—';
+      case 'protectionPct': return f.downsideProtectionPct !== null ? <bdi dir="ltr">{f.downsideProtectionPct.toFixed(1)}%</bdi> : '—';
+    }
+  };
+
+  return (
+    <div className="ot-panel space-y-2.5">
+      {/* Templates & Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="fw-chips ot-map-filter-strip">
+          {(['tape', 'greeks', 'yield', 'all'] as const).map((k) => (
+            <button key={k} type="button" aria-pressed={templateKey === k} onClick={() => saveCols(OPT_WATCH_TEMPLATES[k].cols, k)}>
+              {OPT_WATCH_TEMPLATES[k].label}
+            </button>
+          ))}
+          <button type="button" aria-pressed={colMenuOpen} onClick={() => setColMenuOpen((v) => !v)} className="inline-flex items-center gap-1">
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            ستون‌ها ({num(orderedActiveCols.length)})
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button type="button" className="ot-btn text-xs inline-flex items-center gap-1" disabled={!sortedRows.length} onClick={() => handleExport('xlsx')}>
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            خروجی Excel
+          </button>
+          <button type="button" className="ot-btn text-xs inline-flex items-center gap-1" disabled={!sortedRows.length} onClick={() => handleExport('csv')}>
+            <Download className="w-3.5 h-3.5" />
+            خروجی CSV
+          </button>
+        </div>
+      </div>
+
+      {exportNote && <div className="text-xs font-medium" style={{ color: 'var(--term-positive)' }}>{exportNote}</div>}
+
+      {/* Column picker drawer inline */}
+      {colMenuOpen && (
+        <div className="p-2.5 rounded-[4px] border space-y-2" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-bold">انتخاب ستون‌های دیده‌بان (ذخیره خودکار در مرورگر)</span>
+            <button type="button" className="ot-btn py-0.5 px-2 text-[11px]" onClick={() => setColMenuOpen(false)}>بستن</button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-1.5 text-xs">
+            {OPT_WATCH_COLUMNS.map((c) => (
+              <label key={c.id} className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={visibleCols.includes(c.id)}
+                  disabled={c.id === 'symbol'}
+                  onChange={() => toggleCol(c.id)}
+                />
+                <span className="truncate">{c.label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Multi-criteria Filter Bar */}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="relative flex-1 min-w-[160px] max-w-[260px]">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="جستجو نماد یا سهم پایه…"
+            className="ot-input w-full pr-7"
+          />
+          <Search className="w-3.5 h-3.5 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--term-muted)' }} />
+        </div>
+        <select value={side} onChange={(e) => setSide(e.target.value as 'all' | 'call' | 'put')} className="ot-input">
+          <option value="all">خرید و فروش</option>
+          <option value="call">فقط خرید (Call)</option>
+          <option value="put">فقط فروش (Put)</option>
+        </select>
+        <select value={moneyness} onChange={(e) => setMoneyness(e.target.value as 'all' | 'ITM' | 'ATM' | 'OTM')} className="ot-input">
+          <option value="all">همه وضعیت‌ها</option>
+          <option value="ITM">ITM (در سود)</option>
+          <option value="ATM">ATM (سربه‌سر)</option>
+          <option value="OTM">OTM (در زیان)</option>
+        </select>
+        <label className="inline-flex items-center gap-1" style={{ color: 'var(--term-muted)' }}>
+          حجم≥<input type="number" min={0} step={100} value={minVol} onChange={(e) => setMinVol(Math.max(0, Number(e.target.value) || 0))} className="ot-input w-20 font-numeric" />
+        </label>
+        <label className="inline-flex items-center gap-1" style={{ color: 'var(--term-muted)' }}>
+          OI≥<input type="number" min={0} step={500} value={minOi} onChange={(e) => setMinOi(Math.max(0, Number(e.target.value) || 0))} className="ot-input w-20 font-numeric" />
+        </label>
+        <label className="inline-flex items-center gap-1" style={{ color: 'var(--term-muted)' }}>
+          ارزش(م.ت)≥<input type="number" min={0} step={10} value={minValMt} onChange={(e) => setMinValMt(Math.max(0, Number(e.target.value) || 0))} className="ot-input w-16 font-numeric" />
+        </label>
+        <label className="inline-flex items-center gap-1" style={{ color: 'var(--term-muted)' }}>
+          اسپرد≤<input type="number" min={0} step={1} value={maxSpread} onChange={(e) => setMaxSpread(Math.max(0, Number(e.target.value) || 0))} className="ot-input w-14 font-numeric" />%
+        </label>
+        <label className="inline-flex items-center gap-1" style={{ color: 'var(--term-muted)' }}>
+          روز:<input type="number" min={0} value={minDte} onChange={(e) => setMinDte(Math.max(0, Number(e.target.value) || 0))} className="ot-input w-12 font-numeric" />–<input type="number" min={0} value={maxDte} onChange={(e) => setMaxDte(Math.max(0, Number(e.target.value) || 365))} className="ot-input w-14 font-numeric" />
+        </label>
+        <label className="inline-flex items-center gap-1 cursor-pointer" style={{ color: 'var(--term-muted)' }}>
+          <input type="checkbox" checked={onlyQuoted} onChange={(e) => setOnlyQuoted(e.target.checked)} />
+          دارای مظنه
+        </label>
+        <button type="button" className="ot-btn py-1 px-2 text-[11px]" onClick={resetFilters}>پاک‌کردن فیلتر</button>
+      </div>
+
+      <div className="text-[11px]" style={{ color: 'var(--term-muted)' }}>
+        {num(sortedRows.length)} قرارداد مطابق فیلتر · مرتب‌سازی: {OPT_WATCH_COLUMNS.find((c) => c.id === sortCol)?.label} ({sortDir === 'desc' ? 'نزولی' : 'صعودی'}) · منبع قیمت محاسبات: {priceSource === 'quote' ? 'بهترین مظنه Bid/Ask' : 'آخرین معامله'}
+      </div>
+
+      {/* Table */}
+      <div className="overflow-x-auto max-h-[560px] border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
+        <table className="ot-market-table w-full text-xs border-collapse">
+          <thead className="sticky top-0 z-10" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+            <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+              {orderedActiveCols.map((c) => (
+                <th
+                  key={c.id}
+                  onClick={() => handleSort(c.id)}
+                  className={`py-2 px-2 whitespace-nowrap cursor-pointer select-none ${c.align === 'right' ? 'text-right' : 'text-center'} ${c.id === 'symbol' ? 'ot-sticky-col' : ''}`}
+                >
+                  <span className="inline-flex items-center gap-1">
+                    {c.label}
+                    {sortCol === c.id && <span style={{ color: 'var(--term-accent)' }}>{sortDir === 'desc' ? '↓' : '↑'}</span>}
+                  </span>
+                </th>
+              ))}
+              <th className="py-2 px-2 text-center whitespace-nowrap">اقدام</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sortedRows.length === 0 ? (
+              <tr>
+                <td colSpan={orderedActiveCols.length + 1} className="py-10 text-center text-xs" style={{ color: 'var(--term-muted)' }}>
+                  قراردادی با این فیلترها پیدا نشد. <button type="button" className="underline mr-1" style={{ color: 'var(--term-accent)' }} onClick={resetFilters}>پاک‌کردن فیلترها</button>
+                </td>
+              </tr>
+            ) : sortedRows.slice(0, pageLimit).map((f) => (
+              <tr key={`${f.row.key}-${f.leg.side}`} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                {orderedActiveCols.map((c) => (
+                  <td
+                    key={c.id}
+                    className={`py-1.5 px-2 whitespace-nowrap font-numeric tabular-nums ${c.align === 'right' ? 'text-right' : 'text-center'} ${c.id === 'symbol' ? 'ot-sticky-col' : ''}`}
+                  >
+                    {renderCell(f, c.id)}
+                  </td>
+                ))}
+                <td className="py-1 px-2 text-center whitespace-nowrap">
+                  <div className="inline-flex items-center gap-1">
+                    <button type="button" title="خرید (Long) در استراتژی‌ساز" className="ot-btn py-0.5 px-1.5 text-[10.5px]" style={{ color: 'var(--term-positive)' }} onClick={() => onAddLeg(f.row, f.leg.side, 'long')}>+L</button>
+                    <button type="button" title="فروش (Short) در استراتژی‌ساز" className="ot-btn py-0.5 px-1.5 text-[10.5px]" style={{ color: 'var(--term-negative)' }} onClick={() => onAddLeg(f.row, f.leg.side, 'short')}>-S</button>
+                    {f.leg.insCode && (
+                      <button type="button" title="سابقه زنده قرارداد از TSETMC" className="ot-btn py-0.5 px-1.5 text-[10.5px]" onClick={() => onInspectHistory(f.leg.insCode, f.leg.symbol, f.row.uaInsCode, f.row.underlying)}>سابقه</button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {sortedRows.length > pageLimit && (
+        <div className="flex items-center justify-center gap-2 pt-1">
+          <button type="button" className="ot-btn text-xs" onClick={() => setPageLimit((p) => p + 150)}>
+            نمایش بیشتر ({num(sortedRows.length - pageLimit)} باقی‌مانده)
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface HistPoint {
+  dEven: string; gregorian: string; open: number; high: number; low: number; close: number; last: number; volume: number; value: number;
+}
+
+const OptionsHistoryPanel: React.FC<{
+  snapshots: OptMarketSnapshot[];
+  chain: OptRowApi[];
+  hasLiveData: boolean;
+  onRetry?: () => void;
+  isDark: boolean;
+  digitLocale: DigitLocale;
+  initialContract: { insCode: string; symbol: string; uaInsCode: string; uaSymbol: string } | null;
+  onCaptureNow: () => void;
+  onClearSnapshots: () => void;
+}> = ({ snapshots, chain, hasLiveData, onRetry, isDark, digitLocale, initialContract, onCaptureNow, onClearSnapshots }) => {
+  const [mode, setMode] = useState<'contract' | 'market'>(initialContract ? 'contract' : 'market');
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [contractFilter, setContractFilter] = useState('');
+  const [picked, setPicked] = useState<{ insCode: string; symbol: string; uaInsCode: string; uaSymbol: string } | null>(initialContract);
+  const [range, setRange] = useState<'30' | '90' | '180' | 'all'>('90');
+  const [compareSpot, setCompareSpot] = useState(false);
+  const [histLoading, setHistLoading] = useState(false);
+  const [histError, setHistError] = useState('');
+  const [histRows, setHistRows] = useState<HistPoint[]>([]);
+  const [spotRows, setSpotRows] = useState<HistPoint[]>([]);
+  const num = (v: number | null | undefined, d = 0) => formatNumber(v ?? null, { decimals: d, locale: digitLocale });
+
+  useEffect(() => {
+    if (initialContract) {
+      setPicked(initialContract);
+      setMode('contract');
+    }
+  }, [initialContract]);
+
+  const contractChoices = useMemo(() => {
+    const q = contractFilter.trim().toLowerCase();
+    const list: Array<{ insCode: string; symbol: string; uaInsCode: string; uaSymbol: string; side: 'call' | 'put'; val: number; vol: number }> = [];
+    for (const r of chain) {
+      for (const s of ['call', 'put'] as const) {
+        const l = s === 'call' ? r.call : r.put;
+        if (!l || !l.insCode) continue;
+        if (q && !`${l.symbol} ${r.underlying} ${r.endDate}`.toLowerCase().includes(q)) continue;
+        list.push({ insCode: l.insCode, symbol: l.symbol, uaInsCode: r.uaInsCode, uaSymbol: r.underlying, side: s, val: l.valueRial, vol: l.volume });
+      }
+    }
+    return list.sort((a, b) => b.val - a.val || b.vol - a.vol).slice(0, 120);
+  }, [chain, contractFilter]);
+
+  const loadContractHistory = useCallback(async (target: { insCode: string; symbol: string; uaInsCode: string; uaSymbol: string }) => {
+    setHistLoading(true);
+    setHistError('');
+    try {
+      const pOpt = trackedFetch(`/api/market/full-history?insCode=${encodeURIComponent(target.insCode)}`, undefined, 'OPT_HIST');
+      const pSpot = target.uaInsCode
+        ? trackedFetch(`/api/market/full-history?insCode=${encodeURIComponent(target.uaInsCode)}`, undefined, 'OPT_SPOT_HIST').catch(() => null)
+        : Promise.resolve(null);
+      const [rOpt, rSpot] = await Promise.all([pOpt, pSpot]);
+      const dOpt = (await rOpt.json()) as { ok?: boolean; history?: HistPoint[]; error?: string };
+      if (dOpt.ok && Array.isArray(dOpt.history)) {
+        setHistRows(dOpt.history);
+      } else {
+        setHistRows([]);
+        setHistError(dOpt.error ?? 'تاریخچه این قرارداد در TSETMC یافت نشد.');
+      }
+      if (rSpot) {
+        const dSpot = (await rSpot.json().catch(() => null)) as { ok?: boolean; history?: HistPoint[] } | null;
+        setSpotRows(dSpot?.ok && Array.isArray(dSpot.history) ? dSpot.history : []);
+      } else {
+        setSpotRows([]);
+      }
+    } catch {
+      setHistRows([]);
+      setHistError('خطا در دریافت تاریخچه زنده قرارداد از سرور.');
+    } finally {
+      setHistLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (mode === 'contract' && picked?.insCode) {
+      void loadContractHistory(picked);
+    }
+  }, [mode, picked, loadContractHistory]);
+
+  const slicedHist = useMemo(() => {
+    if (range === 'all') return histRows;
+    return histRows.slice(-Number(range));
+  }, [histRows, range]);
+
+  const chartData = useMemo(() => {
+    if (!slicedHist.length) return [];
+    const spotMap = new Map(spotRows.map((s) => [s.dEven, s.close]));
+    const baseOpt = slicedHist[0].close || 1;
+    const baseSpot = spotMap.get(slicedHist[0].dEven) || spotRows[spotRows.length - slicedHist.length]?.close || 0;
+    return slicedHist.map((h) => {
+      const sp = spotMap.get(h.dEven) ?? null;
+      return {
+        date: optToJalaliLabel(h.dEven).slice(2),
+        fullDate: optToJalaliLabel(h.dEven),
+        close: h.close,
+        volume: h.volume,
+        valueMt: Math.round((h.value / 1e7) * 10) / 10,
+        optIdx: Math.round((h.close / baseOpt) * 1000) / 10,
+        spotIdx: compareSpot && sp && baseSpot > 0 ? Math.round((sp / baseSpot) * 1000) / 10 : null,
+      };
+    });
+  }, [slicedHist, spotRows, compareSpot]);
+
+  const histStats = useMemo(() => {
+    if (!slicedHist.length) return null;
+    const first = slicedHist[0].close;
+    const last = slicedHist[slicedHist.length - 1].close;
+    const high = Math.max(...slicedHist.map((h) => h.high || h.close));
+    const low = Math.min(...slicedHist.map((h) => h.low || h.close));
+    const avgVol = slicedHist.reduce((s, h) => s + h.volume, 0) / slicedHist.length;
+    return { first, last, high, low, avgVol, retPct: first > 0 ? ((last - first) / first) * 100 : null };
+  }, [slicedHist]);
+
+  const latestSnap = snapshots[snapshots.length - 1] ?? null;
+  const prevSnap = snapshots.length >= 2 ? snapshots[snapshots.length - 2] : null;
+  const snapChart = useMemo(() => snapshots.map((s) => ({
+    label: s.jalaliDate.slice(2),
+    valueBt: Math.round((s.totalValueRial / 1e10) * 10) / 10,
+    callOi: s.totalCallOi,
+    putOi: s.totalPutOi,
+    pcrOi: s.putCallOiRatio,
+    avgIv: s.avgAtmIv,
+  })), [snapshots]);
+
+  const exportSnapshotsCsv = () => {
+    if (!snapshots.length) return;
+    optExportCsv(
+      `options-history-${new Date().toISOString().slice(0, 10)}.csv`,
+      ['تاریخ شمسی', 'تاریخ میلادی', 'ارزش کل (م.ت)', 'قرارداد فعال', 'OI خرید', 'OI فروش', 'حجم خرید', 'حجم فروش', 'نسبت P/C OI', 'میانگین IV ATM'],
+      snapshots.map((s) => [s.jalaliDate, s.dateKey, Math.round(s.totalValueRial / 1e7), s.activeWithTrades, s.totalCallOi, s.totalPutOi, s.totalCallVol, s.totalPutVol, s.putCallOiRatio ?? '', s.avgAtmIv ?? '']),
+    );
+  };
+
+  const axisColor = isDark ? '#98acc2' : '#475569';
+  const gridColor = isDark ? 'rgba(148,163,184,0.14)' : 'rgba(15,23,42,0.08)';
+  const tooltipStyle = {
+    backgroundColor: isDark ? '#0f172a' : '#ffffff',
+    borderColor: isDark ? 'rgba(148,163,184,0.28)' : 'rgba(15,23,42,0.16)',
+    color: isDark ? '#e2e8f0' : '#0f172a',
+    fontSize: 12,
+    borderRadius: 4,
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="fw-chips">
+          <button type="button" aria-pressed={mode === 'market'} onClick={() => setMode('market')}>روند کلان بازار (اسنپ‌شات محلی: {num(snapshots.length)} روز)</button>
+          <button type="button" aria-pressed={mode === 'contract'} onClick={() => setMode('contract')}>تاریخچه زنده قرارداد (TSETMC)</button>
+        </div>
+        {mode === 'market' && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button type="button" className="ot-btn text-xs" onClick={onCaptureNow}>ثبت اسنپ‌شات الان</button>
+            <button type="button" className="ot-btn text-xs" disabled={!snapshots.length} onClick={exportSnapshotsCsv}>خروجی CSV</button>
+            {snapshots.length > 0 && (
+              confirmClear ? (
+                <div className="inline-flex items-center gap-1">
+                  <button type="button" className="ot-btn text-xs" style={{ color: 'var(--term-negative)' }} onClick={() => { onClearSnapshots(); setConfirmClear(false); }}>تأیید حذف</button>
+                  <button type="button" className="ot-btn text-xs" onClick={() => setConfirmClear(false)}>لغو</button>
+                </div>
+              ) : (
+                <button type="button" className="ot-btn text-xs" onClick={() => setConfirmClear(true)}>پاک‌سازی</button>
+              )
+            )}
+          </div>
+        )}
+      </div>
+
+      {mode === 'market' ? (
+        snapshots.length === 0 ? (
+          <div className="ot-panel py-10 px-4 text-center space-y-2.5">
+            <p className="text-sm font-semibold">هنوز اسنپ‌شاتی از بازار اختیار معامله ذخیره نشده است.</p>
+            <p className="text-xs max-w-md mx-auto leading-relaxed" style={{ color: 'var(--term-muted)' }}>
+              {hasLiveData
+                ? 'با هر بار دریافت داده زنده، یک رکورد روزانه به‌صورت خودکار در مرورگر ذخیره می‌شود (تا ۱۲۰ روز).'
+                : 'در حال حاضر داده زنده‌ای از بازار آپشن دریافت نشده است. پس از دریافت داده زنده، امکان ثبت اسنپ‌شات روزانه فعال می‌شود.'}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button type="button" className="ot-btn" disabled={!hasLiveData} onClick={onCaptureNow}>
+                ثبت نخستین اسنپ‌شات
+              </button>
+              {!hasLiveData && onRetry && (
+                <button type="button" className="ot-btn" onClick={onRetry}>
+                  دریافت داده زنده
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {latestSnap && (
+              <div className="ot-kpi-strip">
+                <div className="ot-kpi-cell">
+                  <span className="ot-kpi-label">آخرین ارزش ثبت‌شده</span>
+                  <div className="text-sm font-numeric font-bold mt-0.5"><bdi dir="ltr">{num(latestSnap.totalValueRial / 1e10, 1)} میلیارد ت</bdi></div>
+                  {prevSnap && prevSnap.totalValueRial > 0 && (
+                    <div className="text-[11px] font-numeric" style={{ color: latestSnap.totalValueRial >= prevSnap.totalValueRial ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                      {((latestSnap.totalValueRial - prevSnap.totalValueRial) / prevSnap.totalValueRial * 100).toFixed(1)}% نسبت به روز قبل
+                    </div>
+                  )}
+                </div>
+                <div className="ot-kpi-cell">
+                  <span className="ot-kpi-label">کل موقعیت‌های باز (OI)</span>
+                  <div className="text-sm font-numeric font-bold mt-0.5"><bdi dir="ltr">{num(latestSnap.totalCallOi + latestSnap.totalPutOi)}</bdi></div>
+                  {prevSnap && (
+                    <div className="text-[11px] font-numeric" style={{ color: 'var(--term-muted)' }}>
+                      تغییر: {num((latestSnap.totalCallOi + latestSnap.totalPutOi) - (prevSnap.totalCallOi + prevSnap.totalPutOi))}
+                    </div>
+                  )}
+                </div>
+                <div className="ot-kpi-cell">
+                  <span className="ot-kpi-label">نسبت Put/Call OI</span>
+                  <div className="text-sm font-numeric font-bold mt-0.5"><bdi dir="ltr">{latestSnap.putCallOiRatio ?? '—'}</bdi></div>
+                  <div className="text-[11px]" style={{ color: 'var(--term-muted)' }}>تاریخ: {latestSnap.jalaliDate}</div>
+                </div>
+                <div className="ot-kpi-cell">
+                  <span className="ot-kpi-label">میانگین IV حوالی ATM</span>
+                  <div className="text-sm font-numeric font-bold mt-0.5" style={{ color: 'var(--term-accent)' }}><bdi dir="ltr">{latestSnap.avgAtmIv !== null ? `${latestSnap.avgAtmIv}%` : '—'}</bdi></div>
+                  <div className="text-[11px]" style={{ color: 'var(--term-muted)' }}>قرارداد معامله‌شده: {num(latestSnap.activeWithTrades)}</div>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              <div className="ot-panel min-w-0 space-y-2">
+                <h3 className="text-sm font-bold">روند ارزش معاملات بازار (میلیارد تومان)</h3>
+                <div dir="ltr" className="h-[240px] w-full min-w-0">
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                    <AreaChart data={snapChart} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
+                      <XAxis dataKey="label" tick={{ fill: axisColor, fontSize: 10.5 }} />
+                      <YAxis tick={{ fill: axisColor, fontSize: 10 }} width={52} />
+                      <Tooltip contentStyle={tooltipStyle} formatter={(v: unknown) => [`${num(Number(v), 1)} میلیارد تومان`, 'ارزش معاملات']} />
+                      <Area type="monotone" dataKey="valueBt" name="ارزش (میلیارد تومان)" stroke="#38bdf8" fill="rgba(56,189,248,0.18)" strokeWidth={2} />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+              <div className="ot-panel min-w-0 space-y-2">
+                <h3 className="text-sm font-bold">روند موقعیت‌های باز و نسبت P/C</h3>
+                <div dir="ltr" className="h-[240px] w-full min-w-0">
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                    <ComposedChart data={snapChart} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
+                      <XAxis dataKey="label" tick={{ fill: axisColor, fontSize: 10.5 }} />
+                      <YAxis yAxisId="oi" tick={{ fill: axisColor, fontSize: 10 }} width={54} />
+                      <YAxis yAxisId="r" orientation="right" tick={{ fill: axisColor, fontSize: 10 }} width={36} />
+                      <Tooltip contentStyle={tooltipStyle} />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                      <Bar yAxisId="oi" dataKey="callOi" name="OI خرید" fill="#10b981" />
+                      <Bar yAxisId="oi" dataKey="putOi" name="OI فروش" fill="#f43f5e" />
+                      <Line yAxisId="r" type="monotone" dataKey="pcrOi" name="P/C OI" stroke="#f59e0b" strokeWidth={2} />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </div>
+
+            <div className="ot-panel p-0 overflow-hidden">
+              <div className="overflow-x-auto max-h-[340px]">
+                <table className="w-full text-center text-xs border-collapse">
+                  <thead className="sticky top-0" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                    <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                      <th className="py-2 px-2">تاریخ</th>
+                      <th className="px-2">ارزش کل (م.ت)</th>
+                      <th className="px-2">قرارداد فعال</th>
+                      <th className="px-2">OI خرید</th>
+                      <th className="px-2">OI فروش</th>
+                      <th className="px-2">نسبت P/C OI</th>
+                      <th className="px-2">میانگین IV</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...snapshots].reverse().map((s) => (
+                      <tr key={s.dateKey} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                        <td className="py-1.5 px-2 font-numeric">{s.jalaliDate}</td>
+                        <td className="px-2 font-numeric font-semibold"><bdi dir="ltr">{num(s.totalValueRial / 1e7, 1)}</bdi></td>
+                        <td className="px-2 font-numeric"><bdi dir="ltr">{num(s.activeWithTrades)} / {num(s.totalContracts)}</bdi></td>
+                        <td className="px-2 font-numeric" style={{ color: 'var(--term-positive)' }}><bdi dir="ltr">{num(s.totalCallOi)}</bdi></td>
+                        <td className="px-2 font-numeric" style={{ color: 'var(--term-negative)' }}><bdi dir="ltr">{num(s.totalPutOi)}</bdi></td>
+                        <td className="px-2 font-numeric"><bdi dir="ltr">{s.putCallOiRatio ?? '—'}</bdi></td>
+                        <td className="px-2 font-numeric"><bdi dir="ltr">{s.avgAtmIv !== null ? `${s.avgAtmIv}%` : '—'}</bdi></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )
+      ) : (
+        <div className="ot-panel space-y-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              type="text"
+              value={contractFilter}
+              onChange={(e) => setContractFilter(e.target.value)}
+              placeholder="فیلتر نماد قرارداد…"
+              className="ot-input w-40"
+            />
+            <select
+              value={picked?.insCode ?? ''}
+              onChange={(e) => {
+                const found = contractChoices.find((c) => c.insCode === e.target.value);
+                if (found) setPicked({ insCode: found.insCode, symbol: found.symbol, uaInsCode: found.uaInsCode, uaSymbol: found.uaSymbol });
+              }}
+              className="ot-input max-w-[260px]"
+            >
+              <option value="">یک قرارداد انتخاب کنید…</option>
+              {contractChoices.map((c) => (
+                <option key={c.insCode} value={c.insCode}>{c.symbol} — {c.uaSymbol} ({c.side === 'call' ? 'خرید' : 'فروش'})</option>
+              ))}
+            </select>
+            <div className="fw-chips">
+              {(['30', '90', '180', 'all'] as const).map((r) => (
+                <button key={r} type="button" aria-pressed={range === r} onClick={() => setRange(r)}>
+                  {r === 'all' ? 'همه' : `${r} روز`}
+                </button>
+              ))}
+            </div>
+            <label className="inline-flex items-center gap-1 cursor-pointer" style={{ color: 'var(--term-muted)' }}>
+              <input type="checkbox" checked={compareSpot} onChange={(e) => setCompareSpot(e.target.checked)} />
+              مقایسه هم‌مقیاس با سهم پایه
+            </label>
+            {picked && (
+              <button type="button" className="ot-btn py-1 px-2 text-xs" disabled={histLoading} onClick={() => void loadContractHistory(picked)}>
+                {histLoading ? 'در حال دریافت…' : 'تازه‌سازی'}
+              </button>
+            )}
+          </div>
+
+          {!picked ? (
+            <div className="py-10 text-center text-xs" style={{ color: 'var(--term-muted)' }}>
+              یک قرارداد از فهرست بالا انتخاب کنید یا از دکمه «سابقه» در دیده‌بان استفاده کنید.
+            </div>
+          ) : histLoading && !histRows.length ? (
+            <div className="h-[260px] rounded-[4px] ot-map-pulse" style={{ backgroundColor: 'var(--term-elevated)' }} />
+          ) : histError ? (
+            <div className="p-3 rounded-[4px] border text-xs" style={{ borderColor: 'var(--term-border)', color: 'var(--term-negative)' }}>{histError}</div>
+          ) : (
+            <>
+              {histStats && (
+                <div className="ot-kpi-strip">
+                  <div className="ot-kpi-cell">
+                    <span className="ot-kpi-label">نماد قرارداد · بازدهی دوره</span>
+                    <div className="text-sm font-bold mt-0.5 flex items-center gap-2">
+                      <span style={{ color: 'var(--term-accent)' }}>{picked.symbol}</span>
+                      {histStats.retPct !== null && (
+                        <bdi dir="ltr" className="font-numeric text-xs" style={{ color: histStats.retPct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                          {histStats.retPct >= 0 ? '+' : ''}{histStats.retPct.toFixed(1)}%
+                        </bdi>
+                      )}
+                    </div>
+                  </div>
+                  <div className="ot-kpi-cell"><span className="ot-kpi-label">آخرین پایانی</span><div className="text-sm font-numeric font-bold mt-0.5"><bdi dir="ltr">{num(histStats.last)}</bdi></div></div>
+                  <div className="ot-kpi-cell"><span className="ot-kpi-label">سقف / کف دوره</span><div className="text-sm font-numeric font-bold mt-0.5"><bdi dir="ltr">{num(histStats.high)} / {num(histStats.low)}</bdi></div></div>
+                  <div className="ot-kpi-cell"><span className="ot-kpi-label">میانگین حجم روزانه</span><div className="text-sm font-numeric font-bold mt-0.5"><bdi dir="ltr">{num(histStats.avgVol)}</bdi></div></div>
+                </div>
+              )}
+
+              <div dir="ltr" className="h-[290px] w-full min-w-0">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                  <ComposedChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
+                    <XAxis dataKey="date" tick={{ fill: axisColor, fontSize: 10.5 }} minTickGap={18} />
+                    <YAxis yAxisId="p" tick={{ fill: axisColor, fontSize: 10 }} width={54} />
+                    {!compareSpot && <YAxis yAxisId="v" orientation="right" tick={{ fill: axisColor, fontSize: 10 }} width={46} />}
+                    <Tooltip contentStyle={tooltipStyle} />
+                    <Legend wrapperStyle={{ fontSize: 11 }} />
+                    {compareSpot ? (
+                      <>
+                        <Line yAxisId="p" type="monotone" dataKey="optIdx" name={`${picked.symbol} (شاخص=100)`} stroke="#38bdf8" strokeWidth={2} dot={false} />
+                        <Line yAxisId="p" type="monotone" dataKey="spotIdx" name={`${picked.uaSymbol} (شاخص=100)`} stroke="#f59e0b" strokeWidth={1.8} dot={false} strokeDasharray="4 3" />
+                      </>
+                    ) : (
+                      <>
+                        <Bar yAxisId="v" dataKey="volume" name="حجم" fill={isDark ? 'rgba(148,163,184,0.28)' : 'rgba(100,116,139,0.24)'} />
+                        <Area yAxisId="p" type="monotone" dataKey="close" name="قیمت پایانی" stroke="#10b981" fill="rgba(16,185,129,0.16)" strokeWidth={2} />
+                      </>
+                    )}
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="overflow-x-auto max-h-[300px] border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
+                <table className="w-full text-center text-xs border-collapse">
+                  <thead className="sticky top-0" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                    <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                      <th className="py-1.5 px-2">تاریخ</th><th className="px-2">باز</th><th className="px-2">سقف</th><th className="px-2">کف</th><th className="px-2">پایانی</th><th className="px-2">آخرین</th><th className="px-2">حجم</th><th className="px-2">ارزش (م.ت)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...slicedHist].reverse().map((h) => (
+                      <tr key={h.dEven} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                        <td className="py-1.5 px-2 font-numeric">{optToJalaliLabel(h.dEven)}</td>
+                        <td className="px-2 font-numeric"><bdi dir="ltr">{num(h.open)}</bdi></td>
+                        <td className="px-2 font-numeric"><bdi dir="ltr">{num(h.high)}</bdi></td>
+                        <td className="px-2 font-numeric"><bdi dir="ltr">{num(h.low)}</bdi></td>
+                        <td className="px-2 font-numeric font-semibold"><bdi dir="ltr">{num(h.close)}</bdi></td>
+                        <td className="px-2 font-numeric"><bdi dir="ltr">{num(h.last)}</bdi></td>
+                        <td className="px-2 font-numeric"><bdi dir="ltr">{num(h.volume)}</bdi></td>
+                        <td className="px-2 font-numeric"><bdi dir="ltr">{num(h.value / 1e7, 1)}</bdi></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+
+const OptionsVolatilityPanel: React.FC<{
+  chain: OptRowApi[];
+  selectedUa: string;
+  topUnderlying?: string;
+  onSelectUa?: (ua: string) => void;
+  onRetry?: () => void;
+  selectedExpiry: string;
+  spotPrice: number;
+  isDark: boolean;
+  digitLocale: DigitLocale;
+  onAddLeg: (row: OptRowApi, side: 'call' | 'put', dir: 'long' | 'short') => void;
+}> = ({ chain, selectedUa, topUnderlying, onSelectUa, onRetry, selectedExpiry, spotPrice, isDark, digitLocale, onAddLeg }) => {
+  const [heatMetric, setHeatMetric] = useState<'iv' | 'delta' | 'gamma' | 'theta' | 'vega'>('iv');
+  const [heatSide, setHeatSide] = useState<'call' | 'put'>('call');
+  const num = (v: number | null | undefined, d = 0) => formatNumber(v ?? null, { decimals: d, locale: digitLocale });
+
+  const uaRows = useMemo(
+    () => (selectedUa ? chain.filter((r) => r.underlying === selectedUa) : chain.slice(0, 0)),
+    [chain, selectedUa],
+  );
+  const expiries = useMemo(
+    () => Array.from(new Set(uaRows.map((r) => r.endDate).filter(Boolean))).sort(),
+    [uaRows],
+  );
+  const activeExpiry = selectedExpiry && expiries.includes(selectedExpiry) ? selectedExpiry : (expiries[0] ?? '');
+
+  const smileData = useMemo(() => {
+    const rows = uaRows.filter((r) => r.endDate === activeExpiry).sort((a, b) => a.strike - b.strike);
+    return rows
+      .filter((r) => (r.call?.iv ?? 0) > 0 || (r.put?.iv ?? 0) > 0)
+      .map((r) => ({
+        strike: r.strike,
+        callIv: r.call?.iv && r.call.iv > 0 && r.call.iv < 300 ? r.call.iv : null,
+        putIv: r.put?.iv && r.put.iv > 0 && r.put.iv < 300 ? r.put.iv : null,
+        skew: r.call?.iv && r.put?.iv ? Math.round((r.put.iv - r.call.iv) * 10) / 10 : null,
+      }));
+  }, [uaRows, activeExpiry]);
+
+  const atmSkew = useMemo(() => {
+    if (!smileData.length || !(spotPrice > 0)) return null;
+    const closest = smileData.reduce((best, p) => (Math.abs(p.strike - spotPrice) < Math.abs(best.strike - spotPrice) ? p : best), smileData[0]);
+    return closest;
+  }, [smileData, spotPrice]);
+
+  const termData = useMemo(() => {
+    const map = new Map<string, { dte: number; calls: number[]; puts: number[] }>();
+    for (const r of uaRows) {
+      if (!r.endDate || !(spotPrice > 0)) continue;
+      if (Math.abs(r.strike - spotPrice) / spotPrice > 0.12) continue;
+      const b = map.get(r.endDate) ?? { dte: r.remainedDays, calls: [], puts: [] };
+      if (r.call?.iv && r.call.iv > 0 && r.call.iv < 300) b.calls.push(r.call.iv);
+      if (r.put?.iv && r.put.iv > 0 && r.put.iv < 300) b.puts.push(r.put.iv);
+      map.set(r.endDate, b);
+    }
+    const avg = (arr: number[]) => (arr.length ? Math.round((arr.reduce((a, x) => a + x, 0) / arr.length) * 10) / 10 : null);
+    return Array.from(map.entries())
+      .map(([endDate, b]) => {
+        const c = avg(b.calls);
+        const p = avg(b.puts);
+        const both = [c, p].filter((v): v is number => v !== null);
+        return {
+          label: `${endDate.slice(4) || endDate} (${b.dte}d)`,
+          dte: b.dte,
+          callIv: c,
+          putIv: p,
+          midIv: both.length ? Math.round((both.reduce((a, x) => a + x, 0) / both.length) * 10) / 10 : null,
+        };
+      })
+      .sort((a, b) => a.dte - b.dte);
+  }, [uaRows, spotPrice]);
+
+  const heatGrid = useMemo(() => {
+    const strikes = Array.from(new Set(uaRows.map((r) => r.strike))).sort((a, b) => a - b);
+    const limitedStrikes = strikes.length > 20 && spotPrice > 0
+      ? [...strikes].sort((a, b) => Math.abs(a - spotPrice) - Math.abs(b - spotPrice)).slice(0, 20).sort((a, b) => a - b)
+      : strikes;
+    const cols = expiries.slice(0, 8);
+    const lookup = new Map<string, OptRowApi>();
+    for (const r of uaRows) lookup.set(`${r.strike}|${r.endDate}`, r);
+    let minV = Infinity, maxV = -Infinity;
+    for (const s of limitedStrikes) {
+      for (const ex of cols) {
+        const row = lookup.get(`${s}|${ex}`);
+        const leg = heatSide === 'call' ? row?.call : row?.put;
+        const v = leg?.[heatMetric];
+        if (typeof v === 'number' && Number.isFinite(v)) {
+          if (v < minV) minV = v;
+          if (v > maxV) maxV = v;
+        }
+      }
+    }
+    return { strikes: limitedStrikes, cols, lookup, minV, maxV };
+  }, [uaRows, expiries, heatMetric, heatSide, spotPrice]);
+
+  const axisColor = isDark ? '#98acc2' : '#475569';
+  const gridColor = isDark ? 'rgba(148,163,184,0.14)' : 'rgba(15,23,42,0.08)';
+  const tooltipStyle = {
+    backgroundColor: isDark ? '#0f172a' : '#ffffff',
+    borderColor: isDark ? 'rgba(148,163,184,0.28)' : 'rgba(15,23,42,0.16)',
+    color: isDark ? '#e2e8f0' : '#0f172a',
+    fontSize: 12,
+    borderRadius: 4,
+  };
+
+  if (!selectedUa) {
+    return (
+      <div className="ot-panel py-10 px-4 text-center space-y-3">
+        <div className="text-sm font-bold" style={{ color: 'var(--term-text)' }}>
+          {chain.length === 0 ? 'داده زنده آپشن برای رسم تلاطم و هیت‌مپ دریافت نشده است' : 'یک دارایی پایه انتخاب کنید'}
+        </div>
+        <p className="text-xs max-w-md mx-auto leading-relaxed" style={{ color: 'var(--term-muted)' }}>
+          برای مشاهده لبخند تلاطم (IV Smile)، ساختار سررسیدها و هیت‌مپ یونانی‌ها، یک دارایی پایه از نوار بالا انتخاب کنید.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {topUnderlying && onSelectUa && (
+            <button type="button" className="ot-btn px-3 py-1.5 text-xs font-semibold" onClick={() => onSelectUa(topUnderlying)}>
+              انتخاب سریع {topUnderlying} (پرارزش‌ترین)
+            </button>
+          )}
+          {chain.length === 0 && onRetry && (
+            <button type="button" className="ot-btn px-3 py-1.5 text-xs" onClick={onRetry}>
+              تلاش مجدد دریافت داده
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div className="ot-panel min-w-0 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold">لبخند تلاطم ضمنی (IV Smile / Skew)</h3>
+              <p className="text-[11px]" style={{ color: 'var(--term-muted)' }}>
+                {selectedUa} · سررسید {activeExpiry || '—'}
+                {atmSkew && atmSkew.skew !== null ? ` · چولگی ATM: ${atmSkew.skew > 0 ? '+' : ''}${atmSkew.skew}%` : ''}
+              </p>
+            </div>
+          </div>
+          {smileData.length === 0 ? (
+            <div className="h-[240px] flex items-center justify-center text-xs" style={{ color: 'var(--term-muted)' }}>داده IV معتبر برای این سررسید یافت نشد.</div>
+          ) : (
+            <div dir="ltr" className="h-[260px] w-full min-w-0">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <LineChart data={smileData} margin={{ top: 10, right: 12, left: 0, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
+                  <XAxis dataKey="strike" tick={{ fill: axisColor, fontSize: 10 }} />
+                  <YAxis tick={{ fill: axisColor, fontSize: 10 }} width={44} unit="%" />
+                  <Tooltip contentStyle={tooltipStyle} />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                  {spotPrice > 0 && <ReferenceLine x={atmSkew?.strike} stroke="#f59e0b" strokeDasharray="4 3" label={{ value: 'ATM', fill: '#f59e0b', fontSize: 10 }} />}
+                  <Line type="monotone" dataKey="callIv" name="IV اختیار خرید" stroke="#10b981" strokeWidth={2} connectNulls dot={{ r: 3 }} />
+                  <Line type="monotone" dataKey="putIv" name="IV اختیار فروش" stroke="#f43f5e" strokeWidth={2} connectNulls dot={{ r: 3 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+
+        <div className="ot-panel min-w-0 space-y-2">
+          <div>
+            <h3 className="text-sm font-bold">ساختار سررسید تلاطم (IV Term Structure)</h3>
+            <p className="text-[11px]" style={{ color: 'var(--term-muted)' }}>میانگین IV قراردادهای حوالی ATM (±۱۲٪ قیمت اسپات)</p>
+          </div>
+          {termData.length === 0 ? (
+            <div className="h-[240px] flex items-center justify-center text-xs" style={{ color: 'var(--term-muted)' }}>داده کافی برای رسم ساختار سررسید موجود نیست.</div>
+          ) : (
+            <div dir="ltr" className="h-[260px] w-full min-w-0">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <LineChart data={termData} margin={{ top: 10, right: 12, left: 0, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
+                  <XAxis dataKey="label" tick={{ fill: axisColor, fontSize: 10 }} />
+                  <YAxis tick={{ fill: axisColor, fontSize: 10 }} width={44} unit="%" />
+                  <Tooltip contentStyle={tooltipStyle} />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                  <Line type="monotone" dataKey="midIv" name="میانگین ATM" stroke="#38bdf8" strokeWidth={2.2} connectNulls dot={{ r: 3.5 }} />
+                  <Line type="monotone" dataKey="callIv" name="IV خرید" stroke="#10b981" strokeWidth={1.6} strokeDasharray="4 3" connectNulls dot={{ r: 2.5 }} />
+                  <Line type="monotone" dataKey="putIv" name="IV فروش" stroke="#f43f5e" strokeWidth={1.6} strokeDasharray="4 3" connectNulls dot={{ r: 2.5 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Greeks Heatmap */}
+      <div className="ot-panel min-w-0 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold">هیت‌مپ یونانی‌ها و تلاطم (قیمت اعمال × سررسید)</h3>
+            <p className="text-[11px]" style={{ color: 'var(--term-muted)' }}>کلیک روی هر خانه قرارداد را به استراتژی‌ساز اضافه می‌کند.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="fw-chips">
+              <button type="button" aria-pressed={heatSide === 'call'} onClick={() => setHeatSide('call')}>اختیار خرید</button>
+              <button type="button" aria-pressed={heatSide === 'put'} onClick={() => setHeatSide('put')}>اختیار فروش</button>
+            </div>
+            <div className="fw-chips">
+              {([['iv', 'IV%'], ['delta', 'Δ'], ['gamma', 'Γ'], ['theta', 'Θ'], ['vega', 'ν']] as const).map(([m, label]) => (
+                <button key={m} type="button" aria-pressed={heatMetric === m} onClick={() => setHeatMetric(m)}>{label}</button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {heatGrid.strikes.length === 0 || heatGrid.cols.length === 0 ? (
+          <div className="py-10 text-center text-xs rounded-[4px] border" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}>
+            داده قیمت اعمال و سررسید برای رسم هیت‌مپ {selectedUa} یافت نشد.
+          </div>
+        ) : (
+          <div className="overflow-x-auto border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
+            <table className="w-full min-w-[420px] text-center text-xs border-collapse ot-opt-heatmap">
+              <thead style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                  <th className="py-2 px-2 sticky right-0 z-10 whitespace-nowrap" style={{ backgroundColor: 'var(--term-elevated)' }}>اعمال \ سررسید</th>
+                  {heatGrid.cols.map((ex) => (
+                    <th key={ex} className="py-2 px-2 font-numeric whitespace-nowrap"><bdi dir="ltr">{ex.slice(2) || ex}</bdi></th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {heatGrid.strikes.map((st) => {
+                  const isAtm = spotPrice > 0 && Math.abs(st - spotPrice) / spotPrice <= 0.02;
+                  return (
+                    <tr key={st} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                      <td className="py-1.5 px-2 font-numeric font-bold sticky right-0 z-10 whitespace-nowrap" style={{ backgroundColor: 'var(--term-elevated)', color: isAtm ? '#f59e0b' : 'var(--term-text)' }}>
+                        <bdi dir="ltr">{num(st)}</bdi>{isAtm ? ' •' : ''}
+                      </td>
+                      {heatGrid.cols.map((ex) => {
+                        const row = heatGrid.lookup.get(`${st}|${ex}`);
+                        const leg = heatSide === 'call' ? row?.call : row?.put;
+                        const val = leg?.[heatMetric];
+                        if (!row || !leg || typeof val !== 'number' || !Number.isFinite(val)) {
+                          return <td key={ex} className="py-1.5 px-2" style={{ color: 'var(--term-muted)' }}>—</td>;
+                        }
+                        const span = heatGrid.maxV - heatGrid.minV;
+                        const norm = span > 0 ? ((val - heatGrid.minV) / span) * 2 - 1 : 0;
+                        const tone = optHeatBg(norm, isDark, heatMetric === 'theta' ? 'pnl' : 'seq');
+                        return (
+                          <td
+                            key={ex}
+                            onClick={() => onAddLeg(row, heatSide, 'long')}
+                            title={`${leg.symbol} · کلیک برای افزودن به استراتژی`}
+                            className="py-1.5 px-2 font-numeric tabular-nums cursor-pointer ot-opt-hm-cell"
+                            style={{ backgroundColor: tone.bg, color: tone.fg }}
+                          >
+                            <bdi dir="ltr">{heatMetric === 'iv' ? `${val.toFixed(1)}%` : heatMetric === 'gamma' ? val.toFixed(4) : val.toFixed(2)}</bdi>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const OptionsScannerPanel: React.FC<{
+  chain: OptRowApi[];
+  selectedUa: string;
+  selectedExpiry: string;
+  rfPct: number;
+  priceSource: OptPriceSource;
+  commissionPct: number;
+  digitLocale: DigitLocale;
+  onLoadStrategy: (legs: StrategyLeg[]) => void;
+}> = ({ chain, selectedUa, selectedExpiry, rfPct, priceSource, commissionPct, digitLocale, onLoadStrategy }) => {
+  const [kindFilter, setKindFilter] = useState<'all' | OptionOpportunity['kind']>('all');
+  const [maxSpread, setMaxSpread] = useState(15);
+  const [minVol, setMinVol] = useState(1);
+  const [onlyAboveRf, setOnlyAboveRf] = useState(false);
+  const num = (v: number | null | undefined, d = 0) => formatNumber(v ?? null, { decimals: d, locale: digitLocale });
+
+  const opportunities = useMemo<OptionOpportunity[]>(() => {
+    const out: OptionOpportunity[] = [];
+    const comm = commissionPct / 100;
+    const r = rfPct / 100;
+
+    const legPrice = (leg: OptLegApi, side: 'buy' | 'sell') => {
+      if (priceSource === 'quote') {
+        if (side === 'buy') return leg.ask > 0 ? leg.ask : (leg.lastPrice || leg.closePrice);
+        return leg.bid > 0 ? leg.bid : (leg.lastPrice || leg.closePrice);
+      }
+      return leg.lastPrice > 0 ? leg.lastPrice : (leg.closePrice || (side === 'buy' ? leg.ask : leg.bid));
+    };
+
+    const flagOf = (legs: OptLegApi[]): { flag: 'ok' | 'thin' | 'wide'; minVol: number; maxSp: number | null } => {
+      const mVol = Math.min(...legs.map((l) => l.volume));
+      const sps = legs.map((l) => l.spreadPct).filter((x): x is number => x !== null);
+      const mSp = sps.length ? Math.max(...sps) : null;
+      if (mSp !== null && mSp > 10) return { flag: 'wide', minVol: mVol, maxSp: mSp };
+      if (mVol <= 0) return { flag: 'thin', minVol: mVol, maxSp: mSp };
+      return { flag: 'ok', minVol: mVol, maxSp: mSp };
+    };
+
+    const filtered = chain.filter((row) =>
+      (!selectedUa || row.underlying === selectedUa) &&
+      (!selectedExpiry || row.endDate === selectedExpiry) &&
+      row.spotPrice > 0 && row.remainedDays >= 1 && row.strike > 0,
+    );
+
+    const byGroup = new Map<string, OptRowApi[]>();
+    for (const row of filtered) {
+      const gk = `${row.underlying}|${row.endDate}`;
+      const arr = byGroup.get(gk) ?? [];
+      arr.push(row);
+      byGroup.set(gk, arr);
+
+      const sz = row.contractSize || 1000;
+      const dte = Math.max(1, row.remainedDays);
+
+      // 1) Covered Call
+      if (row.call) {
+        const cSell = legPrice(row.call, 'sell');
+        if (cSell > 0) {
+          const netCost = (row.spotPrice * (1 + comm) - cSell * (1 - comm)) * sz;
+          const profitCalled = (row.strike * (1 - comm) * sz) - netCost;
+          if (netCost > 0) {
+            const retPct = (profitCalled / netCost) * 100;
+            const ann = retPct * (365 / dte);
+            const liq = flagOf([row.call]);
+            if (liq.minVol >= minVol && (maxSpread <= 0 || liq.maxSp === null || liq.maxSp <= maxSpread)) {
+              out.push({
+                id: `cc-${row.key}`,
+                kind: 'covered_call',
+                kindLabel: 'کاوردکال',
+                underlying: row.underlying,
+                endDate: row.endDate,
+                remainedDays: dte,
+                strikeText: num(row.strike),
+                capitalPerLot: netCost,
+                profitPerLot: profitCalled,
+                returnPct: retPct,
+                annualizedPct: ann,
+                breakeven: netCost / sz,
+                protectionPct: ((row.spotPrice - netCost / sz) / row.spotPrice) * 100,
+                maxSpreadPct: liq.maxSp,
+                minVolume: liq.minVol,
+                liquidityFlag: liq.flag,
+                legs: [
+                  { id: `s-${row.key}`, kind: 'stock', direction: 'long', qty: 1, strike: row.spotPrice, premium: row.spotPrice, ivPct: 0, remainedDays: dte, contractSize: sz, label: row.underlying },
+                  { id: `c-${row.key}`, kind: 'call', direction: 'short', qty: 1, strike: row.strike, premium: cSell, ivPct: row.call.iv ?? 55, remainedDays: dte, contractSize: sz, label: row.call.symbol },
+                ],
+              });
+            }
+          }
+        }
+      }
+
+      // 2) Conversion & Reverse Conversion (Put-Call Parity)
+      if (row.call && row.put) {
+        const cSell = legPrice(row.call, 'sell');
+        const pBuy = legPrice(row.put, 'buy');
+        const cBuy = legPrice(row.call, 'buy');
+        const pSell = legPrice(row.put, 'sell');
+        const liq = flagOf([row.call, row.put]);
+        if (liq.minVol >= minVol && (maxSpread <= 0 || liq.maxSp === null || liq.maxSp <= maxSpread)) {
+          if (cSell > 0 && pBuy > 0) {
+            const netCost = (row.spotPrice * (1 + comm) + pBuy * (1 + comm) - cSell * (1 - comm)) * sz;
+            const payoff = row.strike * (1 - comm) * sz;
+            const profit = payoff - netCost;
+            if (netCost > 0) {
+              const retPct = (profit / netCost) * 100;
+              const ann = retPct * (365 / dte);
+              if (ann > -30 && ann < 500) {
+                out.push({
+                  id: `conv-${row.key}`,
+                  kind: 'conversion',
+                  kindLabel: 'کانورژن (آربیتراژ)',
+                  underlying: row.underlying,
+                  endDate: row.endDate,
+                  remainedDays: dte,
+                  strikeText: num(row.strike),
+                  capitalPerLot: netCost,
+                  profitPerLot: profit,
+                  returnPct: retPct,
+                  annualizedPct: ann,
+                  breakeven: null,
+                  protectionPct: null,
+                  maxSpreadPct: liq.maxSp,
+                  minVolume: liq.minVol,
+                  liquidityFlag: liq.flag,
+                  legs: [
+                    { id: `s-${row.key}`, kind: 'stock', direction: 'long', qty: 1, strike: row.spotPrice, premium: row.spotPrice, ivPct: 0, remainedDays: dte, contractSize: sz, label: row.underlying },
+                    { id: `p-${row.key}`, kind: 'put', direction: 'long', qty: 1, strike: row.strike, premium: pBuy, ivPct: row.put.iv ?? 55, remainedDays: dte, contractSize: sz, label: row.put.symbol },
+                    { id: `c-${row.key}`, kind: 'call', direction: 'short', qty: 1, strike: row.strike, premium: cSell, ivPct: row.call.iv ?? 55, remainedDays: dte, contractSize: sz, label: row.call.symbol },
+                  ],
+                });
+              }
+            }
+          }
+          if (cBuy > 0 && pSell > 0) {
+            const pvK = row.strike * Math.exp(-r * (dte / 365));
+            const synthLong = cBuy - pSell + pvK;
+            const gap = row.spotPrice - synthLong;
+            if (gap > row.spotPrice * 0.004) {
+              const cap = (cBuy + pvK * 0.25) * sz;
+              const profit = gap * sz;
+              const retPct = cap > 0 ? (profit / cap) * 100 : 0;
+              out.push({
+                id: `rev-${row.key}`,
+                kind: 'reverse_conv',
+                kindLabel: 'اختلاف برابری معکوس',
+                underlying: row.underlying,
+                endDate: row.endDate,
+                remainedDays: dte,
+                strikeText: num(row.strike),
+                capitalPerLot: cap,
+                profitPerLot: profit,
+                returnPct: retPct,
+                annualizedPct: Math.min(400, retPct * (365 / dte)),
+                breakeven: null,
+                protectionPct: null,
+                maxSpreadPct: liq.maxSp,
+                minVolume: liq.minVol,
+                liquidityFlag: liq.flag,
+                legs: [
+                  { id: `c-${row.key}`, kind: 'call', direction: 'long', qty: 1, strike: row.strike, premium: cBuy, ivPct: row.call.iv ?? 55, remainedDays: dte, contractSize: sz, label: row.call.symbol },
+                  { id: `p-${row.key}`, kind: 'put', direction: 'short', qty: 1, strike: row.strike, premium: pSell, ivPct: row.put.iv ?? 55, remainedDays: dte, contractSize: sz, label: row.put.symbol },
+                ],
+              });
+            }
+          }
+        }
+      }
+    }
+
+    // 3) Bull Call Spreads & Bear Put Spreads across adjacent strikes
+    for (const rows of byGroup.values()) {
+      const sorted = [...rows].sort((a, b) => a.strike - b.strike);
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const lo = sorted[i];
+        const hi = sorted[i + 1];
+        const width = hi.strike - lo.strike;
+        const dte = Math.max(1, lo.remainedDays);
+        const sz = lo.contractSize || 1000;
+        if (width <= 0) continue;
+
+        if (lo.call && hi.call) {
+          const buyC = legPrice(lo.call, 'buy');
+          const sellC = legPrice(hi.call, 'sell');
+          const netDebit = (buyC - sellC) * (1 + comm);
+          const liq = flagOf([lo.call, hi.call]);
+          if (netDebit > 0 && netDebit < width && liq.minVol >= minVol && (maxSpread <= 0 || liq.maxSp === null || liq.maxSp <= maxSpread)) {
+            const cap = netDebit * sz;
+            const profit = (width - netDebit) * sz;
+            const retPct = (profit / cap) * 100;
+            if (retPct > 5 && retPct < 800) {
+              out.push({
+                id: `bcs-${lo.key}-${hi.strike}`,
+                kind: 'bull_call_spread',
+                kindLabel: 'اسپرد صعودی (Call)',
+                underlying: lo.underlying,
+                endDate: lo.endDate,
+                remainedDays: dte,
+                strikeText: `${num(lo.strike)} / ${num(hi.strike)}`,
+                capitalPerLot: cap,
+                profitPerLot: profit,
+                returnPct: retPct,
+                annualizedPct: retPct * (365 / dte),
+                breakeven: lo.strike + netDebit,
+                protectionPct: null,
+                maxSpreadPct: liq.maxSp,
+                minVolume: liq.minVol,
+                liquidityFlag: liq.flag,
+                legs: [
+                  { id: `cl-${lo.key}`, kind: 'call', direction: 'long', qty: 1, strike: lo.strike, premium: buyC, ivPct: lo.call.iv ?? 55, remainedDays: dte, contractSize: sz, label: lo.call.symbol },
+                  { id: `cs-${hi.key}`, kind: 'call', direction: 'short', qty: 1, strike: hi.strike, premium: sellC, ivPct: hi.call.iv ?? 55, remainedDays: dte, contractSize: sz, label: hi.call.symbol },
+                ],
+              });
+            }
+          }
+        }
+        if (lo.put && hi.put) {
+          const buyP = legPrice(hi.put, 'buy');
+          const sellP = legPrice(lo.put, 'sell');
+          const netDebit = (buyP - sellP) * (1 + comm);
+          const liq = flagOf([lo.put, hi.put]);
+          if (netDebit > 0 && netDebit < width && liq.minVol >= minVol && (maxSpread <= 0 || liq.maxSp === null || liq.maxSp <= maxSpread)) {
+            const cap = netDebit * sz;
+            const profit = (width - netDebit) * sz;
+            const retPct = (profit / cap) * 100;
+            if (retPct > 5 && retPct < 800) {
+              out.push({
+                id: `bps-${lo.key}-${hi.strike}`,
+                kind: 'bear_put_spread',
+                kindLabel: 'اسپرد نزولی (Put)',
+                underlying: lo.underlying,
+                endDate: lo.endDate,
+                remainedDays: dte,
+                strikeText: `${num(hi.strike)} / ${num(lo.strike)}`,
+                capitalPerLot: cap,
+                profitPerLot: profit,
+                returnPct: retPct,
+                annualizedPct: retPct * (365 / dte),
+                breakeven: hi.strike - netDebit,
+                protectionPct: null,
+                maxSpreadPct: liq.maxSp,
+                minVolume: liq.minVol,
+                liquidityFlag: liq.flag,
+                legs: [
+                  { id: `ph-${hi.key}`, kind: 'put', direction: 'long', qty: 1, strike: hi.strike, premium: buyP, ivPct: hi.put.iv ?? 55, remainedDays: dte, contractSize: sz, label: hi.put.symbol },
+                  { id: `pl-${lo.key}`, kind: 'put', direction: 'short', qty: 1, strike: lo.strike, premium: sellP, ivPct: lo.put.iv ?? 55, remainedDays: dte, contractSize: sz, label: lo.put.symbol },
+                ],
+              });
+            }
+          }
+        }
+      }
+    }
+
+    return out
+      .filter((o) => (kindFilter === 'all' || o.kind === kindFilter) && (!onlyAboveRf || o.annualizedPct >= rfPct))
+      .sort((a, b) => b.annualizedPct - a.annualizedPct)
+      .slice(0, 120);
+  }, [chain, selectedUa, selectedExpiry, rfPct, priceSource, commissionPct, kindFilter, maxSpread, minVol, onlyAboveRf]);
+
+  return (
+    <div className="ot-panel space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="fw-chips ot-map-filter-strip">
+          {([
+            ['all', 'همه فرصت‌ها'],
+            ['covered_call', 'کاوردکال'],
+            ['conversion', 'کانورژن / آربیتراژ'],
+            ['reverse_conv', 'برابری معکوس'],
+            ['bull_call_spread', 'Bull Call'],
+            ['bear_put_spread', 'Bear Put'],
+          ] as const).map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={kindFilter === id} onClick={() => setKindFilter(id)}>{label}</button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <label className="inline-flex items-center gap-1" style={{ color: 'var(--term-muted)' }}>
+            حداکثر اسپرد:<input type="number" min={0} step={1} value={maxSpread} onChange={(e) => setMaxSpread(Math.max(0, Number(e.target.value) || 0))} className="ot-input w-14 font-numeric" />%
+          </label>
+          <label className="inline-flex items-center gap-1" style={{ color: 'var(--term-muted)' }}>
+            حداقل حجم:<input type="number" min={0} step={10} value={minVol} onChange={(e) => setMinVol(Math.max(0, Number(e.target.value) || 0))} className="ot-input w-16 font-numeric" />
+          </label>
+          <label className="inline-flex items-center gap-1 cursor-pointer" style={{ color: 'var(--term-muted)' }}>
+            <input type="checkbox" checked={onlyAboveRf} onChange={(e) => setOnlyAboveRf(e.target.checked)} />
+            بالای نرخ اخزا ({rfPct}%)
+          </label>
+        </div>
+      </div>
+
+      <p className="text-[11px]" style={{ color: 'var(--term-muted)' }}>
+        محاسبه روی {priceSource === 'quote' ? 'بهترین مظنه خرید/فروش (واقع‌گرایانه‌تر)' : 'آخرین قیمت معامله'} با احتساب کارمزد رفت‌وبرگشت {commissionPct}%. بازده‌ها به‌صورت «سود ساده سالانه شده» گزارش می‌شوند؛ همیشه نقدشوندگی و عمق صف را بررسی کنید.
+      </p>
+
+      <div className="overflow-x-auto max-h-[540px] border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
+        <table className="ot-market-table w-full text-center text-xs border-collapse">
+          <thead className="sticky top-0 z-10" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+            <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+              <th className="py-2 px-2 text-right ot-sticky-col">نوع فرصت</th>
+              <th className="px-2">پایه</th>
+              <th className="px-2">سررسید (روز)</th>
+              <th className="px-2">اعمال</th>
+              <th className="px-2">سرمایه (م.ت)</th>
+              <th className="px-2">سود/زیان (م.ت)</th>
+              <th className="px-2">بازده دوره</th>
+              <th className="px-2">سالانه ساده</th>
+              <th className="px-2">سربه‌سر / پوشش</th>
+              <th className="px-2">وضعیت نقدی</th>
+              <th className="px-2">اجرا</th>
+            </tr>
+          </thead>
+          <tbody>
+            {opportunities.length === 0 ? (
+              <tr><td colSpan={11} className="py-10 text-xs" style={{ color: 'var(--term-muted)' }}>فرصتی مطابق این فیلترها پیدا نشد. می‌توانید حداکثر اسپرد یا حداقل حجم را کمی آزادتر کنید.</td></tr>
+            ) : opportunities.map((op) => (
+              <tr key={op.id} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                <td className="py-1.5 px-2 text-right font-semibold ot-sticky-col whitespace-nowrap">{op.kindLabel}</td>
+                <td className="px-2 font-bold" style={{ color: 'var(--term-accent)' }}>{op.underlying}</td>
+                <td className="px-2 font-numeric whitespace-nowrap"><bdi dir="ltr">{op.endDate.slice(4) || op.endDate}</bdi> ({num(op.remainedDays)})</td>
+                <td className="px-2 font-numeric whitespace-nowrap"><bdi dir="ltr">{op.strikeText}</bdi></td>
+                <td className="px-2 font-numeric"><bdi dir="ltr">{num(op.capitalPerLot / 1e7, 2)}</bdi></td>
+                <td className="px-2 font-numeric font-semibold" style={{ color: op.profitPerLot >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}><bdi dir="ltr">{num(op.profitPerLot / 1e7, 2)}</bdi></td>
+                <td className="px-2 font-numeric" style={{ color: op.returnPct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}><bdi dir="ltr">{op.returnPct.toFixed(1)}%</bdi></td>
+                <td className="px-2 font-numeric font-bold" style={{ color: op.annualizedPct >= rfPct ? 'var(--term-positive)' : op.annualizedPct < 0 ? 'var(--term-negative)' : 'var(--term-text)' }}><bdi dir="ltr">{op.annualizedPct.toFixed(1)}%</bdi></td>
+                <td className="px-2 font-numeric whitespace-nowrap">
+                  {op.breakeven !== null ? <bdi dir="ltr">{num(op.breakeven)}</bdi> : '—'}
+                  {op.protectionPct !== null ? <span className="mr-1 text-[10.5px]" style={{ color: 'var(--term-muted)' }}>({op.protectionPct.toFixed(1)}%)</span> : null}
+                </td>
+                <td className="px-2 text-[11px] whitespace-nowrap" style={{ color: op.liquidityFlag === 'ok' ? 'var(--term-positive)' : '#f59e0b' }}>
+                  {op.liquidityFlag === 'ok' ? 'مناسب' : op.liquidityFlag === 'wide' ? `اسپرد ${op.maxSpreadPct}%` : 'کم‌حجم'}
+                </td>
+                <td className="px-2 whitespace-nowrap">
+                  <button type="button" className="ot-btn py-0.5 px-2 text-[10.5px]" onClick={() => onLoadStrategy(op.legs)}>بارگذاری</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+const OptionsRiskMatrix: React.FC<{
+  legs: StrategyLeg[];
+  spot: number;
+  rfPct: number;
+  ivShockPct: number;
+  isDark: boolean;
+  digitLocale: DigitLocale;
+}> = ({ legs, spot, rfPct, ivShockPct, isDark, digitLocale }) => {
+  const [unit, setUnit] = useState<'mt' | 'pct'>('mt');
+  const num = (v: number | null | undefined, d = 0) => formatNumber(v ?? null, { decimals: d, locale: digitLocale });
+
+  const matrix = useMemo(() => {
+    if (!legs.length || !(spot > 0)) return null;
+    const maxDte = Math.max(1, ...legs.filter((l) => l.kind !== 'stock').map((l) => l.remainedDays), 1);
+    const timeFractions = [1, 0.75, 0.5, 0.25, 0];
+    const timeCols = timeFractions.map((f) => ({
+      frac: f,
+      days: Math.round(maxDte * f),
+      label: f === 1 ? `امروز (${maxDte}d)` : f === 0 ? 'سررسید' : `${Math.round(maxDte * f)}d`,
+    }));
+    const spotShocks = [-20, -15, -10, -5, 0, 5, 10, 15, 20];
+    const baseCapital = Math.max(1, legs.reduce((s, l) => s + Math.abs(l.premium) * l.qty * l.contractSize, 0));
+    const r = rfPct / 100;
+    let maxAbs = 1;
+    const rows = spotShocks.map((spPct) => {
+      const sTest = spot * (1 + spPct / 100);
+      const cells = timeCols.map((tc) => {
+        let pnl = 0;
+        for (const l of legs) {
+          const sign = l.direction === 'long' ? 1 : -1;
+          const mult = l.qty * l.contractSize;
+          if (l.kind === 'stock') {
+            pnl += sign * (sTest - l.premium) * mult;
+          } else {
+            const rem = Math.max(0, l.remainedDays * tc.frac) / 365;
+            const iv = Math.max(5, l.ivPct + ivShockPct) / 100;
+            const th = tc.frac === 0
+              ? Math.max(0, l.kind === 'call' ? sTest - l.strike : l.strike - sTest)
+              : optBsVal(l.kind, sTest, l.strike, rem, r, iv);
+            pnl += sign * (th - l.premium) * mult;
+          }
+        }
+        if (Math.abs(pnl) > maxAbs) maxAbs = Math.abs(pnl);
+        return { pnl, retPct: (pnl / baseCapital) * 100 };
+      });
+      return { spPct, sTest, cells };
+    });
+    return { timeCols, rows, maxAbs };
+  }, [legs, spot, rfPct, ivShockPct]);
+
+  if (!matrix) return null;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h4 className="text-xs font-bold">ماتریس ریسک و سود/زیان سناریو (تغییر قیمت پایه × زمان تا سررسید)</h4>
+          <p className="text-[11px]" style={{ color: 'var(--term-muted)' }}>با احتساب شوک تلاطم ضمنی (IV): {ivShockPct >= 0 ? `+${ivShockPct}` : ivShockPct}%</p>
+        </div>
+        <div className="fw-chips">
+          <button type="button" aria-pressed={unit === 'mt'} onClick={() => setUnit('mt')}>میلیون تومان</button>
+          <button type="button" aria-pressed={unit === 'pct'} onClick={() => setUnit('pct')}>بازده٪</button>
+        </div>
+      </div>
+      <div className="overflow-x-auto border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
+        <table className="w-full text-center text-xs border-collapse ot-opt-heatmap">
+          <thead style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+            <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+              <th className="py-1.5 px-2 sticky right-0 z-10 whitespace-nowrap" style={{ backgroundColor: 'var(--term-elevated)' }}>تغییر اسپات</th>
+              {matrix.timeCols.map((tc) => (
+                <th key={tc.label} className="py-1.5 px-2 whitespace-nowrap font-numeric">{tc.label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {matrix.rows.map((r) => (
+              <tr key={r.spPct} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                <td className="py-1.5 px-2 font-numeric font-bold sticky right-0 z-10 whitespace-nowrap" style={{ backgroundColor: 'var(--term-elevated)', color: r.spPct === 0 ? 'var(--term-accent)' : 'var(--term-text)' }}>
+                  <bdi dir="ltr">{r.spPct > 0 ? `+${r.spPct}` : r.spPct}% ({num(r.sTest)})</bdi>
+                </td>
+                {r.cells.map((c, idx) => {
+                  const tone = optHeatBg(c.pnl / matrix.maxAbs, isDark, 'pnl');
+                  const text = unit === 'mt'
+                    ? `${c.pnl >= 0 ? '+' : ''}${(c.pnl / 1e7).toFixed(2)}`
+                    : `${c.retPct >= 0 ? '+' : ''}${c.retPct.toFixed(1)}%`;
+                  return (
+                    <td key={idx} className="py-1.5 px-2 font-numeric tabular-nums font-semibold" style={{ backgroundColor: tone.bg, color: tone.fg }}>
+                      <bdi dir="ltr">{text}</bdi>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
 const OptionsArenaView: React.FC<{ digitLocale: DigitLocale }> = ({ digitLocale }) => {
-  const [subTab, setSubTab] = useState<'chain' | 'screener' | 'strategy'>('chain');
+  const [subTab, setSubTab] = useState<OptSubTab>('dashboard');
   const [flow, setFlow] = useState<'1' | '2'>('1');
   const [selectedUa, setSelectedUa] = useState('');
   const [selectedExpiry, setSelectedExpiry] = useState('');
   const [rfPct, setRfPct] = useState<number>(30);
+  const [priceSource, setPriceSource] = useState<OptPriceSource>('quote');
+  const [commissionPct, setCommissionPct] = useState<number>(0.4);
+  const [ivShockPct, setIvShockPct] = useState<number>(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [underlyings, setUnderlyings] = useState<Array<{ underlying: string; uaInsCode: string; spotPrice: number; count: number; totalOi: number }>>([]);
+  const [staleNote, setStaleNote] = useState('');
+  const [fetchedAt, setFetchedAt] = useState('');
+  const [underlyings, setUnderlyings] = useState<OptUnderlyingStat[]>([]);
   const [chain, setChain] = useState<OptRowApi[]>([]);
-  const [summary, setSummary] = useState<{ maxPainStrike: number | null; putCallOiRatio: number | null; putCallVolumeRatio: number | null; totalCallOi: number; totalPutOi: number } | null>(null);
-  const [scrSide, setScrSide] = useState<'all' | 'call' | 'put'>('all');
-  const [scrMoneyness, setScrMoneyness] = useState<'all' | 'ITM' | 'ATM' | 'OTM'>('all');
-  const [scrMinVol, setScrMinVol] = useState(0);
+  const [summary, setSummary] = useState<OptSummaryApi | null>(null);
+  const [marketStats, setMarketStats] = useState<OptMarketStats | null>(null);
   const [strategyLegs, setStrategyLegs] = useState<StrategyLeg[]>([]);
+  const [snapshots, setSnapshots] = useState<OptMarketSnapshot[]>(() => optLoadSnapshots());
+  const [historyTarget, setHistoryTarget] = useState<{ insCode: string; symbol: string; uaInsCode: string; uaSymbol: string } | null>(null);
+  const [isDark, setIsDark] = useState<boolean>(() => (typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true));
 
-  const loadOptions = useCallback(async (force = false, symbolOverride?: string) => {
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const sync = () => setIsDark(document.documentElement.classList.contains('dark'));
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => obs.disconnect();
+  }, []);
+
+  const num = (v: number | null | undefined, d = 0) => formatNumber(v ?? null, { decimals: d, locale: digitLocale });
+
+  const buildSnapshotFromData = useCallback((
+    list: OptRowApi[],
+    mStats: OptMarketStats | null,
+    uaList: OptUnderlyingStat[],
+    curFlow: '1' | '2',
+  ): OptMarketSnapshot => {
+    const now = new Date();
+    const dateKey = now.toISOString().slice(0, 10);
+    const atmIvs: number[] = [];
+    let cVol = 0, pVol = 0, cOi = 0, pOi = 0, cVal = 0, pVal = 0, cnt = 0, act = 0;
+    for (const r of list) {
+      if (r.call) {
+        cnt += 1; if (r.call.volume > 0) act += 1;
+        cVol += r.call.volume; cOi += r.call.openInterest; cVal += r.call.valueRial;
+        if (r.call.moneyness === 'ATM' && r.call.iv && r.call.iv > 0 && r.call.iv < 250) atmIvs.push(r.call.iv);
+      }
+      if (r.put) {
+        cnt += 1; if (r.put.volume > 0) act += 1;
+        pVol += r.put.volume; pOi += r.put.openInterest; pVal += r.put.valueRial;
+        if (r.put.moneyness === 'ATM' && r.put.iv && r.put.iv > 0 && r.put.iv < 250) atmIvs.push(r.put.iv);
+      }
+    }
+    const useCoi = mStats?.totalCallOi ?? cOi;
+    const usePoi = mStats?.totalPutOi ?? pOi;
+    const useCvol = mStats?.totalCallVol ?? cVol;
+    const usePvol = mStats?.totalPutVol ?? pVol;
+    const useCval = mStats?.totalCallValueRial ?? cVal;
+    const usePval = mStats?.totalPutValueRial ?? pVal;
+    return {
+      dateKey,
+      jalaliDate: optToJalaliLabel(dateKey),
+      savedAt: now.toISOString(),
+      flow: curFlow,
+      totalContracts: mStats?.totalContracts ?? cnt,
+      activeWithTrades: mStats?.activeWithTrades ?? act,
+      totalValueRial: mStats?.totalValueRial ?? (useCval + usePval),
+      callValueRial: useCval,
+      putValueRial: usePval,
+      totalCallVol: useCvol,
+      totalPutVol: usePvol,
+      totalCallOi: useCoi,
+      totalPutOi: usePoi,
+      putCallOiRatio: useCoi > 0 ? Math.round((usePoi / useCoi) * 100) / 100 : null,
+      putCallVolRatio: useCvol > 0 ? Math.round((usePvol / useCvol) * 100) / 100 : null,
+      avgAtmIv: atmIvs.length ? Math.round((atmIvs.reduce((a, b) => a + b, 0) / atmIvs.length) * 10) / 10 : null,
+      topUnderlyings: uaList.slice(0, 10).map((u) => ({ underlying: u.underlying, valueRial: u.totalValueRial ?? 0, oi: u.totalOi })),
+    };
+  }, []);
+
+  const persistSnapshot = useCallback((snap: OptMarketSnapshot) => {
+    setSnapshots((prev) => {
+      const next = prev.filter((x) => !(x.dateKey === snap.dateKey && x.flow === snap.flow));
+      next.push(snap);
+      next.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+      const trimmed = next.slice(-120);
+      optSaveSnapshots(trimmed);
+      return trimmed;
+    });
+  }, []);
+
+  const loadOptions = useCallback(async (force = false) => {
     setLoading(true);
     setError('');
+    setStaleNote('');
     try {
-      const qs = new URLSearchParams({ flow, rf: String(rfPct), maxContracts: '450' });
-      const sym = symbolOverride ?? selectedUa;
-      if (sym) qs.set('symbol', sym);
+      const qs = new URLSearchParams({ flow, rf: String(rfPct), maxContracts: '2000' });
       if (force) qs.set('force', '1');
       const res = await trackedFetch(`/api/market/options?${qs.toString()}`, undefined, 'OPTIONS_ARENA');
       const d = (await res.json()) as {
-        ok?: boolean; error?: string; riskFreeRatePct?: number;
-        underlyings?: Array<{ underlying: string; uaInsCode: string; spotPrice: number; count: number; totalOi: number }>;
+        ok?: boolean; error?: string; riskFreeRatePct?: number; fetchedAt?: string;
+        stale?: boolean; staleReason?: string;
+        underlyings?: OptUnderlyingStat[];
         chain?: OptRowApi[];
-        summary?: { maxPainStrike: number | null; putCallOiRatio: number | null; putCallVolumeRatio: number | null; totalCallOi: number; totalPutOi: number };
+        summary?: OptSummaryApi;
+        marketStats?: OptMarketStats;
       };
       if (d.ok) {
-        if (Array.isArray(d.underlyings)) setUnderlyings(d.underlyings);
-        setChain(Array.isArray(d.chain) ? d.chain : []);
+        const uaList = Array.isArray(d.underlyings) ? d.underlyings : [];
+        const chList = Array.isArray(d.chain) ? d.chain : [];
+        setUnderlyings(uaList);
+        setChain(chList);
         setSummary(d.summary ?? null);
+        setMarketStats(d.marketStats ?? null);
+        if (d.fetchedAt) setFetchedAt(d.fetchedAt);
+        if (d.stale) {
+          const ts = d.fetchedAt ? new Date(d.fetchedAt).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }) : '';
+          setStaleNote(`در حال نمایش آخرین داده واقعی ذخیره‌شده${ts ? ` (ساعت ${ts})` : ''} · علت قطع زنده: ${d.staleReason || 'پاسخ ندادن TSETMC'}`);
+        }
         if (typeof d.riskFreeRatePct === 'number' && !force && !selectedUa) setRfPct(d.riskFreeRatePct);
-        if (!selectedUa && d.underlyings?.[0]?.underlying) setSelectedUa(d.underlyings[0].underlying);
+        if (chList.length > 0 && !d.stale) {
+          persistSnapshot(buildSnapshotFromData(chList, d.marketStats ?? null, uaList, flow));
+        }
       } else {
         setError(d.error ?? 'دریافت زنجیره اختیار از TSETMC ناموفق بود.');
       }
@@ -49382,19 +52788,59 @@ const OptionsArenaView: React.FC<{ digitLocale: DigitLocale }> = ({ digitLocale 
     } finally {
       setLoading(false);
     }
-  }, [flow, rfPct, selectedUa]);
+  }, [flow, rfPct, selectedUa, buildSnapshotFromData, persistSnapshot]);
 
   useEffect(() => { void loadOptions(false); }, [flow]);
 
-  const expiries = useMemo(() => Array.from(new Set(chain.map((r) => r.endDate).filter(Boolean))).sort(), [chain]);
-  const visibleChain = useMemo(() => chain.filter((r) => (!selectedUa || r.underlying === selectedUa) && (!selectedExpiry || r.endDate === selectedExpiry)), [chain, selectedUa, selectedExpiry]);
-  const spotPrice = useMemo(() => visibleChain.find((r) => r.spotPrice > 0)?.spotPrice || underlyings.find((u) => u.underlying === selectedUa)?.spotPrice || 0, [visibleChain, underlyings, selectedUa]);
-  const num = (v: number | null | undefined, d = 0) => formatNumber(v ?? null, { decimals: d, locale: digitLocale });
+  const expiries = useMemo(
+    () => Array.from(new Set(chain.filter((r) => !selectedUa || r.underlying === selectedUa).map((r) => r.endDate).filter(Boolean))).sort(),
+    [chain, selectedUa],
+  );
+  const visibleChain = useMemo(
+    () => chain.filter((r) => (!selectedUa || r.underlying === selectedUa) && (!selectedExpiry || r.endDate === selectedExpiry)),
+    [chain, selectedUa, selectedExpiry],
+  );
+  const spotPrice = useMemo(
+    () => visibleChain.find((r) => r.spotPrice > 0)?.spotPrice || underlyings.find((u) => u.underlying === selectedUa)?.spotPrice || 0,
+    [visibleChain, underlyings, selectedUa],
+  );
+
+  // Scoped summary (for selected underlying/expiry)
+  const scopedSummary = useMemo(() => {
+    if (!visibleChain.length) return summary;
+    let cOi = 0, pOi = 0, cVol = 0, pVol = 0;
+    for (const r of visibleChain) {
+      if (r.call) { cOi += r.call.openInterest; cVol += r.call.volume; }
+      if (r.put) { pOi += r.put.openInterest; pVol += r.put.volume; }
+    }
+    const strikes = Array.from(new Set(visibleChain.map((r) => r.strike).filter((s) => s > 0))).sort((a, b) => a - b);
+    let maxPain = 0, minPain = Infinity;
+    if (strikes.length && (cOi > 0 || pOi > 0)) {
+      for (const st of strikes) {
+        let pain = 0;
+        for (const r of visibleChain) {
+          if (r.call && st > r.strike) pain += (st - r.strike) * r.call.openInterest;
+          if (r.put && st < r.strike) pain += (r.strike - st) * r.put.openInterest;
+        }
+        if (pain < minPain) { minPain = pain; maxPain = st; }
+      }
+    }
+    return {
+      maxPainStrike: maxPain || null,
+      putCallOiRatio: cOi > 0 ? Math.round((pOi / cOi) * 100) / 100 : null,
+      putCallVolumeRatio: cVol > 0 ? Math.round((pVol / cVol) * 100) / 100 : null,
+      totalCallOi: cOi,
+      totalPutOi: pOi,
+    };
+  }, [visibleChain, summary]);
 
   const addLegFromOpt = (row: OptRowApi, side: 'call' | 'put', dir: 'long' | 'short') => {
     const leg = side === 'call' ? row.call : row.put;
     if (!leg) return;
-    const prem = leg.lastPrice > 0 ? leg.lastPrice : leg.closePrice > 0 ? leg.closePrice : (leg.bid + leg.ask) / 2;
+    if (!selectedUa) setSelectedUa(row.underlying);
+    const prem = priceSource === 'quote'
+      ? (dir === 'long' ? (leg.ask > 0 ? leg.ask : leg.lastPrice || leg.closePrice) : (leg.bid > 0 ? leg.bid : leg.lastPrice || leg.closePrice))
+      : (leg.lastPrice > 0 ? leg.lastPrice : leg.closePrice > 0 ? leg.closePrice : (leg.bid + leg.ask) / 2);
     setStrategyLegs((prev) => [...prev, {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       kind: side, direction: dir, qty: 1, strike: row.strike, premium: prem || 1,
@@ -49405,28 +52851,29 @@ const OptionsArenaView: React.FC<{ digitLocale: DigitLocale }> = ({ digitLocale 
   };
 
   const applyPreset = (preset: 'covered_call' | 'protective_put' | 'bull_call' | 'bear_put' | 'straddle' | 'strangle' | 'iron_condor') => {
-    const sorted = [...visibleChain].sort((a, b) => a.strike - b.strike);
-    if (!sorted.length || !(spotPrice > 0)) return;
-    const atmIdx = sorted.reduce((best, r, i) => (Math.abs(r.strike - spotPrice) < Math.abs(sorted[best].strike - spotPrice) ? i : best), 0);
+    const baseChain = selectedUa ? visibleChain : visibleChain.filter((r) => r.underlying === underlyings[0]?.underlying);
+    const sorted = [...baseChain].sort((a, b) => a.strike - b.strike);
+    const refSpot = sorted.find((r) => r.spotPrice > 0)?.spotPrice || spotPrice;
+    if (!sorted.length || !(refSpot > 0)) return;
+    if (!selectedUa && sorted[0]?.underlying) setSelectedUa(sorted[0].underlying);
+    const atmIdx = sorted.reduce((best, r, i) => (Math.abs(r.strike - refSpot) < Math.abs(sorted[best].strike - refSpot) ? i : best), 0);
     const pick = (i: number) => sorted[Math.max(0, Math.min(sorted.length - 1, i))];
-    const premOf = (row: OptRowApi, side: 'call' | 'put') => {
+    const premOf = (row: OptRowApi, side: 'call' | 'put', dir: 'long' | 'short') => {
       const l = side === 'call' ? row.call : row.put;
-      return l ? (l.lastPrice > 0 ? l.lastPrice : l.closePrice > 0 ? l.closePrice : 100) : Math.max(50, Math.round(spotPrice * 0.05));
+      if (!l) return Math.max(50, Math.round(refSpot * 0.05));
+      if (priceSource === 'quote') return (dir === 'long' ? l.ask : l.bid) || l.lastPrice || l.closePrice || 100;
+      return l.lastPrice || l.closePrice || 100;
     };
     const mk = (kind: 'call' | 'put' | 'stock', direction: 'long' | 'short', row: OptRowApi, label: string): StrategyLeg => ({
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       kind, direction, qty: 1, strike: row.strike,
-      premium: kind === 'stock' ? spotPrice : premOf(row, kind),
+      premium: kind === 'stock' ? refSpot : premOf(row, kind, direction),
       ivPct: (kind === 'call' ? row.call?.iv : row.put?.iv) ?? 55,
       remainedDays: Math.max(row.remainedDays, 1), contractSize: row.contractSize || 1000, label,
     });
-    const atm = pick(atmIdx);
-    const up1 = pick(atmIdx + 1);
-    const up2 = pick(atmIdx + 2);
-    const dn1 = pick(atmIdx - 1);
-    const dn2 = pick(atmIdx - 2);
-    if (preset === 'covered_call') setStrategyLegs([mk('stock', 'long', atm, selectedUa || 'سهم پایه'), mk('call', 'short', up1, up1.call?.symbol ?? 'Call OTM')]);
-    if (preset === 'protective_put') setStrategyLegs([mk('stock', 'long', atm, selectedUa || 'سهم پایه'), mk('put', 'long', dn1, dn1.put?.symbol ?? 'Put OTM')]);
+    const atm = pick(atmIdx), up1 = pick(atmIdx + 1), up2 = pick(atmIdx + 2), dn1 = pick(atmIdx - 1), dn2 = pick(atmIdx - 2);
+    if (preset === 'covered_call') setStrategyLegs([mk('stock', 'long', atm, atm.underlying || 'سهم پایه'), mk('call', 'short', up1, up1.call?.symbol ?? 'Call OTM')]);
+    if (preset === 'protective_put') setStrategyLegs([mk('stock', 'long', atm, atm.underlying || 'سهم پایه'), mk('put', 'long', dn1, dn1.put?.symbol ?? 'Put OTM')]);
     if (preset === 'bull_call') setStrategyLegs([mk('call', 'long', atm, atm.call?.symbol ?? 'Call Long'), mk('call', 'short', up1, up1.call?.symbol ?? 'Call Short')]);
     if (preset === 'bear_put') setStrategyLegs([mk('put', 'long', atm, atm.put?.symbol ?? 'Put Long'), mk('put', 'short', dn1, dn1.put?.symbol ?? 'Put Short')]);
     if (preset === 'straddle') setStrategyLegs([mk('call', 'long', atm, atm.call?.symbol ?? 'Call ATM'), mk('put', 'long', atm, atm.put?.symbol ?? 'Put ATM')]);
@@ -49435,9 +52882,10 @@ const OptionsArenaView: React.FC<{ digitLocale: DigitLocale }> = ({ digitLocale 
   };
 
   const stratStats = useMemo(() => {
-    if (!strategyLegs.length || !(spotPrice > 0)) return null;
-    const sMin = Math.max(1, spotPrice * 0.5);
-    const sMax = spotPrice * 1.5;
+    const refSpot = spotPrice || strategyLegs.find((l) => l.kind === 'stock')?.premium || strategyLegs[0]?.strike || 0;
+    if (!strategyLegs.length || !(refSpot > 0)) return null;
+    const sMin = Math.max(1, refSpot * 0.5);
+    const sMax = refSpot * 1.5;
     const pts: Array<{ s: number; y: number }> = [];
     for (let i = 0; i <= 200; i++) {
       const s = sMin + ((sMax - sMin) * i) / 200;
@@ -49458,55 +52906,68 @@ const OptionsArenaView: React.FC<{ digitLocale: DigitLocale }> = ({ digitLocale 
         bes.push(Math.round((pts[i - 1].s + pts[i].s) / 2));
       }
     }
-    const netDelta = strategyLegs.reduce((a, l) => {
+    const r = rfPct / 100;
+    let netDelta = 0, netGamma = 0, netTheta = 0, netVega = 0, netCash = 0;
+    for (const l of strategyLegs) {
       const sg = l.direction === 'long' ? 1 : -1;
-      if (l.kind === 'stock') return a + sg * l.qty;
-      const T = Math.max(l.remainedDays, 1) / 365;
-      const sig = Math.max(l.ivPct, 10) / 100;
-      const d1 = (Math.log(spotPrice / l.strike) + (rfPct / 100 + 0.5 * sig * sig) * T) / (sig * Math.sqrt(T));
-      return a + sg * l.qty * (l.kind === 'call' ? optNormCdf(d1) : optNormCdf(d1) - 1);
-    }, 0);
-    return { maxP, minP, bes, netDelta };
-  }, [strategyLegs, spotPrice, rfPct]);
-
-  const screenerRows = useMemo(() => {
-    const out: Array<{ row: OptRowApi; leg: OptLegApi }> = [];
-    for (const r of visibleChain) {
-      for (const side of ['call', 'put'] as const) {
-        const leg = side === 'call' ? r.call : r.put;
-        if (!leg) continue;
-        if (scrSide !== 'all' && side !== scrSide) continue;
-        if (scrMoneyness !== 'all' && leg.moneyness !== scrMoneyness) continue;
-        if (leg.volume < scrMinVol) continue;
-        out.push({ row: r, leg });
+      netCash += -sg * l.premium * l.qty * l.contractSize;
+      if (l.kind === 'stock') {
+        netDelta += sg * l.qty;
+      } else {
+        const T = Math.max(l.remainedDays, 1) / 365;
+        const sig = Math.max(5, l.ivPct + ivShockPct) / 100;
+        const g = optBsGreeks(l.kind, refSpot, l.strike, T, r, sig);
+        netDelta += sg * l.qty * g.delta;
+        netGamma += sg * l.qty * g.gamma;
+        netTheta += sg * l.qty * g.thetaDaily * l.contractSize;
+        netVega += sg * l.qty * g.vega1Pct * l.contractSize;
       }
     }
-    return out.sort((a, b) => b.leg.volume - a.leg.volume);
-  }, [visibleChain, scrSide, scrMoneyness, scrMinVol]);
+    return { refSpot, maxP, minP, bes, netDelta, netGamma, netTheta, netVega, netCash };
+  }, [strategyLegs, spotPrice, rfPct, ivShockPct]);
+
+  const handleJumpUnderlying = (sym: string, tab: OptSubTab) => {
+    setSelectedUa(sym);
+    setSelectedExpiry('');
+    setSubTab(tab);
+  };
+  const handleInspectHistory = (insCode: string, symbol: string, uaInsCode: string, uaSymbol: string) => {
+    setHistoryTarget({ insCode, symbol, uaInsCode, uaSymbol });
+    setSubTab('history');
+  };
+  const handleLoadStrategy = (legs: StrategyLeg[]) => {
+    setStrategyLegs(legs);
+    const ua = legs.find((l) => l.kind === 'stock')?.label;
+    if (ua && underlyings.some((u) => u.underlying === ua)) setSelectedUa(ua);
+    setSubTab('strategy');
+  };
 
   return (
     <section dir="rtl" className="space-y-3 ot-view-enter">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-bold" style={{ color: 'var(--term-text)' }}>آپشن آرنا — اختیار معامله و استراتژی‌ساز</h2>
-          <p className="text-[11px] mt-0.5" style={{ color: 'var(--term-muted)' }}>زنجیره ۱۰۰٪ زنده TSETMC، یونانی‌های Black-Scholes، نوسان‌پذیری ضمنی (IV)، Max Pain و نمودار سود/زیان</p>
+          <h2 className="text-base font-bold" style={{ color: 'var(--term-text)' }}>آپشن آرنا — داشبورد، دیده‌بان، سوابق و استراتژی‌ساز</h2>
+          <p className="text-[11px] mt-0.5" style={{ color: 'var(--term-muted)' }}>
+            داده زنده TSETMC · محاسبات Black-Scholes، IV Smile، اسکنر آربیتراژ و ماتریس ریسک
+            {fetchedAt ? ` · آخرین دریافت: ${new Date(fetchedAt).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })}` : ''}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="fw-chips">
             <button type="button" aria-pressed={flow === '1'} onClick={() => setFlow('1')}>بورس تهران</button>
             <button type="button" aria-pressed={flow === '2'} onClick={() => setFlow('2')}>فرابورس</button>
           </div>
+          <div className="fw-chips">
+            <button type="button" aria-pressed={priceSource === 'quote'} onClick={() => setPriceSource('quote')} title="محاسبه با بهترین مظنه خرید و فروش">مظنه واقعی</button>
+            <button type="button" aria-pressed={priceSource === 'last'} onClick={() => setPriceSource('last')} title="محاسبه با آخرین قیمت معامله">آخرین معامله</button>
+          </div>
           <label className="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--term-muted)' }}>
-            <span>نرخ اخزا (%):</span>
-            <input
-              type="number"
-              min={5}
-              max={80}
-              step={0.5}
-              value={rfPct}
-              onChange={(e) => setRfPct(Math.max(5, Math.min(80, Number(e.target.value) || 30)))}
-              className="ot-input w-16 text-center font-numeric tabular-nums"
-            />
+            <span>اخزا%:</span>
+            <input type="number" min={5} max={80} step={0.5} value={rfPct} onChange={(e) => setRfPct(Math.max(5, Math.min(80, Number(e.target.value) || 30)))} className="ot-input w-14 text-center font-numeric tabular-nums" />
+          </label>
+          <label className="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--term-muted)' }}>
+            <span>کارمزد%:</span>
+            <input type="number" min={0} max={5} step={0.05} value={commissionPct} onChange={(e) => setCommissionPct(Math.max(0, Math.min(5, Number(e.target.value) || 0)))} className="ot-input w-14 text-center font-numeric tabular-nums" />
           </label>
           <button type="button" className="ot-btn" disabled={loading} onClick={() => void loadOptions(true)}>
             {loading ? 'در حال دریافت…' : 'تازه‌سازی زنده'}
@@ -49514,225 +52975,333 @@ const OptionsArenaView: React.FC<{ digitLocale: DigitLocale }> = ({ digitLocale 
         </div>
       </header>
 
-      <div className="ot-kpi-strip">
-        <div className="ot-kpi-cell">
-          <span className="ot-kpi-label">دارایی پایه / قیمت اسپات</span>
-          <div className="text-xs font-bold mt-0.5 flex items-center gap-2">
-            <select
-              value={selectedUa}
-              onChange={(e) => { setSelectedUa(e.target.value); setSelectedExpiry(''); }}
-              className="ot-input py-0.5 text-xs"
-            >
-              <option value="">همه نمادها</option>
-              {underlyings.map((u) => <option key={u.underlying} value={u.underlying}>{u.underlying} ({num(u.count)})</option>)}
-            </select>
-            <bdi dir="ltr" className="font-numeric tabular-nums" style={{ color: 'var(--term-accent)' }}>{spotPrice > 0 ? num(spotPrice, 0) : '—'}</bdi>
-          </div>
-        </div>
-        <div className="ot-kpi-cell">
-          <span className="ot-kpi-label">نقطه Max Pain</span>
-          <div className="text-xs font-numeric font-bold mt-0.5" style={{ color: '#f59e0b' }}><bdi dir="ltr">{summary?.maxPainStrike ? num(summary.maxPainStrike, 0) : '—'}</bdi></div>
-        </div>
-        <div className="ot-kpi-cell">
-          <span className="ot-kpi-label">نسبت Put/Call (موقعیت باز)</span>
-          <div className="text-xs font-numeric font-bold mt-0.5" style={{ color: 'var(--term-text)' }}><bdi dir="ltr">{summary?.putCallOiRatio ?? '—'}</bdi></div>
-        </div>
-        <div className="ot-kpi-cell">
-          <span className="ot-kpi-label">موقعیت باز خرید / فروش</span>
-          <div className="text-xs font-numeric font-bold mt-0.5 flex items-center gap-2">
-            <span style={{ color: 'var(--term-positive)' }}><bdi dir="ltr">{num(summary?.totalCallOi ?? 0)}</bdi></span>
-            <span style={{ color: 'var(--term-muted)' }}>/</span>
-            <span style={{ color: 'var(--term-negative)' }}><bdi dir="ltr">{num(summary?.totalPutOi ?? 0)}</bdi></span>
-          </div>
-        </div>
-      </div>
-
+      {/* Primary Sub-Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="fw-chips">
-          <button type="button" aria-pressed={subTab === 'chain'} onClick={() => setSubTab('chain')}>زنجیره اختیار ({num(visibleChain.length)})</button>
-          <button type="button" aria-pressed={subTab === 'screener'} onClick={() => setSubTab('screener')}>دیده‌بان و غربالگر</button>
-          <button type="button" aria-pressed={subTab === 'strategy'} onClick={() => setSubTab('strategy')}>استراتژی‌ساز ({num(strategyLegs.length)} موقعیت)</button>
+        <div className="fw-chips ot-map-filter-strip">
+          <button type="button" aria-pressed={subTab === 'dashboard'} onClick={() => setSubTab('dashboard')}>داشبورد بازار</button>
+          <button type="button" aria-pressed={subTab === 'watch'} onClick={() => setSubTab('watch')}>دیده‌بان پیشرفته</button>
+          <button type="button" aria-pressed={subTab === 'chain'} onClick={() => setSubTab('chain')}>زنجیره ({num(visibleChain.length)})</button>
+          <button type="button" aria-pressed={subTab === 'volatility'} onClick={() => setSubTab('volatility')}>تلاطم و هیت‌مپ</button>
+          <button type="button" aria-pressed={subTab === 'scanner'} onClick={() => setSubTab('scanner')}>اسکنر فرصت‌ها</button>
+          <button type="button" aria-pressed={subTab === 'strategy'} onClick={() => setSubTab('strategy')}>استراتژی‌ساز ({num(strategyLegs.length)})</button>
+          <button type="button" aria-pressed={subTab === 'history'} onClick={() => setSubTab('history')}>سوابق بازار</button>
         </div>
-        {expiries.length > 0 && (
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-            <button type="button" className="ot-btn text-[10.5px] py-0.5" style={!selectedExpiry ? { borderColor: 'var(--term-accent)', color: 'var(--term-accent)' } : undefined} onClick={() => setSelectedExpiry('')}>همه سررسیدها</button>
-            {expiries.slice(0, 6).map((ex) => (
-              <button key={ex} type="button" className="ot-btn text-[10.5px] py-0.5 font-numeric" style={selectedExpiry === ex ? { borderColor: 'var(--term-accent)', color: 'var(--term-accent)' } : undefined} onClick={() => setSelectedExpiry(ex)}>
-                <bdi dir="ltr">{ex}</bdi>
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <select
+            value={selectedUa}
+            onChange={(e) => { setSelectedUa(e.target.value); setSelectedExpiry(''); }}
+            className="ot-input py-1 text-xs"
+          >
+            <option value="">همه دارایی‌های پایه</option>
+            {underlyings.map((u) => <option key={u.underlying} value={u.underlying}>{u.underlying} ({num(u.count)})</option>)}
+          </select>
+          {spotPrice > 0 && (
+            <span className="text-xs font-numeric" style={{ color: 'var(--term-muted)' }}>
+              اسپات: <strong style={{ color: 'var(--term-accent)' }}>{num(spotPrice)}</strong>
+            </span>
+          )}
+          {selectedExpiry && (
+            <button type="button" className="ot-btn py-0.5 px-2 text-[11px]" onClick={() => setSelectedExpiry('')}>
+              سررسید {selectedExpiry} ✕
+            </button>
+          )}
+        </div>
       </div>
 
-      {error && <div className="p-2.5 text-xs rounded-[4px] border" style={{ borderColor: 'rgba(239,68,68,0.4)', backgroundColor: 'rgba(239,68,68,0.08)', color: '#fca5a5' }}>{error}</div>}
+      {/* Expiry Quick Chips when chain/watch/vol/scanner active */}
+      {subTab !== 'dashboard' && subTab !== 'history' && expiries.length > 0 && (
+        <div className="ot-map-filter-strip items-center">
+          <button type="button" className="ot-btn text-[10.5px] py-0.5 px-2" style={!selectedExpiry ? { borderColor: 'var(--term-accent)', color: 'var(--term-accent)' } : undefined} onClick={() => setSelectedExpiry('')}>همه سررسیدها</button>
+          {expiries.slice(0, 8).map((ex) => (
+            <button key={ex} type="button" className="ot-btn text-[10.5px] py-0.5 px-2 font-numeric" style={selectedExpiry === ex ? { borderColor: 'var(--term-accent)', color: 'var(--term-accent)' } : undefined} onClick={() => setSelectedExpiry(ex)}>
+              <bdi dir="ltr">{ex}</bdi>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {staleNote && (
+        <div className="p-2.5 text-xs rounded-[4px] border flex flex-wrap items-center justify-between gap-2" style={{ borderColor: 'rgba(245,158,11,0.45)', backgroundColor: 'rgba(245,158,11,0.1)', color: 'var(--term-text)' }}>
+          <span>{staleNote}</span>
+          <button type="button" className="ot-btn py-0.5 px-2 text-[11px]" onClick={() => void loadOptions(true)}>تلاش مجدد</button>
+        </div>
+      )}
+
+      {error && (
+        <div className="p-2.5 text-xs rounded-[4px] border flex flex-wrap items-center justify-between gap-2" style={{ borderColor: 'rgba(239,68,68,0.4)', backgroundColor: 'rgba(239,68,68,0.08)', color: 'var(--term-negative)' }}>
+          <span>{error}</span>
+          <button type="button" className="ot-btn py-0.5 px-2 text-[11px]" onClick={() => void loadOptions(true)}>تلاش مجدد</button>
+        </div>
+      )}
+
+      {subTab === 'dashboard' && (
+        <OptionsDashboardPanel
+          underlyings={underlyings}
+          marketStats={marketStats}
+          chain={chain}
+          loading={loading}
+          error={error}
+          onRetry={() => void loadOptions(true)}
+          isDark={isDark}
+          digitLocale={digitLocale}
+          onJumpUnderlying={handleJumpUnderlying}
+          onJumpExpiry={(ex) => { setSelectedExpiry(ex); setSubTab('watch'); }}
+        />
+      )}
+
+      {subTab === 'watch' && (
+        <OptionsWatchlistPanel
+          chain={chain}
+          selectedUa={selectedUa}
+          selectedExpiry={selectedExpiry}
+          priceSource={priceSource}
+          commissionPct={commissionPct}
+          digitLocale={digitLocale}
+          onAddLeg={addLegFromOpt}
+          onInspectHistory={handleInspectHistory}
+        />
+      )}
 
       {subTab === 'chain' && (
-        <div className="ot-panel p-0 overflow-hidden">
-          <div className="overflow-x-auto max-h-[580px]">
-            <table className="w-full text-center text-[11px] border-collapse">
-              <thead className="sticky top-0 z-10" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
-                <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
-                  <th colSpan={6} className="py-1.5 border-l text-emerald-400 font-bold" style={{ borderColor: 'var(--term-border)' }}>اختیار خرید (Call)</th>
-                  <th className="py-1.5 font-bold" style={{ color: 'var(--term-text)' }}>اعمال / سررسید</th>
-                  <th colSpan={6} className="py-1.5 border-r text-rose-400 font-bold" style={{ borderColor: 'var(--term-border)' }}>اختیار فروش (Put)</th>
-                </tr>
-                <tr className="border-b text-[10px]" style={{ borderColor: 'var(--term-border)' }}>
-                  <th className="py-1.5 px-1.5">+</th><th className="px-1.5">IV%</th><th className="px-1.5">Δ</th><th className="px-1.5">حجم</th><th className="px-1.5">OI</th><th className="px-1.5 border-l" style={{ borderColor: 'var(--term-border)' }}>آخرین</th>
-                  <th className="px-2">Strike</th>
-                  <th className="px-1.5 border-r" style={{ borderColor: 'var(--term-border)' }}>آخرین</th><th className="px-1.5">OI</th><th className="px-1.5">حجم</th><th className="px-1.5">Δ</th><th className="px-1.5">IV%</th><th className="px-1.5">+</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleChain.length === 0 ? (
-                  <tr><td colSpan={13} className="py-10 text-xs" style={{ color: 'var(--term-muted)' }}>{loading ? 'در حال دریافت زنجیره زنده…' : 'قراردادی موجود نیست.'}</td></tr>
-                ) : visibleChain.map((row) => {
-                  const callItm = row.call?.moneyness === 'ITM';
-                  const putItm = row.put?.moneyness === 'ITM';
-                  return (
-                    <tr key={row.key} className="border-b hover:bg-white/[0.03]" style={{ borderColor: 'var(--term-border)' }}>
-                      <td className="py-1 px-1" style={callItm ? { backgroundColor: 'rgba(16,185,129,0.08)' } : undefined}>
-                        {row.call && <button type="button" onClick={() => addLegFromOpt(row, 'call', 'long')} className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 font-bold">+</button>}
-                      </td>
-                      <td className="font-numeric tabular-nums" style={callItm ? { backgroundColor: 'rgba(16,185,129,0.08)' } : undefined}><bdi dir="ltr">{row.call?.iv ?? '—'}</bdi></td>
-                      <td className="font-numeric tabular-nums" style={callItm ? { backgroundColor: 'rgba(16,185,129,0.08)' } : undefined}><bdi dir="ltr">{row.call?.delta ?? '—'}</bdi></td>
-                      <td className="font-numeric tabular-nums" style={callItm ? { backgroundColor: 'rgba(16,185,129,0.08)' } : undefined}><bdi dir="ltr">{row.call ? num(row.call.volume) : '—'}</bdi></td>
-                      <td className="font-numeric tabular-nums" style={callItm ? { backgroundColor: 'rgba(16,185,129,0.08)' } : undefined}><bdi dir="ltr">{row.call ? num(row.call.openInterest) : '—'}</bdi></td>
-                      <td className="font-numeric tabular-nums font-bold border-l" style={{ borderColor: 'var(--term-border)', backgroundColor: callItm ? 'rgba(16,185,129,0.08)' : undefined, color: '#34d399' }}><bdi dir="ltr">{row.call ? num(row.call.lastPrice || row.call.closePrice) : '—'}</bdi></td>
-                      <td className="py-1 px-2 font-numeric tabular-nums font-bold" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-text)' }}>
-                        <div><bdi dir="ltr">{num(row.strike)}</bdi></div>
-                        <div className="text-[9.5px] font-normal" style={{ color: 'var(--term-muted)' }}>{row.remainedDays} روز</div>
-                      </td>
-                      <td className="font-numeric tabular-nums font-bold border-r" style={{ borderColor: 'var(--term-border)', backgroundColor: putItm ? 'rgba(239,68,68,0.08)' : undefined, color: '#fb7185' }}><bdi dir="ltr">{row.put ? num(row.put.lastPrice || row.put.closePrice) : '—'}</bdi></td>
-                      <td className="font-numeric tabular-nums" style={putItm ? { backgroundColor: 'rgba(239,68,68,0.08)' } : undefined}><bdi dir="ltr">{row.put ? num(row.put.openInterest) : '—'}</bdi></td>
-                      <td className="font-numeric tabular-nums" style={putItm ? { backgroundColor: 'rgba(239,68,68,0.08)' } : undefined}><bdi dir="ltr">{row.put ? num(row.put.volume) : '—'}</bdi></td>
-                      <td className="font-numeric tabular-nums" style={putItm ? { backgroundColor: 'rgba(239,68,68,0.08)' } : undefined}><bdi dir="ltr">{row.put?.delta ?? '—'}</bdi></td>
-                      <td className="font-numeric tabular-nums" style={putItm ? { backgroundColor: 'rgba(239,68,68,0.08)' } : undefined}><bdi dir="ltr">{row.put?.iv ?? '—'}</bdi></td>
-                      <td className="py-1 px-1" style={putItm ? { backgroundColor: 'rgba(239,68,68,0.08)' } : undefined}>
-                        {row.put && <button type="button" onClick={() => addLegFromOpt(row, 'put', 'long')} className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 font-bold">+</button>}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        <div className="space-y-3">
+          {scopedSummary && (
+            <div className="ot-kpi-strip">
+              <div className="ot-kpi-cell">
+                <span className="ot-kpi-label">نقطه Max Pain</span>
+                <div className="text-sm font-numeric font-bold mt-0.5" style={{ color: '#f59e0b' }}><bdi dir="ltr">{scopedSummary.maxPainStrike ? num(scopedSummary.maxPainStrike) : '—'}</bdi></div>
+              </div>
+              <div className="ot-kpi-cell">
+                <span className="ot-kpi-label">نسبت Put/Call (OI)</span>
+                <div className="text-sm font-numeric font-bold mt-0.5"><bdi dir="ltr">{scopedSummary.putCallOiRatio ?? '—'}</bdi></div>
+              </div>
+              <div className="ot-kpi-cell">
+                <span className="ot-kpi-label">نسبت Put/Call (حجم)</span>
+                <div className="text-sm font-numeric font-bold mt-0.5"><bdi dir="ltr">{scopedSummary.putCallVolumeRatio ?? '—'}</bdi></div>
+              </div>
+              <div className="ot-kpi-cell">
+                <span className="ot-kpi-label">OI خرید / فروش</span>
+                <div className="text-sm font-numeric font-bold mt-0.5 flex items-center gap-2">
+                  <span style={{ color: 'var(--term-positive)' }}><bdi dir="ltr">{num(scopedSummary.totalCallOi)}</bdi></span>
+                  <span style={{ color: 'var(--term-muted)' }}>/</span>
+                  <span style={{ color: 'var(--term-negative)' }}><bdi dir="ltr">{num(scopedSummary.totalPutOi)}</bdi></span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="ot-panel p-0 overflow-hidden">
+            <div className="overflow-x-auto max-h-[580px]">
+              <table className="w-full text-center text-[11px] border-collapse">
+                <thead className="sticky top-0 z-10" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                  <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                    <th colSpan={7} className="py-1.5 border-l font-bold" style={{ borderColor: 'var(--term-border)', color: 'var(--term-positive)' }}>اختیار خرید (Call)</th>
+                    <th className="py-1.5 font-bold" style={{ color: 'var(--term-text)' }}>اعمال / سررسید</th>
+                    <th colSpan={7} className="py-1.5 border-r font-bold" style={{ borderColor: 'var(--term-border)', color: 'var(--term-negative)' }}>اختیار فروش (Put)</th>
+                  </tr>
+                  <tr className="border-b text-[10px]" style={{ borderColor: 'var(--term-border)' }}>
+                    <th className="py-1.5 px-1">اقدام</th><th className="px-1.5">IV%</th><th className="px-1.5">Δ</th><th className="px-1.5">حجم</th><th className="px-1.5">OI</th><th className="px-1.5">Bid/Ask</th><th className="px-1.5 border-l" style={{ borderColor: 'var(--term-border)' }}>آخرین</th>
+                    <th className="px-2">Strike</th>
+                    <th className="px-1.5 border-r" style={{ borderColor: 'var(--term-border)' }}>آخرین</th><th className="px-1.5">Bid/Ask</th><th className="px-1.5">OI</th><th className="px-1.5">حجم</th><th className="px-1.5">Δ</th><th className="px-1.5">IV%</th><th className="px-1">اقدام</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleChain.length === 0 ? (
+                    <tr><td colSpan={15} className="py-10 text-xs" style={{ color: 'var(--term-muted)' }}>{loading ? 'در حال دریافت زنجیره زنده…' : 'قراردادی موجود نیست.'}</td></tr>
+                  ) : visibleChain.slice(0, 260).map((row) => {
+                    const callItm = row.call?.moneyness === 'ITM';
+                    const putItm = row.put?.moneyness === 'ITM';
+                    const cBg = callItm ? (isDark ? 'rgba(16,185,129,0.09)' : 'rgba(16,185,129,0.08)') : undefined;
+                    const pBg = putItm ? (isDark ? 'rgba(244,63,94,0.09)' : 'rgba(244,63,94,0.08)') : undefined;
+                    return (
+                      <tr key={row.key} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                        <td className="py-1 px-1 whitespace-nowrap" style={{ backgroundColor: cBg }}>
+                          {row.call && (
+                            <div className="inline-flex items-center gap-0.5">
+                              <button type="button" title="Long Call" onClick={() => addLegFromOpt(row, 'call', 'long')} className="ot-btn py-0 px-1 text-[10px]" style={{ color: 'var(--term-positive)' }}>+</button>
+                              <button type="button" title="Short Call" onClick={() => addLegFromOpt(row, 'call', 'short')} className="ot-btn py-0 px-1 text-[10px]" style={{ color: 'var(--term-negative)' }}>−</button>
+                              {row.call.insCode && <button type="button" title="تاریخچه" onClick={() => handleInspectHistory(row.call!.insCode, row.call!.symbol, row.uaInsCode, row.underlying)} className="ot-btn py-0 px-1 text-[10px]">ت</button>}
+                            </div>
+                          )}
+                        </td>
+                        <td className="font-numeric tabular-nums" style={{ backgroundColor: cBg }}><bdi dir="ltr">{row.call?.iv ?? '—'}</bdi></td>
+                        <td className="font-numeric tabular-nums" style={{ backgroundColor: cBg }}><bdi dir="ltr">{row.call?.delta ?? '—'}</bdi></td>
+                        <td className="font-numeric tabular-nums" style={{ backgroundColor: cBg }}><bdi dir="ltr">{row.call ? num(row.call.volume) : '—'}</bdi></td>
+                        <td className="font-numeric tabular-nums" style={{ backgroundColor: cBg }}><bdi dir="ltr">{row.call ? num(row.call.openInterest) : '—'}</bdi></td>
+                        <td className="font-numeric tabular-nums text-[10px] whitespace-nowrap" style={{ backgroundColor: cBg, color: 'var(--term-muted)' }}>
+                          {row.call ? <bdi dir="ltr">{row.call.bid ? num(row.call.bid) : '—'}/{row.call.ask ? num(row.call.ask) : '—'}</bdi> : '—'}
+                        </td>
+                        <td className="font-numeric tabular-nums font-bold border-l" style={{ borderColor: 'var(--term-border)', backgroundColor: cBg, color: 'var(--term-positive)' }}><bdi dir="ltr">{row.call ? num(row.call.lastPrice || row.call.closePrice) : '—'}</bdi></td>
+                        <td className="py-1 px-2 font-numeric tabular-nums font-bold whitespace-nowrap" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-text)' }}>
+                          <div><bdi dir="ltr">{num(row.strike)}</bdi></div>
+                          <div className="text-[9.5px] font-normal" style={{ color: 'var(--term-muted)' }}>{row.underlying} · {row.remainedDays}d</div>
+                        </td>
+                        <td className="font-numeric tabular-nums font-bold border-r" style={{ borderColor: 'var(--term-border)', backgroundColor: pBg, color: 'var(--term-negative)' }}><bdi dir="ltr">{row.put ? num(row.put.lastPrice || row.put.closePrice) : '—'}</bdi></td>
+                        <td className="font-numeric tabular-nums text-[10px] whitespace-nowrap" style={{ backgroundColor: pBg, color: 'var(--term-muted)' }}>
+                          {row.put ? <bdi dir="ltr">{row.put.bid ? num(row.put.bid) : '—'}/{row.put.ask ? num(row.put.ask) : '—'}</bdi> : '—'}
+                        </td>
+                        <td className="font-numeric tabular-nums" style={{ backgroundColor: pBg }}><bdi dir="ltr">{row.put ? num(row.put.openInterest) : '—'}</bdi></td>
+                        <td className="font-numeric tabular-nums" style={{ backgroundColor: pBg }}><bdi dir="ltr">{row.put ? num(row.put.volume) : '—'}</bdi></td>
+                        <td className="font-numeric tabular-nums" style={{ backgroundColor: pBg }}><bdi dir="ltr">{row.put?.delta ?? '—'}</bdi></td>
+                        <td className="font-numeric tabular-nums" style={{ backgroundColor: pBg }}><bdi dir="ltr">{row.put?.iv ?? '—'}</bdi></td>
+                        <td className="py-1 px-1 whitespace-nowrap" style={{ backgroundColor: pBg }}>
+                          {row.put && (
+                            <div className="inline-flex items-center gap-0.5">
+                              <button type="button" title="Long Put" onClick={() => addLegFromOpt(row, 'put', 'long')} className="ot-btn py-0 px-1 text-[10px]" style={{ color: 'var(--term-positive)' }}>+</button>
+                              <button type="button" title="Short Put" onClick={() => addLegFromOpt(row, 'put', 'short')} className="ot-btn py-0 px-1 text-[10px]" style={{ color: 'var(--term-negative)' }}>−</button>
+                              {row.put.insCode && <button type="button" title="تاریخچه" onClick={() => handleInspectHistory(row.put!.insCode, row.put!.symbol, row.uaInsCode, row.underlying)} className="ot-btn py-0 px-1 text-[10px]">ت</button>}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
-      {subTab === 'screener' && (
-        <div className="ot-panel space-y-2.5">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <select value={scrSide} onChange={(e) => setScrSide(e.target.value as 'all' | 'call' | 'put')} className="ot-input">
-              <option value="all">خرید و فروش</option><option value="call">فقط خرید (Call)</option><option value="put">فقط فروش (Put)</option>
-            </select>
-            <select value={scrMoneyness} onChange={(e) => setScrMoneyness(e.target.value as 'all' | 'ITM' | 'ATM' | 'OTM')} className="ot-input">
-              <option value="all">همه وضعیت‌ها</option><option value="ITM">ITM (در سود)</option><option value="ATM">ATM (سر‌به‌سر)</option><option value="OTM">OTM (در زیان)</option>
-            </select>
-            <label className="inline-flex items-center gap-1" style={{ color: 'var(--term-muted)' }}>
-              حداقل حجم:
-              <input type="number" min={0} step={100} value={scrMinVol} onChange={(e) => setScrMinVol(Math.max(0, Number(e.target.value) || 0))} className="ot-input w-24 font-numeric tabular-nums" />
-            </label>
-          </div>
-          <div className="overflow-x-auto max-h-[520px] border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
-            <table className="w-full text-right text-[11px] border-collapse">
-              <thead className="sticky top-0" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
-                <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
-                  <th className="py-2 px-2">نماد</th><th className="px-2">نوع</th><th className="px-2">اعمال</th><th className="px-2">وضعیت</th>
-                  <th className="px-2">آخرین</th><th className="px-2">اسپرد %</th><th className="px-2">IV%</th><th className="px-2">Δ</th><th className="px-2">Θ</th><th className="px-2">اهرم</th><th className="px-2">حجم</th>
-                </tr>
-              </thead>
-              <tbody>
-                {screenerRows.slice(0, 120).map(({ row, leg }) => (
-                  <tr key={`${row.key}-${leg.side}`} className="border-b hover:bg-white/[0.03]" style={{ borderColor: 'var(--term-border)' }}>
-                    <td className="py-1.5 px-2 font-bold" style={{ color: leg.side === 'call' ? '#34d399' : '#fb7185' }}>{leg.symbol}</td>
-                    <td className="px-2">{leg.side === 'call' ? 'خرید' : 'فروش'}</td>
-                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{num(row.strike)}</bdi></td>
-                    <td className="px-2">{leg.moneyness}</td>
-                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{num(leg.lastPrice || leg.closePrice)}</bdi></td>
-                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{leg.spreadPct ?? '—'}</bdi></td>
-                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{leg.iv ?? '—'}</bdi></td>
-                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{leg.delta ?? '—'}</bdi></td>
-                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{leg.theta ?? '—'}</bdi></td>
-                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{leg.leverage ? `${leg.leverage}×` : '—'}</bdi></td>
-                    <td className="px-2 font-numeric tabular-nums"><bdi dir="ltr">{num(leg.volume)}</bdi></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+      {subTab === 'volatility' && (
+        <OptionsVolatilityPanel
+          chain={chain}
+          selectedUa={selectedUa}
+          topUnderlying={underlyings[0]?.underlying ?? ''}
+          onSelectUa={(ua) => { setSelectedUa(ua); setSelectedExpiry(''); }}
+          onRetry={() => void loadOptions(true)}
+          selectedExpiry={selectedExpiry}
+          spotPrice={spotPrice}
+          isDark={isDark}
+          digitLocale={digitLocale}
+          onAddLeg={addLegFromOpt}
+        />
+      )}
+
+      {subTab === 'scanner' && (
+        <OptionsScannerPanel
+          chain={chain}
+          selectedUa={selectedUa}
+          selectedExpiry={selectedExpiry}
+          rfPct={rfPct}
+          priceSource={priceSource}
+          commissionPct={commissionPct}
+          digitLocale={digitLocale}
+          onLoadStrategy={handleLoadStrategy}
+        />
       )}
 
       {subTab === 'strategy' && (
         <div className="ot-panel space-y-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-semibold ml-1" style={{ color: 'var(--term-muted)' }}>الگوهای آماده:</span>
-            {([
-              ['covered_call', 'Covered Call'],
-              ['protective_put', 'Protective Put'],
-              ['bull_call', 'Bull Call Spread'],
-              ['bear_put', 'Bear Put Spread'],
-              ['straddle', 'Long Straddle'],
-              ['strangle', 'Long Strangle'],
-              ['iron_condor', 'Iron Condor'],
-            ] as const).map(([id, label]) => (
-              <button key={id} type="button" className="ot-btn text-[10.5px] py-1" onClick={() => applyPreset(id)}>{label}</button>
-            ))}
-            {strategyLegs.length > 0 && (
-              <button type="button" className="ot-btn text-[10.5px] py-1" style={{ color: '#fb7185' }} onClick={() => setStrategyLegs([])}>پاک‌سازی سبد</button>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold ml-1" style={{ color: 'var(--term-muted)' }}>الگوهای آماده:</span>
+              {([
+                ['covered_call', 'Covered Call'],
+                ['protective_put', 'Protective Put'],
+                ['bull_call', 'Bull Call Spread'],
+                ['bear_put', 'Bear Put Spread'],
+                ['straddle', 'Long Straddle'],
+                ['strangle', 'Long Strangle'],
+                ['iron_condor', 'Iron Condor'],
+              ] as const).map(([id, label]) => (
+                <button key={id} type="button" className="ot-btn text-[10.5px] py-1" onClick={() => applyPreset(id)}>{label}</button>
+              ))}
+              {strategyLegs.length > 0 && (
+                <button type="button" className="ot-btn text-[10.5px] py-1" style={{ color: 'var(--term-negative)' }} onClick={() => setStrategyLegs([])}>پاک‌سازی سبد</button>
+              )}
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs" style={{ color: 'var(--term-muted)' }}>
+              <span>شوک IV: <strong className="font-numeric" style={{ color: 'var(--term-accent)' }}>{ivShockPct >= 0 ? `+${ivShockPct}` : ivShockPct}%</strong></span>
+              <input type="range" min={-25} max={25} step={1} value={ivShockPct} onChange={(e) => setIvShockPct(Number(e.target.value))} className="w-28" />
+            </label>
           </div>
 
-          <StrategyPayoffCanvas legs={strategyLegs} spot={spotPrice} rfPct={rfPct} />
-          <div className="flex items-center gap-4 text-[10.5px]" style={{ color: 'var(--term-muted)' }}>
-            <span><span className="inline-block w-3 h-0.5 bg-emerald-500 ml-1 align-middle" />سود/زیان سررسید</span>
-            <span><span className="inline-block w-3 h-0.5 bg-sky-400 ml-1 align-middle" />منحنی T+0 (Black-Scholes)</span>
+          <StrategyPayoffCanvas legs={strategyLegs} spot={stratStats?.refSpot || spotPrice} rfPct={rfPct} ivShockPct={ivShockPct} isDark={isDark} />
+          <div className="flex flex-wrap items-center gap-4 text-[11px]" style={{ color: 'var(--term-muted)' }}>
+            <span><span className="inline-block w-3 h-0.5 ml-1 align-middle" style={{ backgroundColor: 'var(--term-positive)' }} />سود/زیان سررسید</span>
+            <span><span className="inline-block w-3 h-0.5 ml-1 align-middle" style={{ backgroundColor: 'var(--term-accent)' }} />منحنی T+0 (Black-Scholes)</span>
+            <span><span className="inline-block w-2 h-2 rounded-full ml-1 align-middle" style={{ backgroundColor: '#f59e0b' }} />نقطه سربه‌سر</span>
           </div>
 
           {stratStats && (
             <div className="ot-kpi-strip">
-              <div className="ot-kpi-cell"><span className="ot-kpi-label">بیشینه سود شبیه‌سازی</span><div className="text-xs font-numeric font-bold text-emerald-400"><bdi dir="ltr">{num(stratStats.maxP / 1e6, 2)} M</bdi></div></div>
-              <div className="ot-kpi-cell"><span className="ot-kpi-label">بیشینه زیان شبیه‌سازی</span><div className="text-xs font-numeric font-bold text-rose-400"><bdi dir="ltr">{num(stratStats.minP / 1e6, 2)} M</bdi></div></div>
-              <div className="ot-kpi-cell"><span className="ot-kpi-label">نقاط سربه‌سر</span><div className="text-xs font-numeric font-bold"><bdi dir="ltr">{stratStats.bes.length ? stratStats.bes.map((b) => num(b)).join(' / ') : '—'}</bdi></div></div>
-              <div className="ot-kpi-cell"><span className="ot-kpi-label">دلتای خالص سبد</span><div className="text-xs font-numeric font-bold" style={{ color: 'var(--term-accent)' }}><bdi dir="ltr">{stratStats.netDelta.toFixed(2)}</bdi></div></div>
+              <div className="ot-kpi-cell"><span className="ot-kpi-label">بیشینه سود / زیان (م.ت)</span><div className="text-xs font-numeric font-bold mt-0.5"><span style={{ color: 'var(--term-positive)' }}><bdi dir="ltr">{num(stratStats.maxP / 1e7, 2)}</bdi></span> / <span style={{ color: 'var(--term-negative)' }}><bdi dir="ltr">{num(stratStats.minP / 1e7, 2)}</bdi></span></div></div>
+              <div className="ot-kpi-cell"><span className="ot-kpi-label">نقاط سربه‌سر</span><div className="text-xs font-numeric font-bold mt-0.5"><bdi dir="ltr">{stratStats.bes.length ? stratStats.bes.map((b) => num(b)).join(' / ') : '—'}</bdi></div></div>
+              <div className="ot-kpi-cell"><span className="ot-kpi-label">جریان نقدی اولیه (م.ت)</span><div className="text-xs font-numeric font-bold mt-0.5" style={{ color: stratStats.netCash >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}><bdi dir="ltr">{stratStats.netCash >= 0 ? '+' : ''}{num(stratStats.netCash / 1e7, 2)}</bdi></div></div>
+              <div className="ot-kpi-cell"><span className="ot-kpi-label">یونانی‌های سبد (Δ · Γ · Θ · ν)</span><div className="text-xs font-numeric font-bold mt-0.5" style={{ color: 'var(--term-accent)' }}><bdi dir="ltr">{stratStats.netDelta.toFixed(2)} · {stratStats.netGamma.toFixed(4)} · {num(stratStats.netTheta / 1e4, 1)}ه · {num(stratStats.netVega / 1e4, 1)}ه</bdi></div></div>
             </div>
           )}
 
           {strategyLegs.length > 0 && (
-            <div className="overflow-x-auto border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
-              <table className="w-full text-right text-[11px] border-collapse">
-                <thead style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
-                  <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
-                    <th className="py-1.5 px-2">برچسب</th><th className="px-2">نوع</th><th className="px-2">جهت</th><th className="px-2">تعداد</th><th className="px-2">اعمال</th><th className="px-2">پرمیوم / قیمت</th><th className="px-2">IV%</th><th className="px-2">حذف</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {strategyLegs.map((l) => (
-                    <tr key={l.id} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
-                      <td className="py-1.5 px-2 font-bold">{l.label}</td>
-                      <td className="px-2">{l.kind === 'stock' ? 'سهم' : l.kind === 'call' ? 'Call' : 'Put'}</td>
-                      <td className="px-2">
-                        <button type="button" className="px-1.5 py-0.5 rounded text-[10px] border" style={{ borderColor: 'var(--term-border)', color: l.direction === 'long' ? '#34d399' : '#fb7185' }} onClick={() => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, direction: x.direction === 'long' ? 'short' : 'long' } : x)))}>
-                          {l.direction === 'long' ? 'خرید (Long)' : 'فروش (Short)'}
-                        </button>
-                      </td>
-                      <td className="px-2"><input type="number" min={1} max={1000} value={l.qty} onChange={(e) => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, qty: Math.max(1, Number(e.target.value) || 1) } : x)))} className="ot-input w-16 py-0.5 font-numeric tabular-nums" /></td>
-                      <td className="px-2"><input type="number" min={1} value={l.strike} disabled={l.kind === 'stock'} onChange={(e) => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, strike: Math.max(1, Number(e.target.value) || 1) } : x)))} className="ot-input w-24 py-0.5 font-numeric tabular-nums disabled:opacity-40" /></td>
-                      <td className="px-2"><input type="number" min={1} value={l.premium} onChange={(e) => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, premium: Math.max(1, Number(e.target.value) || 1) } : x)))} className="ot-input w-24 py-0.5 font-numeric tabular-nums" /></td>
-                      <td className="px-2"><input type="number" min={5} max={400} value={l.ivPct} disabled={l.kind === 'stock'} onChange={(e) => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, ivPct: Math.max(5, Math.min(400, Number(e.target.value) || 50)) } : x)))} className="ot-input w-16 py-0.5 font-numeric tabular-nums disabled:opacity-40" /></td>
-                      <td className="px-2"><button type="button" onClick={() => setStrategyLegs((prev) => prev.filter((x) => x.id !== l.id))} className="text-rose-400 hover:text-rose-300">✕</button></td>
+            <>
+              <div className="overflow-x-auto border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
+                <table className="w-full text-right text-[11px] border-collapse">
+                  <thead style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                    <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                      <th className="py-1.5 px-2">برچسب</th><th className="px-2">نوع</th><th className="px-2">جهت</th><th className="px-2">تعداد</th><th className="px-2">اعمال</th><th className="px-2">پرمیوم / قیمت</th><th className="px-2">IV%</th><th className="px-2">روز</th><th className="px-2">حذف</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {strategyLegs.map((l) => (
+                      <tr key={l.id} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                        <td className="py-1.5 px-2 font-bold">{l.label}</td>
+                        <td className="px-2">{l.kind === 'stock' ? 'سهم' : l.kind === 'call' ? 'Call' : 'Put'}</td>
+                        <td className="px-2">
+                          <button type="button" className="px-1.5 py-0.5 rounded-[3px] text-[10.5px] border" style={{ borderColor: 'var(--term-border)', color: l.direction === 'long' ? 'var(--term-positive)' : 'var(--term-negative)' }} onClick={() => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, direction: x.direction === 'long' ? 'short' : 'long' } : x)))}>
+                            {l.direction === 'long' ? 'خرید (Long)' : 'فروش (Short)'}
+                          </button>
+                        </td>
+                        <td className="px-2"><input type="number" min={1} max={1000} value={l.qty} onChange={(e) => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, qty: Math.max(1, Number(e.target.value) || 1) } : x)))} className="ot-input w-14 py-0.5 font-numeric tabular-nums" /></td>
+                        <td className="px-2"><input type="number" min={1} value={l.strike} disabled={l.kind === 'stock'} onChange={(e) => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, strike: Math.max(1, Number(e.target.value) || 1) } : x)))} className="ot-input w-20 py-0.5 font-numeric tabular-nums disabled:opacity-40" /></td>
+                        <td className="px-2"><input type="number" min={1} value={l.premium} onChange={(e) => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, premium: Math.max(1, Number(e.target.value) || 1) } : x)))} className="ot-input w-20 py-0.5 font-numeric tabular-nums" /></td>
+                        <td className="px-2"><input type="number" min={5} max={400} value={l.ivPct} disabled={l.kind === 'stock'} onChange={(e) => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, ivPct: Math.max(5, Math.min(400, Number(e.target.value) || 50)) } : x)))} className="ot-input w-14 py-0.5 font-numeric tabular-nums disabled:opacity-40" /></td>
+                        <td className="px-2"><input type="number" min={1} max={365} value={l.remainedDays} disabled={l.kind === 'stock'} onChange={(e) => setStrategyLegs((prev) => prev.map((x) => (x.id === l.id ? { ...x, remainedDays: Math.max(1, Number(e.target.value) || 1) } : x)))} className="ot-input w-14 py-0.5 font-numeric tabular-nums disabled:opacity-40" /></td>
+                        <td className="px-2"><button type="button" onClick={() => setStrategyLegs((prev) => prev.filter((x) => x.id !== l.id))} style={{ color: 'var(--term-negative)' }}>✕</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <OptionsRiskMatrix
+                legs={strategyLegs}
+                spot={stratStats?.refSpot || spotPrice}
+                rfPct={rfPct}
+                ivShockPct={ivShockPct}
+                isDark={isDark}
+                digitLocale={digitLocale}
+              />
+            </>
           )}
         </div>
+      )}
+
+      {subTab === 'history' && (
+        <OptionsHistoryPanel
+          snapshots={snapshots}
+          chain={chain}
+          hasLiveData={chain.length > 0}
+          onRetry={() => void loadOptions(true)}
+          isDark={isDark}
+          digitLocale={digitLocale}
+          initialContract={historyTarget}
+          onCaptureNow={() => {
+            if (chain.length > 0) {
+              persistSnapshot(buildSnapshotFromData(chain, marketStats, underlyings, flow));
+            } else {
+              setError('برای ثبت اسنپ‌شات ابتدا باید داده زنده بازار آپشن دریافت شود.');
+            }
+          }}
+          onClearSnapshots={() => {
+            setSnapshots([]);
+            optSaveSnapshots([]);
+          }}
+        />
       )}
     </section>
   );
 };
+
 
 const MarketCenter: React.FC<{
   stocks: StockProfile[]; activeSymbol: string; digitLocale: DigitLocale;
@@ -53929,6 +57498,1560 @@ const Models3DSensitivityView: React.FC<Models3DSensitivityViewProps> = ({
   );
 };
 
+// ============ Sector Rotation Map (SVG Bubbles + RTL Persian HTML Overlay + Quadrant Strip) ============
+interface SectorQuadItem {
+  sector: string;
+  x: number;
+  y: number;
+  z: number;
+  power: number | null;
+  count: number;
+}
+
+const SectorRotationMap: React.FC<{
+  data: SectorQuadItem[];
+  isDark: boolean;
+  digitLocale: DigitLocale;
+  onSelectSector: (sector: string) => void;
+}> = ({ data, isDark, digitLocale, onSelectSector }) => {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 560, h: 320 });
+  const [hovered, setHovered] = useState<SectorQuadItem | null>(null);
+  const num = (v: number | null | undefined, d = 0) => formatNumber(v ?? null, { decimals: d, locale: digitLocale });
+  const pct = (v: number) => `${v >= 0 ? '+' : ''}${num(v, 2)}%`;
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 120) {
+        setSize({ w: Math.round(rect.width), h: rect.width < 420 ? 280 : 320 });
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const pad = { top: 26, right: 20, bottom: 34, left: 48 };
+  const plotW = Math.max(80, size.w - pad.left - pad.right);
+  const plotH = Math.max(80, size.h - pad.top - pad.bottom);
+
+  const bounds = useMemo(() => {
+    if (!data.length) return { minX: -2, maxX: 2, minY: -100, maxY: 100, maxZ: 100 };
+    const absX = Math.max(1, ...data.map((d) => Math.abs(d.x))) * 1.18;
+    const absY = Math.max(10, ...data.map((d) => Math.abs(d.y))) * 1.18;
+    const maxZ = Math.max(10, ...data.map((d) => d.z));
+    return { minX: -absX, maxX: absX, minY: -absY, maxY: absY, maxZ };
+  }, [data]);
+
+  const toX = (x: number) => pad.left + ((x - bounds.minX) / (bounds.maxX - bounds.minX)) * plotW;
+  const toY = (y: number) => pad.top + plotH - ((y - bounds.minY) / (bounds.maxY - bounds.minY)) * plotH;
+  const zeroX = toX(0);
+  const zeroY = toY(0);
+
+  const placed = useMemo(() => {
+    const sorted = [...data].sort((a, b) => b.z - a.z);
+    const rects: Array<{ x: number; y: number; w: number; h: number }> = [];
+    const maxLabels = size.w < 420 ? 6 : 12;
+    let labeled = 0;
+    return sorted.map((d) => {
+      const cx = toX(d.x);
+      const cy = toY(d.y);
+      const r = 6 + Math.sqrt(d.z / bounds.maxZ) * (size.w < 420 ? 11 : 16);
+      const short = d.sector.length > 14 ? `${d.sector.slice(0, 13)}…` : d.sector;
+      const lw = Math.min(112, Math.max(46, short.length * 6.4));
+      const lh = 16;
+      const lx = Math.max(pad.left + 2, Math.min(size.w - pad.right - lw - 2, cx - lw / 2));
+      const ly = cy - r - lh - 2 >= pad.top + 2 ? cy - r - lh - 2 : cy + r + 2;
+      let showLabel = false;
+      if (labeled < maxLabels) {
+        const hit = rects.some((rc) => !(lx + lw + 2 < rc.x || lx > rc.x + rc.w + 2 || ly + lh + 1 < rc.y || ly > rc.y + rc.h + 1));
+        if (!hit && ly + lh <= size.h - pad.bottom) {
+          rects.push({ x: lx, y: ly, w: lw, h: lh });
+          showLabel = true;
+          labeled += 1;
+        }
+      }
+      const quadKey = d.x >= 0 && d.y >= 0 ? 'lead' : d.y >= 0 ? 'accum' : d.x >= 0 ? 'dist' : 'lag';
+      const color = quadKey === 'lead' ? '#10b981' : quadKey === 'accum' ? '#38bdf8' : quadKey === 'dist' ? '#f59e0b' : '#ef4444';
+      return { d, cx, cy, r, short, lx, ly, lw, showLabel, quadKey, color };
+    });
+  }, [data, size, bounds]);
+
+  const quadGroups = useMemo(() => ({
+    lead: { title: 'رهبران بازار', desc: 'بازده مثبت + ورود پول', color: '#10b981', items: data.filter((d) => d.x >= 0 && d.y >= 0).sort((a, b) => b.y - a.y) },
+    accum: { title: 'انباشت آرام', desc: 'بازده منفی + ورود پول', color: '#38bdf8', items: data.filter((d) => d.x < 0 && d.y >= 0).sort((a, b) => b.y - a.y) },
+    dist: { title: 'تخلیه در رشد', desc: 'بازده مثبت + خروج پول', color: '#f59e0b', items: data.filter((d) => d.x >= 0 && d.y < 0).sort((a, b) => a.y - b.y) },
+    lag: { title: 'فشار فروش', desc: 'بازده منفی + خروج پول', color: '#ef4444', items: data.filter((d) => d.x < 0 && d.y < 0).sort((a, b) => a.y - b.y) },
+  }), [data]);
+
+  return (
+    <div className="ot-panel min-w-0 space-y-2.5">
+      <div>
+        <h4 className="text-xs font-bold" style={{ color: 'var(--term-accent)' }}>نقشه چرخش صنایع (بازده وزنی در برابر ورود پول حقیقی)</h4>
+        <p className="text-[11px] mt-0.5" style={{ color: 'var(--term-muted)' }}>
+          اندازه هر دایره متناسب با ارزش معاملات است · کلیک روی دایره یا نام صنعت، همان صنعت را باز می‌کند.
+        </p>
+      </div>
+
+      {data.length === 0 ? (
+        <div className="text-xs py-14 text-center rounded-[4px] border" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}>
+          برای ترسیم نقشه چرخش صنایع، داده جریان پول حقیقی/حقوقی زنده TSETMC لازم است.
+        </div>
+      ) : (
+        <>
+          <div ref={wrapRef} dir="ltr" className="relative w-full overflow-hidden rounded-[4px] border" style={{ height: size.h, borderColor: 'var(--term-border)', backgroundColor: isDark ? 'rgba(15,23,42,0.45)' : 'rgba(248,250,252,0.9)' }}>
+            <svg width={size.w} height={size.h} className="block">
+              {/* 4 tinted quadrant backgrounds */}
+              <rect x={zeroX} y={pad.top} width={Math.max(0, pad.left + plotW - zeroX)} height={Math.max(0, zeroY - pad.top)} fill="rgba(16,185,129,0.08)" />
+              <rect x={pad.left} y={pad.top} width={Math.max(0, zeroX - pad.left)} height={Math.max(0, zeroY - pad.top)} fill="rgba(56,189,248,0.07)" />
+              <rect x={zeroX} y={zeroY} width={Math.max(0, pad.left + plotW - zeroX)} height={Math.max(0, pad.top + plotH - zeroY)} fill="rgba(245,158,11,0.07)" />
+              <rect x={pad.left} y={zeroY} width={Math.max(0, zeroX - pad.left)} height={Math.max(0, pad.top + plotH - zeroY)} fill="rgba(239,68,68,0.07)" />
+              {/* Axes */}
+              <line x1={zeroX} y1={pad.top} x2={zeroX} y2={pad.top + plotH} stroke={isDark ? 'rgba(148,163,184,0.45)' : 'rgba(71,85,105,0.4)'} strokeDasharray="4 3" />
+              <line x1={pad.left} y1={zeroY} x2={pad.left + plotW} y2={zeroY} stroke={isDark ? 'rgba(148,163,184,0.45)' : 'rgba(71,85,105,0.4)'} strokeDasharray="4 3" />
+              <rect x={pad.left} y={pad.top} width={plotW} height={plotH} fill="none" stroke={isDark ? 'rgba(148,163,184,0.18)' : 'rgba(15,23,42,0.12)'} />
+              {/* Tick labels */}
+              <text x={pad.left - 6} y={pad.top + 8} textAnchor="end" fill={isDark ? '#94a3b8' : '#475569'} fontSize="9.5">{Math.round(bounds.maxY)}</text>
+              <text x={pad.left - 6} y={zeroY + 3} textAnchor="end" fill={isDark ? '#94a3b8' : '#475569'} fontSize="9.5">0</text>
+              <text x={pad.left - 6} y={pad.top + plotH} textAnchor="end" fill={isDark ? '#94a3b8' : '#475569'} fontSize="9.5">{Math.round(bounds.minY)}</text>
+              <text x={pad.left + 2} y={size.h - 14} textAnchor="start" fill={isDark ? '#94a3b8' : '#475569'} fontSize="9.5">{bounds.minX.toFixed(1)}%</text>
+              <text x={zeroX} y={size.h - 14} textAnchor="middle" fill={isDark ? '#94a3b8' : '#475569'} fontSize="9.5">0%</text>
+              <text x={pad.left + plotW - 2} y={size.h - 14} textAnchor="end" fill={isDark ? '#94a3b8' : '#475569'} fontSize="9.5">+{bounds.maxX.toFixed(1)}%</text>
+              <text x={pad.left + plotW / 2} y={size.h - 3} textAnchor="middle" fill={isDark ? '#cbd5e1' : '#334155'} fontSize="9.5">بازده وزنی (%)</text>
+              <text x={11} y={pad.top + plotH / 2} textAnchor="middle" transform={`rotate(-90 11 ${pad.top + plotH / 2})`} fill={isDark ? '#cbd5e1' : '#334155'} fontSize="9.5">پول حقیقی (م.ت)</text>
+              {/* Sector bubbles */}
+              {placed.map((p) => {
+                const isHov = hovered?.sector === p.d.sector;
+                return (
+                  <circle
+                    key={p.d.sector}
+                    cx={p.cx}
+                    cy={p.cy}
+                    r={isHov ? p.r + 2 : p.r}
+                    fill={p.color}
+                    fillOpacity={isHov ? 0.96 : 0.72}
+                    stroke={isHov ? '#fff' : p.color}
+                    strokeWidth={isHov ? 2 : 1}
+                    style={{ cursor: 'pointer', transition: 'r 120ms ease, fill-opacity 120ms ease' }}
+                    onMouseEnter={() => setHovered(p.d)}
+                    onMouseLeave={() => setHovered((cur) => (cur?.sector === p.d.sector ? null : cur))}
+                    onClick={() => onSelectSector(p.d.sector)}
+                  />
+                );
+              })}
+            </svg>
+
+            {/* Quadrant Corner HTML Labels (crisp Persian RTL) */}
+            <div dir="rtl" className="pointer-events-none absolute text-[10px] font-bold" style={{ top: 6, right: pad.right + 4, color: '#10b981' }}>رهبران بازار ↗</div>
+            <div dir="rtl" className="pointer-events-none absolute text-[10px] font-bold" style={{ top: 6, left: pad.left + 6, color: '#38bdf8' }}>↖ انباشت آرام</div>
+            <div dir="rtl" className="pointer-events-none absolute text-[10px] font-bold" style={{ bottom: pad.bottom + 4, right: pad.right + 4, color: '#f59e0b' }}>تخلیه در رشد ↘</div>
+            <div dir="rtl" className="pointer-events-none absolute text-[10px] font-bold" style={{ bottom: pad.bottom + 4, left: pad.left + 6, color: '#ef4444' }}>↙ فشار فروش</div>
+
+            {/* Collision-free Persian HTML sector labels */}
+            {placed.filter((p) => p.showLabel || hovered?.sector === p.d.sector).map((p) => (
+              <button
+                key={`lbl-${p.d.sector}`}
+                type="button"
+                dir="rtl"
+                onClick={() => onSelectSector(p.d.sector)}
+                onMouseEnter={() => setHovered(p.d)}
+                onMouseLeave={() => setHovered((cur) => (cur?.sector === p.d.sector ? null : cur))}
+                className="absolute text-[9.5px] font-semibold px-1 rounded-[2px] whitespace-nowrap overflow-hidden text-ellipsis cursor-pointer"
+                style={{
+                  left: p.lx,
+                  top: p.ly,
+                  maxWidth: 120,
+                  lineHeight: '14px',
+                  color: isDark ? '#f8fafc' : '#0f172a',
+                  backgroundColor: isDark ? 'rgba(15,23,42,0.78)' : 'rgba(255,255,255,0.88)',
+                  border: `1px solid ${hovered?.sector === p.d.sector ? p.color : 'transparent'}`,
+                }}
+              >
+                {p.short}
+              </button>
+            ))}
+
+            {/* Hover Tooltip */}
+            {hovered && (
+              <div
+                dir="rtl"
+                className="pointer-events-none absolute z-20 p-2 rounded-[4px] border text-[11px] space-y-0.5 shadow-lg"
+                style={{
+                  top: 26,
+                  left: hovered.x >= 0 ? 10 : undefined,
+                  right: hovered.x < 0 ? 10 : undefined,
+                  backgroundColor: isDark ? 'rgba(15,23,42,0.96)' : 'rgba(255,255,255,0.97)',
+                  borderColor: 'var(--term-border-strong)',
+                  color: 'var(--term-text)',
+                  minWidth: 168,
+                }}
+              >
+                <div className="font-bold" style={{ color: 'var(--term-accent)' }}>{hovered.sector} ({num(hovered.count)} نماد)</div>
+                <div className="flex justify-between gap-3"><span style={{ color: 'var(--term-muted)' }}>بازده وزنی:</span><strong className="font-numeric tabular-nums">{pct(hovered.x)}</strong></div>
+                <div className="flex justify-between gap-3"><span style={{ color: 'var(--term-muted)' }}>خالص پول حقیقی:</span><strong className="font-numeric tabular-nums">{hovered.y >= 0 ? '+' : ''}{num(hovered.y, 1)} م.ت</strong></div>
+                <div className="flex justify-between gap-3"><span style={{ color: 'var(--term-muted)' }}>ارزش معاملات:</span><strong className="font-numeric tabular-nums">{num(hovered.z, 0)} م.ت</strong></div>
+                {hovered.power !== null && <div className="flex justify-between gap-3"><span style={{ color: 'var(--term-muted)' }}>قدرت خریدار:</span><strong className="font-numeric tabular-nums">{num(hovered.power, 2)}×</strong></div>}
+              </div>
+            )}
+          </div>
+
+          {/* 4-Quadrant Interactive Sector Breakdown Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-0.5">
+            {([quadGroups.lead, quadGroups.accum, quadGroups.dist, quadGroups.lag] as const).map((q) => (
+              <div key={q.title} className="rounded-[4px] border p-2 space-y-1" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                <div className="flex items-center justify-between gap-1 text-[10.5px]">
+                  <span className="font-bold" style={{ color: q.color }}>{q.title}</span>
+                  <span className="font-numeric" style={{ color: 'var(--term-muted)' }}>{num(q.items.length)}</span>
+                </div>
+                <div className="text-[9.5px]" style={{ color: 'var(--term-muted)' }}>{q.desc}</div>
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {q.items.length === 0 ? (
+                    <span className="text-[10px]" style={{ color: 'var(--term-muted)' }}>—</span>
+                  ) : q.items.slice(0, 5).map((item) => (
+                    <button
+                      key={item.sector}
+                      type="button"
+                      onClick={() => onSelectSector(item.sector)}
+                      className="text-[10px] px-1.5 py-0.5 rounded-[3px] border cursor-pointer truncate max-w-full"
+                      style={{ borderColor: 'var(--term-border)', color: 'var(--term-text)', backgroundColor: 'var(--term-panel)' }}
+                      title={`${item.sector}: بازده ${pct(item.x)} · پول حقیقی ${item.y >= 0 ? '+' : ''}${num(item.y, 1)} م.ت`}
+                    >
+                      {item.sector}
+                    </button>
+                  ))}
+                  {q.items.length > 5 && (
+                    <span className="text-[9.5px] px-1 self-center" style={{ color: 'var(--term-muted)' }}>+{num(q.items.length - 5)} دیگر</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
+// ============ RTL-Native Sector Horizontal Diverging Bars ============
+type SectorBarMetricKey = 'netMoney' | 'changePct' | 'eqChangePct' | 'power' | 'turnoverPct';
+const SectorDivergingBars: React.FC<{
+  title: string;
+  unit: string;
+  metric: SectorBarMetricKey;
+  onChangeMetric: (m: SectorBarMetricKey) => void;
+  data: Array<{ sector: string; v: number }>;
+  baseline: number;
+  isDark: boolean;
+  digitLocale: DigitLocale;
+  onSelectSector: (sector: string) => void;
+}> = ({ title, unit, metric, onChangeMetric, data, baseline, isDark, digitLocale, onSelectSector }) => {
+  const num = (v: number | null | undefined, d = 0) => formatNumber(v ?? null, { decimals: d, locale: digitLocale });
+  const maxAbs = useMemo(() => {
+    const diffs = data.map((d) => Math.abs(d.v - baseline));
+    return Math.max(0.01, ...diffs);
+  }, [data, baseline]);
+
+  return (
+    <div className="ot-panel min-w-0 space-y-2.5 flex flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-xs font-bold" style={{ color: 'var(--term-accent)' }}>{title}</h4>
+        <div className="fw-chips">
+          {([
+            ['netMoney', 'پول حقیقی'],
+            ['changePct', 'وزنی'],
+            ['eqChangePct', 'هم‌وزن'],
+            ['power', 'قدرت خریدار'],
+            ['turnoverPct', 'گردش'],
+          ] as const).map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={metric === id} onClick={() => onChangeMetric(id)}>{label}</button>
+          ))}
+        </div>
+      </div>
+
+      {data.length === 0 ? (
+        <div className="text-xs py-14 text-center rounded-[4px] border" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}>
+          داده‌ای برای این شاخص موجود نیست.
+        </div>
+      ) : (
+        <div className="space-y-1.5 overflow-y-auto max-h-[430px] pl-1">
+          {data.map((d) => {
+            const delta = d.v - baseline;
+            const good = delta >= 0;
+            const pctWidth = Math.min(50, (Math.abs(delta) / maxAbs) * 48);
+            const barColor = good ? '#10b981' : '#ef4444';
+            return (
+              <button
+                key={d.sector}
+                type="button"
+                onClick={() => onSelectSector(d.sector)}
+                className="w-full grid grid-cols-[minmax(96px,36%)_1fr_auto] sm:grid-cols-[minmax(130px,38%)_1fr_76px] items-center gap-2 px-1.5 py-1 rounded-[3px] text-right cursor-pointer transition-colors"
+                style={{ backgroundColor: 'transparent' }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--term-elevated)'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+              >
+                <span className="text-[11px] font-medium truncate" style={{ color: 'var(--term-text)' }} title={d.sector}>
+                  {d.sector}
+                </span>
+                <div className="relative h-4 rounded-[2px] overflow-hidden" style={{ backgroundColor: isDark ? 'rgba(148,163,184,0.1)' : 'rgba(15,23,42,0.06)' }}>
+                  {/* Center baseline */}
+                  <div className="absolute top-0 bottom-0 w-px" style={{ left: '50%', backgroundColor: isDark ? 'rgba(148,163,184,0.4)' : 'rgba(71,85,105,0.35)' }} />
+                  <div
+                    className="absolute top-0.5 bottom-0.5 rounded-[2px]"
+                    style={{
+                      backgroundColor: barColor,
+                      left: good ? '50%' : `${50 - pctWidth}%`,
+                      width: `${Math.max(1.5, pctWidth)}%`,
+                      opacity: 0.88,
+                    }}
+                  />
+                </div>
+                <span className="text-[11px] font-numeric tabular-nums font-semibold text-left whitespace-nowrap" style={{ color: good ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                  <bdi dir="ltr">{metric === 'netMoney' || metric === 'changePct' || metric === 'eqChangePct' ? (d.v >= 0 ? '+' : '') : ''}{num(d.v, 2)}{unit}</bdi>
+                </span>
+              </button>
+            );
+          })}
+          <div className="flex items-center justify-between pt-1.5 border-t text-[10px]" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}>
+            <span>خط مبنا: <bdi dir="ltr">{baseline}{unit}</bdi></span>
+            <span>کلیک روی هر صنعت برای نمایش نمادهای آن</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ============ Settings-Only Debug Console Modal (Pro Diagnostics) ============
+interface DebugConsoleResp {
+  ok: boolean;
+  serverTime?: string;
+  uptimeSec?: number;
+  cacheSize?: number;
+  logs?: Array<{
+    id: string;
+    ts: string;
+    source: 'server';
+    level: DebugLevel;
+    category: string;
+    target: string;
+    status?: number | string;
+    latencyMs?: number;
+    detail: string;
+  }>;
+  circuits?: Array<{
+    key: string;
+    host: string;
+    group: string;
+    state: string;
+    successes: number;
+    failures: number;
+    consecutiveFails: number;
+    avgLatencyMs: number;
+    cooldownRemainingSec: number;
+    lastError?: string;
+    lastAttemptAt?: string;
+  }>;
+}
+
+interface DebugProbeCheck {
+  host: string;
+  label?: string;
+  category?: string;
+  reachable: boolean;
+  latencyMs: number;
+  reason?: string;
+  circuitState?: string;
+}
+
+/**
+ * Sandbox/iframe-safe clipboard copy: tries Clipboard API first, then offscreen textarea + execCommand('copy').
+ */
+async function copyTextSafe(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback for sandboxed iframes
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function downloadTextFile(filename: string, content: string, mimeType = 'application/json;charset=utf-8'): boolean {
+  try {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildCurlFromEntry(entry: DebugEntry): string {
+  const method = (entry.method || 'GET').toUpperCase();
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const url = entry.target.startsWith('http://') || entry.target.startsWith('https://')
+    ? entry.target
+    : entry.target.startsWith('/')
+      ? `${origin}${entry.target}`
+      : `${origin}/api/${entry.target}`;
+  const parts = [`curl -i -X ${method} "${url.replace(/"/g, '\\"')}"`];
+  if (entry.requestBodyPreview && method !== 'GET' && method !== 'HEAD') {
+    parts.push(`-H "Content-Type: application/json"`);
+    parts.push(`-d '${entry.requestBodyPreview.replace(/'/g, "'\\''")}'`);
+  }
+  return parts.join(' \\\n  ');
+}
+
+function prettyJsonIfPossible(raw: string | undefined): string {
+  if (!raw) return '';
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
+function formatDurationShort(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0s';
+  if (sec < 60) return `${Math.round(sec)}s`;
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  if (m < 60) return `${m}m ${s}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${m % 60}m`;
+}
+
+function formatDebugLogsAsText(logs: DebugEntry[]): string {
+  return logs
+    .map((e) => {
+      const code = e.status !== undefined && e.status !== '' ? ` [${e.status}]` : '';
+      const lat = e.latencyMs !== undefined && e.latencyMs > 0 ? ` (${e.latencyMs}ms)` : '';
+      return `${e.ts} | ${e.source.toUpperCase()} | ${e.level.toUpperCase()} | ${e.category}${code}${lat} | ${e.target} :: ${e.detail}`;
+    })
+    .join('\n');
+}
+
+const DebugConsoleModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const [tab, setTab] = useState<'logs' | 'apis' | 'telemetry' | 'export' | 'detail'>('logs');
+  const [clientEntries, setClientEntries] = useState<DebugEntry[]>(() => getClientDebugLogs());
+  const [serverData, setServerData] = useState<DebugConsoleResp | null>(null);
+  const [telemetry, setTelemetry] = useState<ChartTelemetrySnapshot | null>(null);
+  const [probeChecks, setProbeChecks] = useState<DebugProbeCheck[]>([]);
+  const [probeCheckedAt, setProbeCheckedAt] = useState<string | null>(null);
+  const [probeBusy, setProbeBusy] = useState(false);
+
+  const [paused, setPaused] = useState(false);
+  const [refreshSec, setRefreshSec] = useState<number>(4);
+  const [expanded, setExpanded] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const [searchQ, setSearchQ] = useState('');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'client' | 'server'>('all');
+  const [levelFilter, setLevelFilter] = useState<'all' | DebugLevel>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | '2xx' | '4xx' | '5xx' | 'other'>('all');
+  const [sortMode, setSortMode] = useState<'newest' | 'oldest' | 'slowest'>('newest');
+
+  const [selectedEntry, setSelectedEntry] = useState<DebugEntry | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const [confirmClear, setConfirmClear] = useState<'client' | 'server' | 'all' | null>(null);
+  const [lastFetchedAt, setLastFetchedAt] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const pausedSnapshotRef = useRef<DebugEntry[] | null>(null);
+
+  const showToast = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
+    setToastMsg({ tone, text });
+    window.setTimeout(() => {
+      setToastMsg((prev) => (prev?.text === text ? null : prev));
+    }, 2400);
+  }, []);
+
+  const handleCopyText = useCallback(async (text: string, label: string, key?: string) => {
+    if (!text) {
+      showToast('محتوایی برای کپی وجود ندارد', 'err');
+      return;
+    }
+    const ok = await copyTextSafe(text);
+    if (ok) {
+      if (key) {
+        setCopiedKey(key);
+        window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
+      }
+      showToast(`کپی شد: ${label}`, 'ok');
+    } else {
+      showToast('دسترسی به کلیپ‌بورد مسدود است؛ از دکمه دانلود استفاده کنید', 'err');
+    }
+  }, [showToast]);
+
+  const fetchServerLogs = useCallback(async () => {
+    setBusy(true);
+    try {
+      const r = await fetch('/api/debug/logs');
+      if (r.ok) {
+        const j = (await r.json()) as DebugConsoleResp;
+        setServerData(j);
+        setLastFetchedAt(new Date().toISOString());
+      }
+    } catch {
+      // Keep last known server state visible
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const runLiveProbe = useCallback(async () => {
+    setProbeBusy(true);
+    try {
+      const r = await fetch('/api/market/probe');
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = (await r.json()) as { checkedAt?: string; checks?: DebugProbeCheck[] };
+      setProbeChecks(Array.isArray(j.checks) ? j.checks : []);
+      setProbeCheckedAt(j.checkedAt ?? new Date().toISOString());
+      const okCount = (j.checks ?? []).filter((c) => c.reachable).length;
+      showToast(`تست زنده انجام شد (${okCount}/${(j.checks ?? []).length} در دسترس)`, okCount > 0 ? 'ok' : 'err');
+      void fetchServerLogs();
+    } catch (err) {
+      showToast(`خطا در تست زنده: ${err instanceof Error ? err.message : 'ناموفق'}`, 'err');
+    } finally {
+      setProbeBusy(false);
+    }
+  }, [fetchServerLogs, showToast]);
+
+  useEffect(() => {
+    const unsubLogs = subscribeClientDebug((entries) => {
+      if (!paused) setClientEntries(entries);
+    });
+    const unsubTel = subscribeChartTelemetry(setTelemetry);
+    void fetchServerLogs();
+    return () => {
+      unsubLogs();
+      unsubTel();
+    };
+  }, [fetchServerLogs, paused]);
+
+  useEffect(() => {
+    if (paused || refreshSec <= 0) return;
+    const id = window.setInterval(() => {
+      void fetchServerLogs();
+    }, refreshSec * 1000);
+    return () => window.clearInterval(id);
+  }, [paused, refreshSec, fetchServerLogs]);
+
+  const togglePause = () => {
+    setPaused((prev) => {
+      const next = !prev;
+      if (next) {
+        pausedSnapshotRef.current = mergedLogs;
+        showToast('دریافت زنده متوقف شد (Paused)', 'ok');
+      } else {
+        pausedSnapshotRef.current = null;
+        setClientEntries(getClientDebugLogs());
+        void fetchServerLogs();
+        showToast('دریافت زنده از سر گرفته شد', 'ok');
+      }
+      return next;
+    });
+  };
+
+  const mergedLogs = useMemo<DebugEntry[]>(() => {
+    if (paused && pausedSnapshotRef.current) return pausedSnapshotRef.current;
+    const srv: DebugEntry[] = (serverData?.logs ?? []).map((s) => ({
+      id: s.id,
+      ts: s.ts,
+      source: 'server',
+      level: s.level,
+      category: s.category,
+      target: s.target,
+      status: s.status,
+      latencyMs: s.latencyMs,
+      detail: s.detail,
+    }));
+    return [...clientEntries, ...srv].sort((a, b) => b.ts.localeCompare(a.ts));
+  }, [clientEntries, serverData, paused]);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of mergedLogs) if (e.category) set.add(e.category);
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [mergedLogs]);
+
+  const filteredLogs = useMemo(() => {
+    const q = searchQ.trim().toLowerCase();
+    const list = mergedLogs.filter((e) => {
+      if (sourceFilter !== 'all' && e.source !== sourceFilter) return false;
+      if (levelFilter !== 'all' && e.level !== levelFilter) return false;
+      if (categoryFilter !== 'all' && e.category !== categoryFilter) return false;
+      if (statusFilter !== 'all') {
+        const num = typeof e.status === 'number' ? e.status : Number(e.status);
+        const isValid = Number.isFinite(num) && num >= 100 && num < 600;
+        if (statusFilter === '2xx' && !(isValid && num >= 200 && num < 300)) return false;
+        if (statusFilter === '4xx' && !(isValid && num >= 400 && num < 500)) return false;
+        if (statusFilter === '5xx' && !(isValid && num >= 500 && num < 600)) return false;
+        if (statusFilter === 'other' && isValid && ((num >= 200 && num < 300) || (num >= 400 && num < 500) || (num >= 500 && num < 600))) return false;
+      }
+      if (q) {
+        const hay = `${e.category} ${e.target} ${e.detail} ${e.status ?? ''} ${e.method ?? ''} ${e.source}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    if (sortMode === 'oldest') return [...list].sort((a, b) => a.ts.localeCompare(b.ts));
+    if (sortMode === 'slowest') return [...list].sort((a, b) => (b.latencyMs ?? -1) - (a.latencyMs ?? -1));
+    return list;
+  }, [mergedLogs, sourceFilter, levelFilter, categoryFilter, statusFilter, searchQ, sortMode]);
+
+  const stats = useMemo(() => {
+    const err = mergedLogs.filter((e) => e.level === 'error').length;
+    const warn = mergedLogs.filter((e) => e.level === 'warn').length;
+    const ok = mergedLogs.filter((e) => e.level === 'ok').length;
+    const timed = mergedLogs.filter((e) => typeof e.latencyMs === 'number' && e.latencyMs > 0);
+    const avgLatency = timed.length > 0 ? Math.round(timed.reduce((s, e) => s + (e.latencyMs ?? 0), 0) / timed.length) : 0;
+    const denom = ok + err;
+    const successRate = denom > 0 ? Math.round((ok / denom) * 100) : 100;
+    const srvCount = mergedLogs.filter((e) => e.source === 'server').length;
+    const cliCount = mergedLogs.length - srvCount;
+    return { err, warn, ok, avgLatency, successRate, srvCount, cliCount };
+  }, [mergedLogs]);
+
+  const selectedIndex = useMemo(
+    () => (selectedEntry ? filteredLogs.findIndex((e) => e.id === selectedEntry.id) : -1),
+    [filteredLogs, selectedEntry],
+  );
+
+  // Keyboard shortcuts: Esc close, / or Ctrl+K focus search, Arrow keys navigate in detail
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (confirmClear) {
+          setConfirmClear(null);
+          return;
+        }
+        onClose();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setTab('logs');
+        window.setTimeout(() => searchInputRef.current?.focus(), 0);
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === '/') {
+        e.preventDefault();
+        setTab('logs');
+        window.setTimeout(() => searchInputRef.current?.focus(), 0);
+      } else if (tab === 'detail' && selectedIndex >= 0) {
+        if (e.key === 'ArrowDown' && selectedIndex + 1 < filteredLogs.length) {
+          e.preventDefault();
+          setSelectedEntry(filteredLogs[selectedIndex + 1]);
+        } else if (e.key === 'ArrowUp' && selectedIndex - 1 >= 0) {
+          e.preventDefault();
+          setSelectedEntry(filteredLogs[selectedIndex - 1]);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, confirmClear, tab, selectedIndex, filteredLogs]);
+
+  const buildSystemSnapshot = useCallback(() => ({
+    exportedAt: new Date().toISOString(),
+    app: {
+      url: typeof window !== 'undefined' ? window.location.href : '',
+      theme: typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') ? 'dark' : 'light' : 'unknown',
+      viewport: typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : 'unknown',
+      dpr: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+      online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+    },
+    stats,
+    server: {
+      serverTime: serverData?.serverTime,
+      uptimeSec: serverData?.uptimeSec ?? 0,
+      cacheSize: serverData?.cacheSize ?? 0,
+      circuits: serverData?.circuits ?? [],
+    },
+    probe: {
+      checkedAt: probeCheckedAt,
+      checks: probeChecks,
+    },
+    telemetry,
+    filteredLogsCount: filteredLogs.length,
+    logs: filteredLogs.slice(0, 250),
+  }), [stats, serverData, probeCheckedAt, probeChecks, telemetry, filteredLogs]);
+
+  const executeClear = async (scope: 'client' | 'server' | 'all') => {
+    setConfirmClear(null);
+    if (scope === 'client' || scope === 'all') {
+      clearClientDebugLogs();
+      setClientEntries([]);
+    }
+    if (scope === 'server' || scope === 'all') {
+      await fetch('/api/debug/logs', { method: 'DELETE' }).catch(() => null);
+    }
+    pausedSnapshotRef.current = null;
+    if (scope === 'all') setSelectedEntry(null);
+    await fetchServerLogs();
+    showToast(scope === 'client' ? 'لاگ‌های کلاینت پاک شد' : scope === 'server' ? 'لاگ‌های سرور پاک شد' : 'تمام لاگ‌ها پاک شد', 'ok');
+  };
+
+  const resetFilters = () => {
+    setSearchQ('');
+    setSourceFilter('all');
+    setLevelFilter('all');
+    setCategoryFilter('all');
+    setStatusFilter('all');
+    setSortMode('newest');
+  };
+
+  const hasActiveFilters =
+    Boolean(searchQ.trim()) || sourceFilter !== 'all' || levelFilter !== 'all' || categoryFilter !== 'all' || statusFilter !== 'all' || sortMode !== 'newest';
+
+  const levelColor = (lvl: DebugLevel) =>
+    lvl === 'error' ? 'var(--term-negative)'
+      : lvl === 'warn' ? '#f59e0b'
+        : lvl === 'ok' ? 'var(--term-positive)'
+          : 'var(--term-accent)';
+
+  const levelLabelFa = (lvl: DebugLevel) =>
+    lvl === 'error' ? 'خطا' : lvl === 'warn' ? 'هشدار' : lvl === 'ok' ? 'موفق' : 'اطلاعات';
+
+  const statusTone = (status?: number | string) => {
+    const n = typeof status === 'number' ? status : Number(status);
+    if (!Number.isFinite(n) || n < 100) return 'var(--term-muted)';
+    if (n >= 200 && n < 300) return 'var(--term-positive)';
+    if (n >= 400 && n < 500) return '#f59e0b';
+    if (n >= 500) return 'var(--term-negative)';
+    return 'var(--term-accent)';
+  };
+
+  const latencyTone = (ms?: number) => {
+    if (!ms || ms <= 0) return 'var(--term-muted)';
+    if (ms < 350) return 'var(--term-positive)';
+    if (ms < 1200) return '#f59e0b';
+    return 'var(--term-negative)';
+  };
+
+  const handleDownloadJson = () => {
+    const name = `opentick-debug-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    const ok = downloadTextFile(name, JSON.stringify(buildSystemSnapshot(), null, 2), 'application/json;charset=utf-8');
+    showToast(ok ? `فایل ${name} دانلود شد` : 'خطا در ساخت فایل دانلود', ok ? 'ok' : 'err');
+  };
+
+  const handleDownloadTxt = () => {
+    const name = `opentick-debug-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`;
+    const header = [
+      `=== OpenTick Debug Report ===`,
+      `Exported: ${new Date().toISOString()}`,
+      `Logs: ${filteredLogs.length} (Client: ${stats.cliCount}, Server: ${stats.srvCount}, Errors: ${stats.err}, Warnings: ${stats.warn})`,
+      `Server Uptime: ${formatDurationShort(serverData?.uptimeSec ?? 0)} | Cache: ${serverData?.cacheSize ?? 0} | Avg Latency: ${stats.avgLatency}ms`,
+      `URL: ${typeof window !== 'undefined' ? window.location.href : ''}`,
+      `========================================`,
+      '',
+    ].join('\n');
+    const ok = downloadTextFile(name, header + formatDebugLogsAsText(filteredLogs), 'text/plain;charset=utf-8');
+    showToast(ok ? `فایل ${name} دانلود شد` : 'خطا در ساخت فایل دانلود', ok ? 'ok' : 'err');
+  };
+
+  const errorWarnLogs = useMemo(() => mergedLogs.filter((e) => e.level === 'error' || e.level === 'warn'), [mergedLogs]);
+
+  return createPortal(
+    <div
+      dir="rtl"
+      className={`fixed inset-0 z-[9999] flex items-center justify-center ${expanded ? 'p-1 sm:p-2' : 'p-2 sm:p-4'}`}
+      style={{ backgroundColor: 'rgba(2,6,23,0.72)', backdropFilter: 'blur(5px)' }}
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="کنسول دیباگ پیشرفته و لاگ سیستم"
+    >
+      <div
+        className={`w-full flex flex-col border shadow-2xl overflow-hidden transition-all ${
+          expanded ? 'max-w-[99vw] h-[96dvh] rounded-[4px]' : 'max-w-6xl max-h-[92dvh] rounded-[6px]'
+        }`}
+        style={{ backgroundColor: 'var(--term-panel)', borderColor: 'var(--term-border-strong)', color: 'var(--term-text)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-[4px] border flex items-center justify-center shrink-0" style={{ borderColor: 'var(--term-border-strong)', backgroundColor: 'var(--term-panel)' }}>
+              <Bug className="w-4 h-4" style={{ color: 'var(--term-accent)' }} />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold truncate">کنسول دیباگ پیشرفته</h3>
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-[3px] border shrink-0"
+                  style={{
+                    borderColor: paused ? '#f59e0b55' : 'var(--term-positive)',
+                    color: paused ? '#f59e0b' : 'var(--term-positive)',
+                    backgroundColor: 'var(--term-panel)',
+                  }}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${paused ? '' : 'animate-pulse'}`} style={{ backgroundColor: paused ? '#f59e0b' : 'var(--term-positive)' }} />
+                  {paused ? 'متوقف' : 'زنده'}
+                </span>
+              </div>
+              <div className="text-[10px] font-numeric truncate" style={{ color: 'var(--term-muted)' }}>
+                {lastFetchedAt ? `آخرین همگام‌سازی: ${formatTimeShort(lastFetchedAt)}` : 'در حال دریافت…'} · میانبرها: / جستجو · Esc بستن
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+              onClick={togglePause}
+              title={paused ? 'ادامه دریافت زنده' : 'توقف موقت دریافت زنده'}
+              style={paused ? { color: '#f59e0b', borderColor: '#f59e0b80' } : undefined}
+            >
+              {paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+              {paused ? 'ادامه' : 'توقف'}
+            </button>
+            <select
+              aria-label="فاصله تازه‌سازی خودکار"
+              value={refreshSec}
+              onChange={(e) => setRefreshSec(Number(e.target.value))}
+              className="ot-input py-1 px-1.5 text-[11px] w-auto"
+            >
+              <option value={0}>دستی</option>
+              <option value={2}>هر ۲ث</option>
+              <option value={4}>هر ۴ث</option>
+              <option value={10}>هر ۱۰ث</option>
+            </select>
+            <button type="button" className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1" disabled={busy} onClick={() => void fetchServerLogs()}>
+              <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} />
+              تازه‌سازی
+            </button>
+            <button
+              type="button"
+              className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+              onClick={() => void handleCopyText(JSON.stringify(buildSystemSnapshot(), null, 2), 'اسنپ‌شات کامل سیستم (JSON)', 'snap-hdr')}
+            >
+              {copiedKey === 'snap-hdr' ? <Check className="w-3 h-3" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-3 h-3" />}
+              کپی کامل
+            </button>
+            <button
+              type="button"
+              className="ot-btn p-1.5"
+              onClick={() => setExpanded((v) => !v)}
+              title={expanded ? 'اندازه عادی' : 'بزرگ‌نمایی پنجره'}
+              aria-label={expanded ? 'اندازه عادی' : 'بزرگ‌نمایی پنجره'}
+            >
+              {expanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            </button>
+            <button type="button" aria-label="بستن کنسول دیباگ" className="ot-btn p-1.5" onClick={onClose}>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Inline Toast Banner */}
+        {toastMsg && (
+          <div
+            className="px-3.5 py-1.5 text-[11px] font-medium flex items-center justify-between gap-2 border-b"
+            style={{
+              borderColor: 'var(--term-border)',
+              backgroundColor: toastMsg.tone === 'ok' ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.14)',
+              color: toastMsg.tone === 'ok' ? 'var(--term-positive)' : 'var(--term-negative)',
+            }}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              {toastMsg.tone === 'ok' ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
+              {toastMsg.text}
+            </span>
+            <button type="button" className="opacity-70 hover:opacity-100" onClick={() => setToastMsg(null)} aria-label="بستن پیام">
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
+        {/* KPI Summary Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border-b divide-x divide-x-reverse" style={{ borderColor: 'var(--term-border)' }}>
+          <div className="px-3 py-2" style={{ borderColor: 'var(--term-border)' }}>
+            <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>کل لاگ‌ها</div>
+            <div className="text-sm font-bold font-numeric tabular-nums">{mergedLogs.length} <span className="text-[10px] font-normal" style={{ color: 'var(--term-muted)' }}>({stats.cliCount}C / {stats.srvCount}S)</span></div>
+          </div>
+          <div className="px-3 py-2" style={{ borderColor: 'var(--term-border)' }}>
+            <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>خطاها</div>
+            <div className="text-sm font-bold font-numeric tabular-nums" style={{ color: stats.err > 0 ? 'var(--term-negative)' : 'var(--term-text)' }}>{stats.err}</div>
+          </div>
+          <div className="px-3 py-2" style={{ borderColor: 'var(--term-border)' }}>
+            <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>هشدارها</div>
+            <div className="text-sm font-bold font-numeric tabular-nums" style={{ color: stats.warn > 0 ? '#f59e0b' : 'var(--term-text)' }}>{stats.warn}</div>
+          </div>
+          <div className="px-3 py-2" style={{ borderColor: 'var(--term-border)' }}>
+            <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>نرخ موفقیت</div>
+            <div className="text-sm font-bold font-numeric tabular-nums" style={{ color: stats.successRate >= 85 ? 'var(--term-positive)' : stats.successRate >= 60 ? '#f59e0b' : 'var(--term-negative)' }}>
+              {stats.successRate}%
+            </div>
+          </div>
+          <div className="px-3 py-2" style={{ borderColor: 'var(--term-border)' }}>
+            <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>میانگین تأخیر</div>
+            <div className="text-sm font-bold font-numeric tabular-nums" dir="ltr" style={{ color: latencyTone(stats.avgLatency) }}>
+              {stats.avgLatency > 0 ? `${stats.avgLatency}ms` : '—'}
+            </div>
+          </div>
+          <div className="px-3 py-2" style={{ borderColor: 'var(--term-border)' }}>
+            <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>آپتایم / کش سرور</div>
+            <div className="text-sm font-bold font-numeric tabular-nums" dir="ltr">
+              {formatDurationShort(serverData?.uptimeSec ?? 0)} · {serverData?.cacheSize ?? 0}
+            </div>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b" style={{ borderColor: 'var(--term-border)' }}>
+          <div className="fw-chips">
+            <button type="button" aria-pressed={tab === 'logs'} onClick={() => setTab('logs')}>لاگ‌های زنده ({filteredLogs.length})</button>
+            <button type="button" aria-pressed={tab === 'apis'} onClick={() => setTab('apis')}>APIها و تست زنده ({serverData?.circuits?.length ?? 0})</button>
+            <button type="button" aria-pressed={tab === 'telemetry'} onClick={() => setTab('telemetry')}>تله‌متری چارت</button>
+            <button type="button" aria-pressed={tab === 'export'} onClick={() => setTab('export')}>کپی و خروجی</button>
+            {selectedEntry && <button type="button" aria-pressed={tab === 'detail'} onClick={() => setTab('detail')}>جزئیات درخواست</button>}
+          </div>
+
+          {tab === 'logs' && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+                onClick={() => void handleCopyText(JSON.stringify(filteredLogs.slice(0, 250), null, 2), `JSON فیلترشده (${Math.min(filteredLogs.length, 250)} لاگ)`, 'logs-json')}
+              >
+                {copiedKey === 'logs-json' ? <Check className="w-3 h-3" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-3 h-3" />}
+                کپی JSON
+              </button>
+              <button
+                type="button"
+                className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+                onClick={() => void handleCopyText(formatDebugLogsAsText(filteredLogs.slice(0, 250)), `گزارش متنی (${Math.min(filteredLogs.length, 250)} لاگ)`, 'logs-txt')}
+              >
+                {copiedKey === 'logs-txt' ? <Check className="w-3 h-3" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-3 h-3" />}
+                کپی متن
+              </button>
+              <button
+                type="button"
+                className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+                disabled={errorWarnLogs.length === 0}
+                onClick={() => void handleCopyText(formatDebugLogsAsText(errorWarnLogs), `خطاها و هشدارها (${errorWarnLogs.length})`, 'logs-err')}
+              >
+                {copiedKey === 'logs-err' ? <Check className="w-3 h-3" style={{ color: 'var(--term-positive)' }} /> : <AlertTriangle className="w-3 h-3" style={{ color: '#f59e0b' }} />}
+                کپی خطاها ({errorWarnLogs.length})
+              </button>
+              <button
+                type="button"
+                className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+                onClick={handleDownloadJson}
+                title="دانلود فایل JSON"
+              >
+                <Download className="w-3 h-3" />
+                دانلود
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+          {tab === 'logs' && (
+            <>
+              {/* Filter & Clear Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-[4px] border" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <div className="relative">
+                    <Search className="w-3 h-3 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--term-muted)' }} />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={searchQ}
+                      onChange={(e) => setSearchQ(e.target.value)}
+                      placeholder="جستجو (مسیر، کد، توضیح)…"
+                      className="ot-input pr-6 pl-2 py-1 text-[11px] w-44 sm:w-56"
+                    />
+                  </div>
+                  <select aria-label="فیلتر منبع" value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value as 'all' | 'client' | 'server')} className="ot-input py-1 text-[11px]">
+                    <option value="all">همه منابع</option>
+                    <option value="client">کلاینت</option>
+                    <option value="server">سرور</option>
+                  </select>
+                  <select aria-label="فیلتر سطح" value={levelFilter} onChange={(e) => setLevelFilter(e.target.value as 'all' | DebugLevel)} className="ot-input py-1 text-[11px]">
+                    <option value="all">همه سطوح</option>
+                    <option value="error">خطا</option>
+                    <option value="warn">هشدار</option>
+                    <option value="ok">موفق</option>
+                    <option value="info">اطلاعات</option>
+                  </select>
+                  <select aria-label="فیلتر دسته" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="ot-input py-1 text-[11px] max-w-[140px]">
+                    <option value="all">همه دسته‌ها</option>
+                    {categories.map((cat) => (
+                      <option key={cat} value={cat}>{cat}</option>
+                    ))}
+                  </select>
+                  <select aria-label="فیلتر وضعیت HTTP" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'all' | '2xx' | '4xx' | '5xx' | 'other')} className="ot-input py-1 text-[11px]">
+                    <option value="all">همه کدها</option>
+                    <option value="2xx">2xx موفق</option>
+                    <option value="4xx">4xx خطای کلاینت</option>
+                    <option value="5xx">5xx خطای سرور</option>
+                    <option value="other">سایر / آفلاین</option>
+                  </select>
+                  <select aria-label="مرتب‌سازی" value={sortMode} onChange={(e) => setSortMode(e.target.value as 'newest' | 'oldest' | 'slowest')} className="ot-input py-1 text-[11px]">
+                    <option value="newest">جدیدترین</option>
+                    <option value="oldest">قدیمی‌ترین</option>
+                    <option value="slowest">کندترین</option>
+                  </select>
+                  {hasActiveFilters && (
+                    <button type="button" className="ot-btn py-1 px-2 text-[11px]" onClick={resetFilters}>
+                      حذف فیلترها
+                    </button>
+                  )}
+                </div>
+
+                {/* Inline Clear Controls (no window.confirm) */}
+                <div className="flex flex-wrap items-center gap-1">
+                  {confirmClear ? (
+                    <div className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-[3px] border" style={{ borderColor: 'var(--term-negative)', color: 'var(--term-negative)' }}>
+                      <span>پاک کردن {confirmClear === 'client' ? 'کلاینت' : confirmClear === 'server' ? 'سرور' : 'همه'}؟</span>
+                      <button type="button" className="font-bold underline px-1" onClick={() => void executeClear(confirmClear)}>بله</button>
+                      <button type="button" className="opacity-75 px-1" style={{ color: 'var(--term-text)' }} onClick={() => setConfirmClear(null)}>لغو</button>
+                    </div>
+                  ) : (
+                    <>
+                      <button type="button" className="ot-btn py-1 px-2 text-[10.5px]" onClick={() => setConfirmClear('client')}>پاک کلاینت</button>
+                      <button type="button" className="ot-btn py-1 px-2 text-[10.5px]" onClick={() => setConfirmClear('server')}>پاک سرور</button>
+                      <button type="button" className="ot-btn py-1 px-2 text-[10.5px] inline-flex items-center gap-1" style={{ color: 'var(--term-negative)' }} onClick={() => setConfirmClear('all')}>
+                        <Trash2 className="w-3 h-3" />
+                        پاک همه
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {filteredLogs.length === 0 ? (
+                <div className="py-12 text-center text-xs border rounded-[4px]" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}>
+                  لاگی مطابق فیلتر انتخاب‌شده یافت نشد.
+                </div>
+              ) : (
+                <div className="overflow-x-auto border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
+                  <table className="w-full min-w-[820px] text-right text-[11px] border-collapse">
+                    <thead className="sticky top-0 z-10" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                      <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                        <th className="py-1.5 px-2 whitespace-nowrap">زمان</th>
+                        <th className="px-2 whitespace-nowrap">منبع</th>
+                        <th className="px-2 whitespace-nowrap">سطح</th>
+                        <th className="px-2 whitespace-nowrap">دسته</th>
+                        <th className="px-2">هدف / مسیر</th>
+                        <th className="px-2 whitespace-nowrap">وضعیت</th>
+                        <th className="px-2 whitespace-nowrap">تأخیر</th>
+                        <th className="px-2">توضیح</th>
+                        <th className="px-2 whitespace-nowrap text-center">کپی</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredLogs.slice(0, 260).map((e) => (
+                        <tr
+                          key={e.id}
+                          onClick={() => { setSelectedEntry(e); setTab('detail'); }}
+                          className="border-b cursor-pointer transition-colors"
+                          style={{ borderColor: 'var(--term-border)', borderRightWidth: '3px', borderRightColor: levelColor(e.level) }}
+                          onMouseEnter={(ev) => { ev.currentTarget.style.backgroundColor = 'var(--term-elevated)'; }}
+                          onMouseLeave={(ev) => { ev.currentTarget.style.backgroundColor = 'transparent'; }}
+                        >
+                          <td className="py-1.5 px-2 font-numeric tabular-nums whitespace-nowrap" style={{ color: 'var(--term-muted)' }}>{formatTimeShort(e.ts)}</td>
+                          <td className="px-2 whitespace-nowrap">
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-[2px] border" style={{ borderColor: 'var(--term-border)', color: e.source === 'server' ? 'var(--term-info)' : 'var(--term-accent)' }}>
+                              {e.source === 'server' ? 'سرور' : 'کلاینت'}
+                            </span>
+                          </td>
+                          <td className="px-2 font-bold whitespace-nowrap" style={{ color: levelColor(e.level) }}>{levelLabelFa(e.level)}</td>
+                          <td className="px-2 font-numeric whitespace-nowrap" style={{ color: 'var(--term-accent)' }}>{e.category}</td>
+                          <td className="px-2 font-numeric max-w-[230px] truncate" dir="ltr" title={e.target}>
+                            {e.method ? <span className="opacity-60 mr-1">{e.method}</span> : null}
+                            {e.target}
+                          </td>
+                          <td className="px-2 font-numeric tabular-nums font-bold whitespace-nowrap" dir="ltr" style={{ color: statusTone(e.status) }}>
+                            {e.status ?? '—'}
+                          </td>
+                          <td className="px-2 font-numeric tabular-nums whitespace-nowrap" dir="ltr" style={{ color: latencyTone(e.latencyMs) }}>
+                            {e.latencyMs && e.latencyMs > 0 ? `${e.latencyMs}ms` : '—'}
+                          </td>
+                          <td className="px-2 max-w-[260px] truncate" title={e.detail}>{e.detail}</td>
+                          <td className="px-2 text-center whitespace-nowrap">
+                            <button
+                              type="button"
+                              className="ot-btn p-1 inline-flex items-center justify-center"
+                              title="کپی JSON این ردیف"
+                              aria-label="کپی JSON این ردیف"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                void handleCopyText(JSON.stringify(e, null, 2), `لاگ ${e.category}`, `row-${e.id}`);
+                              }}
+                            >
+                              {copiedKey === `row-${e.id}` ? <Check className="w-3 h-3" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-3 h-3" />}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {filteredLogs.length > 260 && (
+                    <div className="px-3 py-1.5 text-[10.5px] text-center border-t" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)', backgroundColor: 'var(--term-elevated)' }}>
+                      نمایش ۲۶۰ ردیف اول از {filteredLogs.length} لاگ فیلترشده. برای مشاهده کامل از جستجو یا دانلود فایل استفاده کنید.
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+
+          {tab === 'apis' && (
+            <div className="space-y-3">
+              {/* Live Probe Card */}
+              <div className="border rounded-[4px] overflow-hidden" style={{ borderColor: 'var(--term-border)' }}>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                  <div className="flex items-center gap-2">
+                    <Server className="w-3.5 h-3.5" style={{ color: 'var(--term-accent)' }} />
+                    <span className="text-xs font-bold">تست زنده دسترسی به سرویس‌ها (Probe)</span>
+                    {probeCheckedAt && <span className="text-[10px] font-numeric" style={{ color: 'var(--term-muted)' }}>({formatTimeShort(probeCheckedAt)})</span>}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {probeChecks.length > 0 && (
+                      <button
+                        type="button"
+                        className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+                        onClick={() => void handleCopyText(JSON.stringify({ checkedAt: probeCheckedAt, checks: probeChecks }, null, 2), 'نتیجه تست زنده APIها', 'probe-copy')}
+                      >
+                        {copiedKey === 'probe-copy' ? <Check className="w-3 h-3" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-3 h-3" />}
+                        کپی نتیجه
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={probeBusy}
+                      className="ot-btn py-1 px-2.5 text-[11px] font-bold inline-flex items-center gap-1"
+                      style={{ borderColor: 'var(--term-accent)', color: 'var(--term-accent)' }}
+                      onClick={() => void runLiveProbe()}
+                    >
+                      <Activity className={`w-3 h-3 ${probeBusy ? 'animate-pulse' : ''}`} />
+                      {probeBusy ? 'در حال تست…' : 'اجرای تست زنده'}
+                    </button>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[600px] text-right text-[11px] border-collapse">
+                    <thead style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                      <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                        <th className="py-1.5 px-2">سرویس</th>
+                        <th className="px-2">میزبان</th>
+                        <th className="px-2">وضعیت دسترسی</th>
+                        <th className="px-2">تأخیر</th>
+                        <th className="px-2">مدار</th>
+                        <th className="px-2">علت خطا</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {probeChecks.length === 0 ? (
+                        <tr><td colSpan={6} className="py-6 text-center" style={{ color: 'var(--term-muted)' }}>برای بررسی لحظه‌ای ارتباط سرور با TSETMC، TSE و کدال، روی «اجرای تست زنده» کلیک کنید.</td></tr>
+                      ) : probeChecks.map((p) => (
+                        <tr key={p.host} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                          <td className="py-1.5 px-2 font-medium">{p.label ?? p.host}</td>
+                          <td className="px-2 font-numeric" dir="ltr">{p.host}</td>
+                          <td className="px-2 font-bold" style={{ color: p.reachable ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                            {p.reachable ? '● در دسترس' : '● ناموفق'}
+                          </td>
+                          <td className="px-2 font-numeric tabular-nums" dir="ltr" style={{ color: latencyTone(p.latencyMs) }}>{p.latencyMs}ms</td>
+                          <td className="px-2 font-numeric">{p.circuitState ?? '—'}</td>
+                          <td className="px-2 max-w-[240px] truncate" style={{ color: 'var(--term-negative)' }}>{p.reason ?? '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Circuit Breakers */}
+              <div className="border rounded-[4px] overflow-hidden" style={{ borderColor: 'var(--term-border)' }}>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                  <div className="flex items-center gap-2">
+                    <ShieldAlert className="w-3.5 h-3.5" style={{ color: 'var(--term-info)' }} />
+                    <span className="text-xs font-bold">وضعیت مدارهای حفاظتی سرور (Circuit Breakers)</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+                    onClick={() => void handleCopyText(JSON.stringify(serverData?.circuits ?? [], null, 2), 'وضعیت مدارهای API', 'circ-copy')}
+                  >
+                    {copiedKey === 'circ-copy' ? <Check className="w-3 h-3" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-3 h-3" />}
+                    کپی مدارها
+                  </button>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[680px] text-right text-[11px] border-collapse">
+                    <thead style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                      <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                        <th className="py-1.5 px-2">میزبان</th>
+                        <th className="px-2">گروه</th>
+                        <th className="px-2">وضعیت مدار</th>
+                        <th className="px-2">موفق / ناموفق</th>
+                        <th className="px-2">نرخ سلامت</th>
+                        <th className="px-2">میانگین تأخیر</th>
+                        <th className="px-2">آخرین خطا</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(serverData?.circuits ?? []).length === 0 ? (
+                        <tr><td colSpan={7} className="py-8 text-center" style={{ color: 'var(--term-muted)' }}>هنوز درخواستی از سرور به سرویس‌های بیرونی ثبت نشده است.</td></tr>
+                      ) : (serverData?.circuits ?? []).map((c) => {
+                        const tot = c.successes + c.failures;
+                        const pct = tot > 0 ? Math.round((c.successes / tot) * 100) : 100;
+                        return (
+                          <tr key={c.key} className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                            <td className="py-1.5 px-2 font-numeric" dir="ltr">{c.host}</td>
+                            <td className="px-2">{c.group}</td>
+                            <td className="px-2 font-bold" style={{ color: c.state === 'closed' ? 'var(--term-positive)' : c.state === 'open' ? 'var(--term-negative)' : '#f59e0b' }}>
+                              {c.state}{c.cooldownRemainingSec > 0 ? ` (${c.cooldownRemainingSec}s)` : ''}
+                            </td>
+                            <td className="px-2 font-numeric tabular-nums" dir="ltr">{c.successes} / {c.failures}</td>
+                            <td className="px-2 min-w-[100px]">
+                              <div className="flex items-center gap-1.5">
+                                <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--term-elevated)' }}>
+                                  <div className="h-full" style={{ width: `${pct}%`, backgroundColor: pct >= 80 ? 'var(--term-positive)' : pct >= 50 ? '#f59e0b' : 'var(--term-negative)' }} />
+                                </div>
+                                <span className="font-numeric tabular-nums text-[10px]">{pct}%</span>
+                              </div>
+                            </td>
+                            <td className="px-2 font-numeric tabular-nums" dir="ltr" style={{ color: latencyTone(c.avgLatencyMs) }}>{c.avgLatencyMs > 0 ? `${c.avgLatencyMs}ms` : '—'}</td>
+                            <td className="px-2 max-w-[230px] truncate" style={{ color: 'var(--term-negative)' }} title={c.lastError}>{c.lastError ?? '—'}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'telemetry' && (
+            !telemetry ? (
+              <div className="py-12 text-center text-xs border rounded-[4px]" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}>
+                هنوز تله‌متری فعالی از نمودار تکنیکال ثبت نشده است. برای مشاهده FPS و زمان رندر، تب تکنیکال را باز کنید.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold">آمار زنده موتور نمودار ({telemetry.symbol})</span>
+                  <button
+                    type="button"
+                    className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+                    onClick={() => void handleCopyText(JSON.stringify(telemetry, null, 2), 'تله‌متری نمودار (JSON)', 'tel-copy')}
+                  >
+                    {copiedKey === 'tel-copy' ? <Check className="w-3 h-3" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-3 h-3" />}
+                    کپی تله‌متری
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="p-2.5 rounded-[4px] border" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                    <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>FPS</div>
+                    <div className="text-base font-bold font-numeric tabular-nums" style={{ color: telemetry.fps >= 45 ? 'var(--term-positive)' : telemetry.fps >= 24 ? '#f59e0b' : 'var(--term-negative)' }}>{telemetry.fps}</div>
+                  </div>
+                  <div className="p-2.5 rounded-[4px] border" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                    <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>رزولوشن Canvas</div>
+                    <div className="text-sm font-bold font-numeric tabular-nums" dir="ltr">{telemetry.canvasWidth}×{telemetry.canvasHeight} @{telemetry.dpr}x</div>
+                  </div>
+                  <div className="p-2.5 rounded-[4px] border" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                    <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>کندل‌های نمایان</div>
+                    <div className="text-sm font-bold font-numeric tabular-nums" dir="ltr">{telemetry.visibleCount} / {telemetry.barsLen}</div>
+                  </div>
+                  <div className="p-2.5 rounded-[4px] border" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                    <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>زمان رندر Base / Overlay</div>
+                    <div className="text-sm font-bold font-numeric tabular-nums" dir="ltr">{telemetry.baseDrawMs ?? 0}ms / {telemetry.overlayDrawMs ?? 0}ms</div>
+                  </div>
+                </div>
+                <pre dir="ltr" className="p-3 rounded-[4px] border text-[11px] font-numeric overflow-x-auto leading-relaxed max-h-[340px]" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                  {JSON.stringify(telemetry, null, 2)}
+                </pre>
+              </div>
+            )
+          )}
+
+          {tab === 'export' && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {[
+                  {
+                    key: 'exp-snap',
+                    title: 'اسنپ‌شات کامل سیستم (JSON)',
+                    desc: 'شامل تمام لاگ‌ها، وضعیت APIها، تست زنده، تله‌متری و مشخصات محیط',
+                    onClick: () => void handleCopyText(JSON.stringify(buildSystemSnapshot(), null, 2), 'اسنپ‌شات کامل سیستم', 'exp-snap'),
+                    icon: <Copy className="w-3.5 h-3.5" />,
+                  },
+                  {
+                    key: 'exp-logs-json',
+                    title: `لاگ‌های فیلترشده JSON (${filteredLogs.length})`,
+                    desc: 'کپی ساختاریافته تمام ردیف‌های منطبق با فیلتر فعلی',
+                    onClick: () => void handleCopyText(JSON.stringify(filteredLogs, null, 2), `JSON (${filteredLogs.length} لاگ)`, 'exp-logs-json'),
+                    icon: <Copy className="w-3.5 h-3.5" />,
+                  },
+                  {
+                    key: 'exp-logs-txt',
+                    title: `گزارش متنی لاگ‌ها (${filteredLogs.length})`,
+                    desc: 'مناسب ارسال مستقیم در پیام‌رسان یا گزارش باگ',
+                    onClick: () => void handleCopyText(formatDebugLogsAsText(filteredLogs), `متن (${filteredLogs.length} لاگ)`, 'exp-logs-txt'),
+                    icon: <Copy className="w-3.5 h-3.5" />,
+                  },
+                  {
+                    key: 'exp-errs',
+                    title: `فقط خطاها و هشدارها (${errorWarnLogs.length})`,
+                    desc: 'استخراج سریع تمام رویدادهای خطا و هشدار برای عیب‌یابی',
+                    onClick: () => void handleCopyText(formatDebugLogsAsText(errorWarnLogs), `خطاها و هشدارها (${errorWarnLogs.length})`, 'exp-errs'),
+                    icon: <AlertTriangle className="w-3.5 h-3.5" style={{ color: '#f59e0b' }} />,
+                  },
+                  {
+                    key: 'exp-dl-json',
+                    title: 'دانلود فایل کامل (.json)',
+                    desc: 'ذخیره اسنپ‌شات کامل عیب‌یابی روی دستگاه شما',
+                    onClick: handleDownloadJson,
+                    icon: <Download className="w-3.5 h-3.5" style={{ color: 'var(--term-accent)' }} />,
+                  },
+                  {
+                    key: 'exp-dl-txt',
+                    title: 'دانلود گزارش متنی (.txt)',
+                    desc: 'ذخیره فایل متنی خوانا با خلاصه وضعیت سرور و لاگ‌ها',
+                    onClick: handleDownloadTxt,
+                    icon: <Download className="w-3.5 h-3.5" style={{ color: 'var(--term-positive)' }} />,
+                  },
+                ].map((card) => (
+                  <button
+                    key={card.key}
+                    type="button"
+                    onClick={card.onClick}
+                    className="text-right p-3 rounded-[4px] border transition-colors hover:opacity-95 flex flex-col gap-1"
+                    style={{ borderColor: 'var(--term-border-strong)', backgroundColor: 'var(--term-elevated)' }}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                      <span>{card.title}</span>
+                      {copiedKey === card.key ? <Check className="w-3.5 h-3.5" style={{ color: 'var(--term-positive)' }} /> : card.icon}
+                    </div>
+                    <span className="text-[11px] leading-relaxed" style={{ color: 'var(--term-muted)' }}>{card.desc}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="border rounded-[4px] overflow-hidden" style={{ borderColor: 'var(--term-border)' }}>
+                <div className="px-3 py-1.5 text-xs font-bold border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                  مشخصات محیط اجرا
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 divide-y sm:divide-y-0 text-[11px]">
+                  <div className="p-2.5 border-b sm:border-l" style={{ borderColor: 'var(--term-border)' }}>
+                    <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>آدرس صفحه</div>
+                    <div className="font-numeric truncate mt-0.5" dir="ltr">{typeof window !== 'undefined' ? window.location.href : '—'}</div>
+                  </div>
+                  <div className="p-2.5 border-b sm:border-l" style={{ borderColor: 'var(--term-border)' }}>
+                    <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>ابعاد صفحه / DPR</div>
+                    <div className="font-numeric mt-0.5" dir="ltr">{typeof window !== 'undefined' ? `${window.innerWidth}×${window.innerHeight} @${window.devicePixelRatio}x` : '—'}</div>
+                  </div>
+                  <div className="p-2.5 border-b" style={{ borderColor: 'var(--term-border)' }}>
+                    <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>وضعیت شبکه مرورگر</div>
+                    <div className="font-semibold mt-0.5" style={{ color: typeof navigator !== 'undefined' && navigator.onLine ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                      {typeof navigator !== 'undefined' && navigator.onLine ? 'متصل (Online)' : 'قطع (Offline)'}
+                    </div>
+                  </div>
+                  <div className="p-2.5 sm:col-span-2 lg:col-span-3">
+                    <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>User-Agent</div>
+                    <div className="font-numeric text-[10.5px] break-all mt-0.5" dir="ltr">{typeof navigator !== 'undefined' ? navigator.userAgent : '—'}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'detail' && selectedEntry && (
+            <div className="space-y-3 text-xs">
+              {/* Detail Header Actions */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-[4px] border" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+                    disabled={selectedIndex <= 0}
+                    onClick={() => selectedIndex > 0 && setSelectedEntry(filteredLogs[selectedIndex - 1])}
+                  >
+                    <ChevronRight className="w-3 h-3" />
+                    قبلی
+                  </button>
+                  <button
+                    type="button"
+                    className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+                    disabled={selectedIndex < 0 || selectedIndex + 1 >= filteredLogs.length}
+                    onClick={() => selectedIndex >= 0 && selectedIndex + 1 < filteredLogs.length && setSelectedEntry(filteredLogs[selectedIndex + 1])}
+                  >
+                    بعدی
+                    <ChevronLeft className="w-3 h-3" />
+                  </button>
+                  {selectedIndex >= 0 && (
+                    <span className="text-[10.5px] font-numeric px-1" style={{ color: 'var(--term-muted)' }}>
+                      {selectedIndex + 1} / {filteredLogs.length}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+                    onClick={() => void handleCopyText(JSON.stringify(selectedEntry, null, 2), 'JSON جزئیات درخواست', 'det-json')}
+                  >
+                    {copiedKey === 'det-json' ? <Check className="w-3 h-3" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-3 h-3" />}
+                    کپی JSON
+                  </button>
+                  <button
+                    type="button"
+                    className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+                    onClick={() => void handleCopyText(buildCurlFromEntry(selectedEntry), 'دستور cURL', 'det-curl')}
+                  >
+                    {copiedKey === 'det-curl' ? <Check className="w-3 h-3" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-3 h-3" />}
+                    کپی cURL
+                  </button>
+                  <button
+                    type="button"
+                    className="ot-btn py-1 px-2 text-[11px] inline-flex items-center gap-1"
+                    onClick={() => void handleCopyText(`${selectedEntry.target}\n${selectedEntry.detail}`, 'مسیر و توضیح خطا', 'det-msg')}
+                  >
+                    {copiedKey === 'det-msg' ? <Check className="w-3 h-3" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-3 h-3" />}
+                    کپی متن
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                <div className="p-2.5 rounded-[4px] border" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                  <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>زمان / منبع</div>
+                  <div className="font-numeric font-semibold mt-0.5">{formatTimeShort(selectedEntry.ts)} · {selectedEntry.source === 'server' ? 'سرور' : 'کلاینت'}</div>
+                </div>
+                <div className="p-2.5 rounded-[4px] border" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                  <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>سطح / دسته</div>
+                  <div className="font-bold mt-0.5" style={{ color: levelColor(selectedEntry.level) }}>{levelLabelFa(selectedEntry.level)} · {selectedEntry.category}</div>
+                </div>
+                <div className="p-2.5 rounded-[4px] border" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                  <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>وضعیت / تأخیر / حجم</div>
+                  <div className="font-numeric font-semibold mt-0.5" dir="ltr">
+                    <span style={{ color: statusTone(selectedEntry.status) }}>{selectedEntry.status ?? '—'}</span>
+                    {selectedEntry.latencyMs ? ` · ${selectedEntry.latencyMs}ms` : ''}
+                    {selectedEntry.responseBytes ? ` · ${(selectedEntry.responseBytes / 1024).toFixed(1)}KB` : ''}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-[4px] border" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                  <div className="text-[10px]" style={{ color: 'var(--term-muted)' }}>متد / هدف</div>
+                  <div className="font-numeric truncate mt-0.5" dir="ltr" title={selectedEntry.target}>
+                    {selectedEntry.method ? `${selectedEntry.method} ` : ''}{selectedEntry.target}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-[4px] border" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                <div className="text-[10px] mb-1" style={{ color: 'var(--term-muted)' }}>توضیح</div>
+                <div className="leading-relaxed break-words">{selectedEntry.detail}</div>
+              </div>
+
+              {selectedEntry.requestBodyPreview && (
+                <div className="border rounded-[4px] overflow-hidden" style={{ borderColor: 'var(--term-border)' }}>
+                  <div className="flex items-center justify-between px-2.5 py-1.5 border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                    <span className="text-[11px] font-bold">Request Body</span>
+                    <button type="button" className="ot-btn py-0.5 px-2 text-[10px] inline-flex items-center gap-1" onClick={() => void handleCopyText(selectedEntry.requestBodyPreview ?? '', 'Request Body', 'det-req')}>
+                      {copiedKey === 'det-req' ? <Check className="w-2.5 h-2.5" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-2.5 h-2.5" />}
+                      کپی
+                    </button>
+                  </div>
+                  <pre dir="ltr" className="p-2.5 text-[11px] font-numeric overflow-x-auto max-h-[200px]" style={{ backgroundColor: 'var(--term-panel)' }}>
+                    {prettyJsonIfPossible(selectedEntry.requestBodyPreview)}
+                  </pre>
+                </div>
+              )}
+
+              {selectedEntry.responseBodyPreview && (
+                <div className="border rounded-[4px] overflow-hidden" style={{ borderColor: 'var(--term-border)' }}>
+                  <div className="flex items-center justify-between px-2.5 py-1.5 border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                    <span className="text-[11px] font-bold">Response Body</span>
+                    <button type="button" className="ot-btn py-0.5 px-2 text-[10px] inline-flex items-center gap-1" onClick={() => void handleCopyText(selectedEntry.responseBodyPreview ?? '', 'Response Body', 'det-res')}>
+                      {copiedKey === 'det-res' ? <Check className="w-2.5 h-2.5" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-2.5 h-2.5" />}
+                      کپی
+                    </button>
+                  </div>
+                  <pre dir="ltr" className="p-2.5 text-[11px] font-numeric overflow-x-auto max-h-[260px]" style={{ backgroundColor: 'var(--term-panel)' }}>
+                    {prettyJsonIfPossible(selectedEntry.responseBodyPreview)}
+                  </pre>
+                </div>
+              )}
+
+              {selectedEntry.responseHeaders && Object.keys(selectedEntry.responseHeaders).length > 0 && (
+                <div className="border rounded-[4px] overflow-hidden" style={{ borderColor: 'var(--term-border)' }}>
+                  <div className="flex items-center justify-between px-2.5 py-1.5 border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                    <span className="text-[11px] font-bold">Response Headers</span>
+                    <button type="button" className="ot-btn py-0.5 px-2 text-[10px] inline-flex items-center gap-1" onClick={() => void handleCopyText(JSON.stringify(selectedEntry.responseHeaders, null, 2), 'Response Headers', 'det-hdr')}>
+                      {copiedKey === 'det-hdr' ? <Check className="w-2.5 h-2.5" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-2.5 h-2.5" />}
+                      کپی
+                    </button>
+                  </div>
+                  <pre dir="ltr" className="p-2.5 text-[11px] font-numeric overflow-x-auto max-h-[180px]" style={{ backgroundColor: 'var(--term-panel)' }}>
+                    {JSON.stringify(selectedEntry.responseHeaders, null, 2)}
+                  </pre>
+                </div>
+              )}
+
+              <div className="border rounded-[4px] overflow-hidden" style={{ borderColor: 'var(--term-border)' }}>
+                <div className="flex items-center justify-between px-2.5 py-1.5 border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                  <span className="text-[11px] font-bold">Raw JSON</span>
+                  <button type="button" className="ot-btn py-0.5 px-2 text-[10px] inline-flex items-center gap-1" onClick={() => void handleCopyText(JSON.stringify(selectedEntry, null, 2), 'Raw JSON', 'det-raw')}>
+                    {copiedKey === 'det-raw' ? <Check className="w-2.5 h-2.5" style={{ color: 'var(--term-positive)' }} /> : <Copy className="w-2.5 h-2.5" />}
+                    کپی
+                  </button>
+                </div>
+                <pre dir="ltr" className="p-2.5 text-[11px] font-numeric overflow-x-auto max-h-[260px]" style={{ backgroundColor: 'var(--term-panel)' }}>
+                  {JSON.stringify(selectedEntry, null, 2)}
+                </pre>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+};
+
 // ============ src/components/ThemeCustomizerModal.tsx ============
 interface ThemeCustomizerModalProps {
   config: SavedThemeConfig;
@@ -54106,7 +59229,7 @@ const ThemeCustomizerModal: React.FC<ThemeCustomizerModalProps> = ({
 
 interface MultiYearCoverageItem {
   year: string;
-  method: 'excel' | 'html' | 'html+excel' | 'cache' | 'failed';
+  method: 'excel' | 'html' | 'html+excel' | 'pdf' | 'html+excel+pdf' | 'cache' | 'failed';
   title: string;
   yearsExtracted: string[];
   error?: string;
@@ -54127,6 +59250,7 @@ interface PersistedLiveState {
   navHoldingsBySymbol?: Record<string, NavHoldingItem[]>;
   navAdjustmentsBySymbol?: Record<string, NavAdjustments>;
   financialsBySymbol?: Record<string, FinancialYearData[]>;
+  consolidatedFinancialsBySymbol?: Record<string, FinancialYearData[]>;
 }
 
 function loadPersisted(): PersistedLiveState {
@@ -54600,7 +59724,7 @@ function applyTick(item: StockProfile, t: LiveTick): StockProfile {
 // ============ Shared Clean URL Route Parser (Browser History API + Server SSR/SEO) ============
 interface ParsedAppRoute {
   valid: boolean;
-  routeKey: 'market' | 'home' | 'akhza' | 'symbol' | 'invalid';
+  routeKey: 'market' | 'home' | 'akhza' | 'research' | 'symbol' | 'invalid';
   symbol: string;
   section: NavSection;
   subtab: string;
@@ -54609,6 +59733,7 @@ interface ParsedAppRoute {
 
 const SYMBOL_SUBTAB_TO_SECTION: Record<string, NavSection> = {
   financials: 'codal',
+  research: 'research',
   dcf: 'dcf',
   nav: 'nav',
   technical: 'overview',
@@ -54618,6 +59743,7 @@ const SYMBOL_SUBTAB_TO_SECTION: Record<string, NavSection> = {
 
 const SECTION_TO_SYMBOL_SUBTAB: Partial<Record<NavSection, string>> = {
   codal: 'financials',
+  research: 'research',
   dcf: 'dcf',
   nav: 'nav',
   risk: 'risk',
@@ -54648,6 +59774,9 @@ function parseAppRoute(rawPathname: string): ParsedAppRoute {
   }
   if (normalized === '/akhza') {
     return { valid: true, routeKey: 'akhza', symbol: '', section: 'dcf', subtab: 'akhza', canonicalPath: '/akhza' };
+  }
+  if (normalized === '/research') {
+    return { valid: true, routeKey: 'research', symbol: '', section: 'research', subtab: 'research', canonicalPath: '/research' };
   }
   const parts = normalized.split('/').filter(Boolean);
   if (parts[0] === 'stock' && (parts.length === 2 || parts.length === 3)) {
@@ -54685,7 +59814,7 @@ function parseAppRoute(rawPathname: string): ParsedAppRoute {
 function buildAppPath(symbol: string, section: NavSection): string {
   if (section === 'market') return '/market';
   const sym = sanitizeRouteSymbol(symbol);
-  if (!sym) return section === 'dcf' ? '/akhza' : '/';
+  if (!sym) return section === 'dcf' ? '/akhza' : section === 'research' ? '/research' : '/';
   const sub = SECTION_TO_SYMBOL_SUBTAB[section];
   return sub ? `/stock/${encodeURIComponent(sym)}/${sub}` : `/stock/${encodeURIComponent(sym)}`;
 }
@@ -57488,11 +62617,11 @@ const QuantLabView: React.FC<QuantLabViewProps> = ({
 // === FE-9: Institutional Fundamental Research Workspaces & Trace Drawer ===
 // ============================================================================
 const FE_STATUS_META: Record<FeStatus, { label: string; color: string }> = {
-  OK: { label: 'معتبر', color: '#10b981' },
-  DEGRADED: { label: 'تقریبی / ناقص', color: '#f59e0b' },
-  MISSING_INPUT: { label: 'ورودی غایب', color: '#64748b' },
-  UNRELIABLE: { label: 'نامعتبر / هشدار', color: '#ef4444' },
-  METHODOLOGY_LIMITED: { label: 'محدودیت روش', color: '#a78bfa' },
+  OK: { label: 'معتبر', color: '#10B981' },
+  DEGRADED: { label: 'تقریبی / ناقص', color: '#F59E0B' },
+  MISSING_INPUT: { label: 'ورودی غایب', color: '#7E91A8' },
+  UNRELIABLE: { label: 'نامعتبر / هشدار', color: '#F43F5E' },
+  METHODOLOGY_LIMITED: { label: 'محدودیت روش', color: '#818CF8' },
 };
 const FE_CATEGORY_LABELS: Record<string, string> = {
   all: 'همه (۱۰۶)',
@@ -57504,21 +62633,45 @@ const FE_CATEGORY_LABELS: Record<string, string> = {
   cashflow: 'جریان نقد (۱۹)',
 };
 
+const FE_CHART_THEME = {
+  grid: 'rgba(148, 163, 184, 0.12)',
+  gridStrong: 'rgba(148, 163, 184, 0.28)',
+  tick: '#98ACC2',
+  label: '#D6E2F0',
+  accent: '#38BDF8',
+  accentDeep: '#0284C7',
+  positive: '#10B981',
+  positiveSoft: '#34D399',
+  positiveDeep: '#059669',
+  negative: '#F43F5E',
+  negativeSoft: '#FB7185',
+  negativeDeep: '#BE123C',
+  warning: '#F59E0B',
+  warningSoft: '#FBBF24',
+  indigo: '#818CF8',
+  teal: '#2DD4BF',
+  slate: '#475569',
+  slateSoft: '#64748B',
+  cursorFill: 'rgba(56, 189, 248, 0.06)',
+  trackFill: 'rgba(148, 163, 184, 0.08)',
+};
+
 const feCardStyle: React.CSSProperties = {
   backgroundColor: 'var(--term-surface)',
   borderColor: 'var(--term-border)',
   color: 'var(--term-text)',
-  borderRadius: '8px',
+  borderRadius: '6px',
+  boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.03)',
 };
 const feSubCardStyle: React.CSSProperties = {
   backgroundColor: 'var(--term-panel)',
   borderColor: 'var(--term-border)',
   color: 'var(--term-text)',
-  borderRadius: '6px',
+  borderRadius: '5px',
 };
 const feInputStyle: React.CSSProperties = {
   backgroundColor: 'var(--term-elevated)',
-  borderColor: 'var(--term-border)',
+  borderColor: 'var(--term-border-strong)',
   color: 'var(--term-text)',
   borderRadius: '4px',
 };
@@ -57710,7 +62863,7 @@ const FE_PERSPECTIVE_CHARTS: FePerspectiveChartMeta[] = [
 ];
 
 const FE_PERSPECTIVE_PALETTE = [
-  '#10b981', '#38bdf8', '#f59e0b', '#a78bfa', '#f472b6', '#22d3ee', '#fb923c', '#84cc16', '#e879f9', '#60a5fa',
+  '#38BDF8', '#10B981', '#818CF8', '#F59E0B', '#2DD4BF', '#FB7185', '#60A5FA', '#34D399', '#A78BFA', '#FB923C',
 ];
 
 function feCsvEscape(val: unknown): string {
@@ -58051,13 +63204,20 @@ function feBuildPerspectiveHeatmap(
 }
 
 function feDivergingColor(val: number | null, minVal: number, maxVal: number): string {
-  if (val === null || !Number.isFinite(val)) return 'rgba(100,116,139,0.18)';
-  if (val >= 0) {
+  if (val === null || !Number.isFinite(val)) return 'rgba(71, 85, 105, 0.22)';
+  if (Math.abs(val) < 1e-6) return 'rgba(51, 65, 85, 0.34)';
+  if (val > 0) {
     const t = maxVal > 0 ? feClamp(val / maxVal, 0, 1) : 0;
-    return `rgba(16,185,129,${(0.14 + t * 0.68).toFixed(2)})`;
+    const r = Math.round(14 + (16 - 14) * t);
+    const g = Math.round(52 + (185 - 52) * t);
+    const b = Math.round(54 + (129 - 54) * t);
+    return `rgba(${r}, ${g}, ${b}, ${(0.28 + t * 0.62).toFixed(2)})`;
   }
   const t = minVal < 0 ? feClamp(val / minVal, 0, 1) : 0;
-  return `rgba(239,68,68,${(0.14 + t * 0.68).toFixed(2)})`;
+  const r = Math.round(68 + (244 - 68) * t);
+  const g = Math.round(28 + (63 - 28) * t);
+  const b = Math.round(42 + (94 - 42) * t);
+  return `rgba(${r}, ${g}, ${b}, ${(0.28 + t * 0.62).toFixed(2)})`;
 }
 
 function FeChartTooltipCard({ title, rows, note }: {
@@ -58067,37 +63227,53 @@ function FeChartTooltipCard({ title, rows, note }: {
 }) {
   return (
     <div
-      className="border p-2.5 text-[11px] space-y-1.5 shadow-lg max-w-xs"
-      style={{ backgroundColor: 'var(--term-elevated)', borderColor: 'var(--term-border)', color: 'var(--term-text)', borderRadius: '6px' }}
+      className="border p-2.5 text-[11px] space-y-1.5 max-w-xs"
+      style={{
+        backgroundColor: 'rgba(10, 15, 24, 0.94)',
+        borderColor: 'var(--term-border-strong)',
+        color: 'var(--term-text)',
+        borderRadius: '6px',
+        boxShadow: '0 14px 32px -8px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255,255,255,0.06)',
+        backdropFilter: 'blur(10px)',
+        WebkitBackdropFilter: 'blur(10px)',
+      }}
     >
-      <div className="font-bold border-b pb-1" style={{ borderColor: 'var(--term-border)' }}>{title}</div>
-      <div className="space-y-0.5">
+      <div className="font-bold border-b pb-1 text-[11.5px]" style={{ borderColor: 'var(--term-border)', color: 'var(--term-text)' }}>{title}</div>
+      <div className="space-y-1">
         {rows.map((r, i) => (
           <div key={i} className="flex items-center justify-between gap-4">
-            <span className="opacity-70">{r.label}</span>
+            <span className="flex items-center gap-1.5" style={{ color: 'var(--term-muted)' }}>
+              {r.color && <span className="inline-block w-2 h-2 rounded-[2px] shrink-0" style={{ backgroundColor: r.color }} />}
+              <span>{r.label}</span>
+            </span>
             <span className="font-mono font-semibold" dir="ltr" style={{ color: r.color ?? 'var(--term-text)', fontVariantNumeric: 'tabular-nums' }}>{r.value}</span>
           </div>
         ))}
       </div>
-      {note && <div className="text-[10px] opacity-60 pt-1 border-t leading-relaxed" style={{ borderColor: 'var(--term-border)' }}>{note}</div>}
+      {note && <div className="text-[10.5px] pt-1 border-t leading-relaxed" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}>{note}</div>}
     </div>
   );
 }
 
 function FeRechartsTooltip({ active, payload, label, unitSuffix }: {
   active?: boolean;
-  payload?: Array<{ name?: string; value?: unknown; color?: string }>;
+  payload?: Array<{ name?: string; value?: unknown; color?: string; fill?: string }>;
   label?: string | number;
   unitSuffix?: string;
 }) {
   if (!active || !payload || payload.length === 0) return null;
   const rows = payload
     .filter((p) => p && p.value !== undefined && p.value !== null && Number.isFinite(Number(p.value)))
-    .map((p) => ({
-      label: String(p.name ?? ''),
-      value: `${Number(p.value).toLocaleString('en-US', { maximumFractionDigits: 2 })}${unitSuffix ? ` ${unitSuffix}` : ''}`,
-      color: p.color,
-    }));
+    .map((p) => {
+      const swatch = typeof p.color === 'string' && !p.color.startsWith('url(')
+        ? p.color
+        : (typeof p.fill === 'string' && !p.fill.startsWith('url(') ? p.fill : FE_CHART_THEME.accent);
+      return {
+        label: String(p.name ?? ''),
+        value: `${Number(p.value).toLocaleString('en-US', { maximumFractionDigits: 2 })}${unitSuffix ? ` ${unitSuffix}` : ''}`,
+        color: swatch,
+      };
+    });
   if (rows.length === 0) return null;
   return <FeChartTooltipCard title={String(label ?? 'جزئیات')} rows={rows} />;
 }
@@ -58106,7 +63282,7 @@ function FeSvgHeatmapChart({ matrix, compact = false }: { matrix: FeHeatmapMatri
   const [hover, setHover] = useState<{ r: number; c: number } | null>(null);
   if (matrix.rows.length === 0 || matrix.cols.length === 0) {
     return (
-      <div className="border p-6 text-center text-xs opacity-70" style={feSubCardStyle}>
+      <div className="border p-6 text-center text-xs" style={{ ...feSubCardStyle, color: 'var(--term-muted)' }}>
         {matrix.guideFa}
       </div>
     );
@@ -58114,10 +63290,10 @@ function FeSvgHeatmapChart({ matrix, compact = false }: { matrix: FeHeatmapMatri
   const maxRows = compact ? Math.min(8, matrix.rows.length) : matrix.rows.length;
   const rows = matrix.rows.slice(0, maxRows);
   const vals = matrix.values.slice(0, maxRows);
-  const cellW = compact ? 54 : 68;
-  const cellH = compact ? 24 : 28;
-  const labelW = 104;
-  const topH = 30;
+  const cellW = compact ? 58 : 74;
+  const cellH = compact ? 26 : 31;
+  const labelW = 112;
+  const topH = 34;
   const W = labelW + matrix.cols.length * cellW + 12;
   const H = topH + rows.length * cellH + 10;
 
@@ -58128,69 +63304,85 @@ function FeSvgHeatmapChart({ matrix, compact = false }: { matrix: FeHeatmapMatri
   } : null;
 
   return (
-    <div className="relative overflow-x-auto" onMouseLeave={() => setHover(null)}>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: compact ? '250px' : '460px', display: 'block' }}>
-        {matrix.cols.map((col, c) => (
-          <text key={col} x={labelW + c * cellW + cellW / 2} y={topH - 8} fontSize="10" fill="#cbd5e1" textAnchor="middle" fontWeight={600}>
-            {col.length > 9 ? col.slice(0, 9) : col}
-          </text>
-        ))}
-        {rows.map((row, r) => (
-          <g key={row}>
-            <text x={labelW - 8} y={topH + r * cellH + cellH / 2 + 3.5} fontSize="10" fill="#cbd5e1" textAnchor="end" fontWeight={600}>
-              {row.length > 14 ? `${row.slice(0, 14)}…` : row}
+    <div className="space-y-2">
+      <div className="relative overflow-x-auto" onMouseLeave={() => setHover(null)}>
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: compact ? '260px' : '470px', display: 'block' }}>
+          {matrix.cols.map((col, c) => (
+            <text key={col} x={labelW + c * cellW + cellW / 2} y={topH - 10} fontSize="10.5" fill={FE_CHART_THEME.tick} textAnchor="middle" fontWeight={600}>
+              {col.length > 10 ? col.slice(0, 10) : col}
             </text>
-            {matrix.cols.map((_, c) => {
-              const v = vals[r]?.[c] ?? null;
-              const isHot = hover && hover.r === r && hover.c === c;
-              return (
-                <g key={`${r}-${c}`} onMouseEnter={() => setHover({ r, c })} style={{ cursor: 'crosshair' }}>
-                  <rect
-                    x={labelW + c * cellW + 1.5}
-                    y={topH + r * cellH + 1.5}
-                    width={cellW - 3}
-                    height={cellH - 3}
-                    rx={3}
-                    fill={feDivergingColor(v, matrix.minVal, matrix.maxVal)}
-                    stroke={isHot ? '#f8fafc' : 'transparent'}
-                    strokeWidth={isHot ? 1.5 : 0}
-                  />
-                  <text
-                    x={labelW + c * cellW + cellW / 2}
-                    y={topH + r * cellH + cellH / 2 + 3.5}
-                    fontSize={compact ? '9' : '10'}
-                    fill="#f8fafc"
-                    textAnchor="middle"
-                    style={{ fontVariantNumeric: 'tabular-nums' }}
-                  >
-                    {v === null ? '—' : matrix.unit === '%' ? `${v.toFixed(0)}%` : v.toFixed(2)}
-                  </text>
-                </g>
-              );
-            })}
-          </g>
-        ))}
-      </svg>
-      {activeCell && (
-        <div className="absolute top-2 left-2 pointer-events-none z-10">
-          <FeChartTooltipCard
-            title={`${activeCell.row} × ${activeCell.col}`}
-            rows={[
-              {
-                label: 'مقدار محاسبه‌شده',
-                value: activeCell.val === null ? 'غایب (N/A)' : `${activeCell.val.toFixed(2)} ${matrix.unit}`,
-                color: activeCell.val === null ? '#94a3b8' : activeCell.val >= 0 ? '#10b981' : '#ef4444',
-              },
-            ]}
-            note={matrix.guideFa}
+          ))}
+          {rows.map((row, r) => (
+            <g key={row}>
+              <text x={labelW - 10} y={topH + r * cellH + cellH / 2 + 3.5} fontSize="10.5" fill={FE_CHART_THEME.label} textAnchor="end" fontWeight={600}>
+                {row.length > 14 ? `${row.slice(0, 14)}…` : row}
+              </text>
+              {matrix.cols.map((_, c) => {
+                const v = vals[r]?.[c] ?? null;
+                const isHot = hover && hover.r === r && hover.c === c;
+                const isRowCol = hover && (hover.r === r || hover.c === c) && !isHot;
+                const txtColor = v === null ? '#7E91A8' : '#F1F5F9';
+                return (
+                  <g key={`${r}-${c}`} onMouseEnter={() => setHover({ r, c })} style={{ cursor: 'crosshair' }}>
+                    <rect
+                      x={labelW + c * cellW + 2}
+                      y={topH + r * cellH + 2}
+                      width={cellW - 4}
+                      height={cellH - 4}
+                      rx={4}
+                      fill={feDivergingColor(v, matrix.minVal, matrix.maxVal)}
+                      stroke={isHot ? '#38BDF8' : isRowCol ? 'rgba(148,163,184,0.38)' : 'rgba(148,163,184,0.08)'}
+                      strokeWidth={isHot ? 1.8 : 1}
+                    />
+                    <text
+                      x={labelW + c * cellW + cellW / 2}
+                      y={topH + r * cellH + cellH / 2 + 3.8}
+                      fontSize={compact ? '9.5' : '10.5'}
+                      fontWeight={isHot ? 700 : 500}
+                      fill={txtColor}
+                      textAnchor="middle"
+                      style={{ fontVariantNumeric: 'tabular-nums' }}
+                    >
+                      {v === null ? '—' : matrix.unit === '%' ? `${v.toFixed(0)}%` : v.toFixed(2)}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          ))}
+        </svg>
+        {activeCell && (
+          <div className="absolute top-2 left-2 pointer-events-none z-10">
+            <FeChartTooltipCard
+              title={`${activeCell.row} × ${activeCell.col}`}
+              rows={[
+                {
+                  label: 'مقدار محاسبه‌شده',
+                  value: activeCell.val === null ? 'غایب (N/A)' : `${activeCell.val.toFixed(2)} ${matrix.unit}`,
+                  color: activeCell.val === null ? FE_CHART_THEME.tick : activeCell.val >= 0 ? FE_CHART_THEME.positiveSoft : FE_CHART_THEME.negativeSoft,
+                },
+              ]}
+              note={matrix.guideFa}
+            />
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1" style={{ color: 'var(--term-muted)' }}>
+        <span>{matrix.title}</span>
+        <div className="flex items-center gap-2" dir="ltr">
+          <span className="font-mono tabular-nums">{matrix.minVal}{matrix.unit}</span>
+          <span
+            className="inline-block w-28 h-2 rounded-sm"
+            style={{ background: 'linear-gradient(90deg, rgba(244,63,94,0.88) 0%, rgba(51,65,85,0.45) 50%, rgba(16,185,129,0.88) 100%)' }}
           />
+          <span className="font-mono tabular-nums">+{matrix.maxVal}{matrix.unit}</span>
         </div>
-      )}
+      </div>
     </div>
   );
 }
 
-function FeSvgSunburstChart({ root, size = 310, unitLabel = 'میلیارد ریال' }: {
+function FeSvgSunburstChart({ root, size = 320, unitLabel = 'میلیارد ریال' }: {
   root: FeHierarchyNode;
   size?: number;
   unitLabel?: string;
@@ -58198,10 +63390,11 @@ function FeSvgSunburstChart({ root, size = 310, unitLabel = 'میلیارد ری
   const [hoverArc, setHoverArc] = useState<FeSunburstArc | null>(null);
   const arcs = useMemo(() => feBuildSunburstArcs(root, 3), [root]);
   const rootTotal = useMemo(() => feNodePositiveTotal(root), [root]);
+  const topArcs = useMemo(() => arcs.filter((a) => a.depth === 1).slice(0, 6), [arcs]);
 
   if (arcs.length === 0 || !(rootTotal > 0)) {
     return (
-      <div className="border p-6 text-center text-xs opacity-70" style={feSubCardStyle}>
+      <div className="border p-6 text-center text-xs" style={{ ...feSubCardStyle, color: 'var(--term-muted)' }}>
         داده مثبت و کافی برای ترسیم نمودار خورشیدی (Sunburst) در این بخش موجود نیست.
       </div>
     );
@@ -58210,8 +63403,15 @@ function FeSvgSunburstChart({ root, size = 310, unitLabel = 'میلیارد ری
   const cy = 175;
 
   return (
-    <div className="relative flex flex-col items-center justify-center" onMouseLeave={() => setHoverArc(null)}>
+    <div className="relative flex flex-col items-center justify-center gap-2" onMouseLeave={() => setHoverArc(null)}>
       <svg viewBox="0 0 350 350" className="w-full" style={{ maxWidth: `${size}px`, height: `${size}px` }}>
+        <defs>
+          <radialGradient id="feSunCenter" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="rgba(56, 189, 248, 0.14)" />
+            <stop offset="100%" stopColor="rgba(12, 17, 25, 0)" />
+          </radialGradient>
+        </defs>
+        <circle cx={cx} cy={cy} r={44} fill="url(#feSunCenter)" />
         {arcs.map((arc) => {
           const d = feArcSvgPath(cx, cy, arc.innerR, arc.outerR, arc.startAngle, arc.endAngle);
           if (!d) return null;
@@ -58221,24 +63421,46 @@ function FeSvgSunburstChart({ root, size = 310, unitLabel = 'میلیارد ری
               key={arc.id}
               d={d}
               fill={arc.color}
-              opacity={hoverArc ? (active ? 1 : 0.42) : (arc.depth === 1 ? 0.92 : 0.78)}
+              opacity={hoverArc ? (active ? 1 : 0.34) : (arc.depth === 1 ? 0.92 : arc.depth === 2 ? 0.78 : 0.64)}
               stroke="var(--term-surface)"
-              strokeWidth={active ? 1.8 : 0.9}
+              strokeWidth={active ? 2 : 1}
               onMouseEnter={() => setHoverArc(arc)}
-              style={{ cursor: 'pointer', transition: 'opacity 140ms ease' }}
+              style={{
+                cursor: 'pointer',
+                transition: 'opacity 150ms ease, filter 150ms ease',
+                filter: active ? 'brightness(1.16)' : 'none',
+              }}
             />
           );
         })}
-        <text x={cx} y={cy - 6} textAnchor="middle" fill="var(--term-text)" fontSize="11" fontWeight={700}>
+        <text x={cx} y={cy - 7} textAnchor="middle" fill="var(--term-text)" fontSize="11" fontWeight={700}>
           {hoverArc ? (hoverArc.name.length > 14 ? `${hoverArc.name.slice(0, 14)}…` : hoverArc.name) : root.name}
         </text>
-        <text x={cx} y={cy + 12} textAnchor="middle" fill="var(--term-accent)" fontSize="12" fontWeight={700} style={{ fontVariantNumeric: 'tabular-nums' }}>
+        <text x={cx} y={cy + 12} textAnchor="middle" fill={hoverArc?.color ?? FE_CHART_THEME.accent} fontSize="13" fontWeight={700} style={{ fontVariantNumeric: 'tabular-nums' }}>
           {hoverArc ? `${hoverArc.pctOfRoot.toFixed(1)}%` : '100%'}
         </text>
-        <text x={cx} y={cy + 27} textAnchor="middle" fill="#94a3b8" fontSize="9.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
+        <text x={cx} y={cy + 27} textAnchor="middle" fill={FE_CHART_THEME.tick} fontSize="9.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
           {(hoverArc ? hoverArc.value : rootTotal).toLocaleString('en-US', { maximumFractionDigits: 0 })}
         </text>
       </svg>
+
+      {topArcs.length > 0 && (
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px]" style={{ color: 'var(--term-muted)' }}>
+          {topArcs.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onMouseEnter={() => setHoverArc(a)}
+              className="flex items-center gap-1.5 cursor-pointer transition-opacity"
+              style={{ opacity: hoverArc && hoverArc.id !== a.id ? 0.55 : 1, color: 'var(--term-text)' }}
+            >
+              <span className="inline-block w-2 h-2 rounded-[2px]" style={{ backgroundColor: a.color }} />
+              <span>{a.name}</span>
+              <span className="font-mono tabular-nums" style={{ color: 'var(--term-muted)' }}>{a.pctOfRoot.toFixed(0)}%</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {hoverArc && (
         <div className="absolute top-2 left-2 pointer-events-none z-10">
@@ -58265,15 +63487,15 @@ function FeSvgBoxPlotChart({ groups, unit = '', height = 270 }: {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   if (groups.length === 0) {
     return (
-      <div className="border p-6 text-center text-xs opacity-70" style={feSubCardStyle}>
+      <div className="border p-6 text-center text-xs" style={{ ...feSubCardStyle, color: 'var(--term-muted)' }}>
         حداقل ۳ مشاهده معتبر در هر گروه برای رسم نمودار جعبه‌ای (Box Plot) لازم است.
       </div>
     );
   }
   const W = 760;
   const H = height;
-  const padL = 62;
-  const padR = 20;
+  const padL = 68;
+  const padR = 22;
   const padT = 18;
   const padB = 34;
   const plotW = W - padL - padR;
@@ -58282,78 +63504,97 @@ function FeSvgBoxPlotChart({ groups, unit = '', height = 270 }: {
   const gMax = Math.max(...groups.map((g) => g.max));
   const span = Math.max(1e-6, gMax - gMin);
   const yAt = (v: number) => padT + (1 - (v - gMin) / span) * plotH;
-  const boxW = Math.min(54, (plotW / groups.length) * 0.48);
+  const boxW = Math.min(58, (plotW / groups.length) * 0.44);
   const active = hoverIdx !== null ? groups[hoverIdx] : null;
 
   return (
-    <div className="relative overflow-x-auto" onMouseLeave={() => setHoverIdx(null)}>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: `${H}px`, display: 'block' }}>
-        {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-          const val = gMin + t * span;
-          const y = yAt(val);
-          return (
-            <g key={t}>
-              <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="rgba(148,163,184,0.16)" strokeDasharray="3 3" />
-              <text x={padL - 8} y={y + 3} textAnchor="end" fontSize="10" fill="#94a3b8" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {val.toLocaleString('en-US', { maximumFractionDigits: Math.abs(val) >= 100 ? 0 : 1 })}
-              </text>
-            </g>
-          );
-        })}
-        {groups.map((g, i) => {
-          const cx = padL + ((i + 0.5) / groups.length) * plotW;
-          const col = FE_PERSPECTIVE_PALETTE[i % FE_PERSPECTIVE_PALETTE.length];
-          const isHot = hoverIdx === i;
-          return (
-            <g key={g.label} onMouseEnter={() => setHoverIdx(i)} style={{ cursor: 'crosshair' }}>
-              <rect x={cx - plotW / (groups.length * 2)} y={padT} width={plotW / groups.length} height={plotH} fill="transparent" />
-              {/* Whisker stem */}
-              <line x1={cx} y1={yAt(g.upperWhisker)} x2={cx} y2={yAt(g.lowerWhisker)} stroke={col} strokeWidth={1.6} />
-              <line x1={cx - boxW * 0.35} y1={yAt(g.upperWhisker)} x2={cx + boxW * 0.35} y2={yAt(g.upperWhisker)} stroke={col} strokeWidth={1.6} />
-              <line x1={cx - boxW * 0.35} y1={yAt(g.lowerWhisker)} x2={cx + boxW * 0.35} y2={yAt(g.lowerWhisker)} stroke={col} strokeWidth={1.6} />
-              {/* IQR box */}
-              <rect
-                x={cx - boxW / 2}
-                y={yAt(g.q3)}
-                width={boxW}
-                height={Math.max(2, yAt(g.q1) - yAt(g.q3))}
-                fill={col}
-                fillOpacity={isHot ? 0.5 : 0.28}
-                stroke={isHot ? '#f8fafc' : col}
-                strokeWidth={isHot ? 1.8 : 1.3}
-                rx={3}
-              />
-              {/* Median */}
-              <line x1={cx - boxW / 2} y1={yAt(g.median)} x2={cx + boxW / 2} y2={yAt(g.median)} stroke="#f8fafc" strokeWidth={2.2} />
-              {/* Mean marker */}
-              <circle cx={cx} cy={yAt(g.mean)} r={3} fill="#f59e0b" />
-              {/* Outliers */}
-              {g.outliers.slice(0, 12).map((ov, k) => (
-                <circle key={k} cx={cx} cy={yAt(ov)} r={2.8} fill="none" stroke="#ef4444" strokeWidth={1.2} />
-              ))}
-              <text x={cx} y={H - 12} textAnchor="middle" fontSize="10.5" fill="#cbd5e1" fontWeight={600}>
-                {g.label}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-      {active && (
-        <div className="absolute top-2 left-2 pointer-events-none z-10">
-          <FeChartTooltipCard
-            title={`${active.label} (n=${active.n})`}
-            rows={[
-              { label: 'بیشینه (Max)', value: `${active.max.toFixed(2)} ${unit}` },
-              { label: 'چارک سوم (Q3)', value: `${active.q3.toFixed(2)} ${unit}` },
-              { label: 'میانه (Median)', value: `${active.median.toFixed(2)} ${unit}`, color: '#10b981' },
-              { label: 'میانگین (Mean)', value: `${active.mean.toFixed(2)} ${unit}`, color: '#f59e0b' },
-              { label: 'چارک اول (Q1)', value: `${active.q1.toFixed(2)} ${unit}` },
-              { label: 'کمینه (Min)', value: `${active.min.toFixed(2)} ${unit}` },
-              { label: 'نقاط پرت', value: String(active.outliers.length), color: active.outliers.length > 0 ? '#ef4444' : undefined },
-            ]}
-          />
-        </div>
-      )}
+    <div className="space-y-1.5">
+      <div className="relative overflow-x-auto" onMouseLeave={() => setHoverIdx(null)}>
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: `${H}px`, display: 'block' }}>
+          <defs>
+            {groups.map((g, i) => {
+              const col = FE_PERSPECTIVE_PALETTE[i % FE_PERSPECTIVE_PALETTE.length];
+              return (
+                <linearGradient key={g.label} id={`feBoxGrad-${i}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={col} stopOpacity={0.58} />
+                  <stop offset="100%" stopColor={col} stopOpacity={0.18} />
+                </linearGradient>
+              );
+            })}
+          </defs>
+          {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+            const val = gMin + t * span;
+            const y = yAt(val);
+            return (
+              <g key={t}>
+                <line x1={padL} y1={y} x2={W - padR} y2={y} stroke={FE_CHART_THEME.grid} strokeDasharray="3 4" />
+                <text x={padL - 9} y={y + 3.5} textAnchor="end" fontSize="10" fill={FE_CHART_THEME.tick} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {val.toLocaleString('en-US', { maximumFractionDigits: Math.abs(val) >= 100 ? 0 : 1 })}
+                </text>
+              </g>
+            );
+          })}
+          {groups.map((g, i) => {
+            const cx = padL + ((i + 0.5) / groups.length) * plotW;
+            const col = FE_PERSPECTIVE_PALETTE[i % FE_PERSPECTIVE_PALETTE.length];
+            const isHot = hoverIdx === i;
+            const meanY = yAt(g.mean);
+            return (
+              <g key={g.label} onMouseEnter={() => setHoverIdx(i)} style={{ cursor: 'crosshair' }}>
+                <rect x={cx - plotW / (groups.length * 2)} y={padT} width={plotW / groups.length} height={plotH} fill={isHot ? FE_CHART_THEME.cursorFill : 'transparent'} rx={4} />
+                <line x1={cx} y1={yAt(g.upperWhisker)} x2={cx} y2={yAt(g.lowerWhisker)} stroke={col} strokeOpacity={0.85} strokeWidth={1.6} strokeDasharray="2 2" />
+                <line x1={cx - boxW * 0.34} y1={yAt(g.upperWhisker)} x2={cx + boxW * 0.34} y2={yAt(g.upperWhisker)} stroke={col} strokeWidth={2} strokeLinecap="round" />
+                <line x1={cx - boxW * 0.34} y1={yAt(g.lowerWhisker)} x2={cx + boxW * 0.34} y2={yAt(g.lowerWhisker)} stroke={col} strokeWidth={2} strokeLinecap="round" />
+                <rect
+                  x={cx - boxW / 2}
+                  y={yAt(g.q3)}
+                  width={boxW}
+                  height={Math.max(4, yAt(g.q1) - yAt(g.q3))}
+                  fill={`url(#feBoxGrad-${i})`}
+                  stroke={isHot ? '#E5EEF7' : col}
+                  strokeWidth={isHot ? 1.9 : 1.3}
+                  rx={4}
+                />
+                <line x1={cx - boxW / 2} y1={yAt(g.median)} x2={cx + boxW / 2} y2={yAt(g.median)} stroke="#F8FAFC" strokeWidth={2.4} strokeLinecap="round" />
+                <polygon
+                  points={`${cx},${meanY - 4.5} ${cx + 4.5},${meanY} ${cx},${meanY + 4.5} ${cx - 4.5},${meanY}`}
+                  fill={FE_CHART_THEME.warning}
+                  stroke="var(--term-surface)"
+                  strokeWidth={1}
+                />
+                {g.outliers.slice(0, 12).map((ov, k) => (
+                  <circle key={k} cx={cx} cy={yAt(ov)} r={3} fill="rgba(244,63,94,0.18)" stroke={FE_CHART_THEME.negative} strokeWidth={1.2} />
+                ))}
+                <text x={cx} y={H - 12} textAnchor="middle" fontSize="10.5" fill={FE_CHART_THEME.label} fontWeight={600}>
+                  {g.label}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+        {active && (
+          <div className="absolute top-2 left-2 pointer-events-none z-10">
+            <FeChartTooltipCard
+              title={`${active.label} (n=${active.n})`}
+              rows={[
+                { label: 'بیشینه (Max)', value: `${active.max.toFixed(2)} ${unit}` },
+                { label: 'چارک سوم (Q3)', value: `${active.q3.toFixed(2)} ${unit}` },
+                { label: 'میانه (Median)', value: `${active.median.toFixed(2)} ${unit}`, color: FE_CHART_THEME.positiveSoft },
+                { label: 'میانگین (Mean)', value: `${active.mean.toFixed(2)} ${unit}`, color: FE_CHART_THEME.warning },
+                { label: 'چارک اول (Q1)', value: `${active.q1.toFixed(2)} ${unit}` },
+                { label: 'کمینه (Min)', value: `${active.min.toFixed(2)} ${unit}` },
+                { label: 'نقاط پرت', value: String(active.outliers.length), color: active.outliers.length > 0 ? FE_CHART_THEME.negativeSoft : undefined },
+              ]}
+            />
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-3 text-[11px]" style={{ color: 'var(--term-muted)' }}>
+        <span className="flex items-center gap-1.5"><span className="inline-block w-3 h-2 rounded-[2px]" style={{ background: 'rgba(56,189,248,0.45)', border: '1px solid #38BDF8' }} />محدوده IQR (Q1–Q3)</span>
+        <span className="flex items-center gap-1.5"><span className="inline-block w-3 h-0.5" style={{ background: '#F8FAFC' }} />میانه</span>
+        <span className="flex items-center gap-1.5"><span className="inline-block w-2 h-2 rotate-45" style={{ background: FE_CHART_THEME.warning }} />میانگین</span>
+        <span className="flex items-center gap-1.5"><span className="inline-block w-2 h-2 rounded-full" style={{ border: `1.5px solid ${FE_CHART_THEME.negative}` }} />نقطه پرت</span>
+      </div>
     </div>
   );
 }
@@ -58362,7 +63603,7 @@ function FeTreemapCustomCell(props: {
   x?: number; y?: number; width?: number; height?: number;
   name?: string; value?: number; color?: string; depth?: number;
 }) {
-  const { x = 0, y = 0, width = 0, height = 0, name = '', value = 0, color = '#10b981', depth = 1 } = props;
+  const { x = 0, y = 0, width = 0, height = 0, name = '', value = 0, color = FE_CHART_THEME.accent, depth = 1 } = props;
   if (width < 4 || height < 4) return null;
   const fill = color || FE_PERSPECTIVE_PALETTE[(depth + name.length) % FE_PERSPECTIVE_PALETTE.length];
   return (
@@ -58372,19 +63613,19 @@ function FeTreemapCustomCell(props: {
         y={y + 1}
         width={Math.max(0, width - 2)}
         height={Math.max(0, height - 2)}
-        rx={3}
+        rx={4}
         fill={fill}
-        fillOpacity={depth === 1 ? 0.86 : 0.72}
+        fillOpacity={depth === 1 ? 0.88 : 0.72}
         stroke="var(--term-surface)"
         strokeWidth={1}
       />
       {width > 56 && height > 28 && (
         <>
-          <text x={x + width / 2} y={y + height / 2 - 2} textAnchor="middle" fill="#f8fafc" fontSize="10.5" fontWeight={700}>
+          <text x={x + width / 2} y={y + height / 2 - 2} textAnchor="middle" fill="#F8FAFC" fontSize="10.5" fontWeight={700}>
             {name.length > 14 ? `${name.slice(0, 14)}…` : name}
           </text>
           {height > 44 && (
-            <text x={x + width / 2} y={y + height / 2 + 12} textAnchor="middle" fill="rgba(248,250,252,0.85)" fontSize="9.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            <text x={x + width / 2} y={y + height / 2 + 12} textAnchor="middle" fill="rgba(248,250,252,0.88)" fontSize="9.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
               {Number(value).toLocaleString('en-US', { maximumFractionDigits: 0 })}
             </text>
           )}
@@ -58392,43 +63633,6 @@ function FeTreemapCustomCell(props: {
       )}
     </g>
   );
-}
-
-const PSP_VERSION = '5.14.0';
-const PSP_BASES = ['/vendor/perspective', 'https://cdn.jsdelivr.net/npm/@perspective-dev'];
-let pspRuntime: Promise<any> | null = null;
-
-/** Loads Perspective once: local node_modules first, then the pinned CDN build. */
-function loadPerspective(): Promise<any> {
-  if (pspRuntime) return pspRuntime;
-  pspRuntime = (async () => {
-    let lastError: unknown;
-    for (const base of PSP_BASES) {
-      const url = (pkg: string, file: string) =>
-        `${base}/${pkg}${base.startsWith('http') ? `@${PSP_VERSION}` : ''}/dist/${file}`;
-      try {
-        const viewerUrl = url('viewer', 'cdn/perspective-viewer.js');
-        await import(viewerUrl);
-        const gridUrl = url('viewer-datagrid', 'cdn/perspective-viewer-datagrid.js');
-        const chartsUrl = url('viewer-charts', 'cdn/perspective-viewer-charts.js');
-        const clientUrl = url('client', 'cdn/perspective.js');
-        const [, , client] = await Promise.all([import(gridUrl), import(chartsUrl), import(clientUrl)]);
-        if (!document.getElementById('psp-themes')) {
-          const link = document.createElement('link');
-          link.id = 'psp-themes';
-          link.rel = 'stylesheet';
-          link.href = url('viewer', 'css/themes.css');
-          document.head.appendChild(link);
-        }
-        return await (client.default ?? client).worker();
-      } catch (err) {
-        lastError = err;
-      }
-    }
-    pspRuntime = null;
-    throw lastError;
-  })();
-  return pspRuntime;
 }
 
 type PspRow = Record<string, string | number | null>;
@@ -58441,49 +63645,263 @@ interface PspChartSpec {
   wide?: boolean;
 }
 
-function PspCard({ spec }: { spec: PspChartSpec }) {
-  const host = useRef<HTMLDivElement>(null);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [error, setError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  const dataKey = JSON.stringify([spec.rows, spec.config]);
+const PSP_COLORS = ['#38bdf8', '#f59e0b', '#34d399', '#f472b6', '#a78bfa', '#fb7185', '#facc15', '#2dd4bf'];
+const pspFmt = (v: number) => v.toLocaleString('fa-IR', { notation: 'compact', maximumFractionDigits: 2 });
+const pspNum = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const pspUniq = (rows: PspRow[], key: string) => Array.from(new Set(rows.map((r) => String(r[key] ?? ''))));
+const pspTicks = (lo: number, hi: number) => Array.from({ length: 5 }, (_, i) => lo + ((hi - lo) * i) / 4);
 
+function pspAgg(values: number[], how: string): number | null {
+  if (!values.length) return null;
+  if (how === 'sum') return values.reduce((a, b) => a + b, 0);
+  if (how === 'avg') return values.reduce((a, b) => a + b, 0) / values.length;
+  return values[values.length - 1];
+}
+
+/** رسم مستقیم SVG از همان تنظیمات نمودار؛ بدون کتابخانهٔ بیرونی */
+function PspNativeChart({ spec }: { spec: PspChartSpec }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 640, h: 340 });
   useEffect(() => {
-    if (!spec.rows.length || !host.current) return;
-    let cancelled = false;
-    let viewer: any = null;
-    let table: any = null;
-    const dispose = async () => {
-      try {
-        if (viewer) { await viewer.delete(); viewer.remove(); viewer = null; }
-        if (table) { await table.delete(); table = null; }
-      } catch { /* already released */ }
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      if (el.clientWidth > 0 && el.clientHeight > 0) setSize({ w: el.clientWidth, h: el.clientHeight });
     };
-    setStatus('loading');
-    (async () => {
-      try {
-        const worker = await loadPerspective();
-        if (cancelled) return;
-        table = await worker.table(spec.rows);
-        if (cancelled || !host.current) return void dispose();
-        viewer = document.createElement('perspective-viewer');
-        viewer.setAttribute('theme', 'Pro Dark');
-        host.current.replaceChildren(viewer);
-        await viewer.load(table);
-        await viewer.restore({ theme: 'Pro Dark', settings: false, ...spec.config });
-        if (cancelled) return void dispose();
-        setStatus('ready');
-      } catch (err) {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : String(err));
-        setStatus('error');
-      }
-    })();
-    const resize = new ResizeObserver(() => { void viewer?.resize?.()?.catch?.(() => {}); });
-    resize.observe(host.current);
-    return () => { cancelled = true; resize.disconnect(); void dispose(); };
-  }, [dataKey, attempt]);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
+  const cfg = spec.config as { plugin: string; group_by?: string[]; split_by?: string[]; columns: (string | null)[]; aggregates?: Record<string, string>; sort?: [string, string][] };
+  const rows = spec.rows;
+  const { w, h } = size;
+  const cols = cfg.columns.filter((c): c is string => !!c);
+  const gKey = cfg.group_by?.[0] ?? '';
+  const sKey = cfg.split_by?.[0];
+  const legendH = 22;
+  const L = 58, R = 32, T = 8, B = 30;
+  const pw = Math.max(10, w - L - R);
+  const ph = Math.max(10, h - T - B - legendH);
+
+  const yAxis = (lo: number, hi: number, y: (v: number) => number) =>
+    pspTicks(lo, hi).map((t, i) => (
+      <g key={i}>
+        <line x1={L} x2={w - R} y1={y(t)} y2={y(t)} stroke="#2a313c" />
+        <text x={L - 6} y={y(t) + 4} textAnchor="end" fontSize="11" fill="#a8b3c1">{pspFmt(t)}</text>
+      </g>
+    ));
+  const xLabels = (labels: string[], x: (i: number) => number) => {
+    const step = Math.max(1, Math.ceil(labels.length / Math.max(1, Math.floor(pw / 90))));
+    return labels.map((l, i) => i % step === 0 && (
+      <text key={i} x={x(i)} y={T + ph + 18} textAnchor="middle" fontSize="11" fill="#a8b3c1">{l.length > 16 ? `${l.slice(0, 15)}…` : l}</text>
+    ));
+  };
+  const frame = (body: React.ReactNode, legend: string[] = []) => (
+    <div ref={ref} className="psp-host">
+      <svg width={w} height={h} role="img" aria-label={spec.title}>
+        {body}
+        {legend.slice(0, 8).map((name, i) => (
+          <g key={name} transform={`translate(${L + i * Math.min(120, pw / Math.min(legend.length, 8))}, ${h - 8})`}>
+            <rect width="9" height="9" y="-9" fill={PSP_COLORS[i % PSP_COLORS.length]} />
+            <text x="13" y="0" fontSize="11" fill="#e6edf3">{name}</text>
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+
+  // نمودار پراکندگی و خطی با دو محور عددی
+  if (cfg.plugin === 'X/Y Scatter' || cfg.plugin === 'X/Y Line' || cfg.plugin === 'Density') {
+    const [xk, yk] = cols;
+    const labelKey = cfg.columns[4];
+    const pts = rows
+      .map((r) => ({ x: pspNum(r[xk]), y: pspNum(r[yk]), label: labelKey ? String(r[labelKey]) : '' }))
+      .filter((p): p is { x: number; y: number; label: string } => p.x !== null && p.y !== null);
+    if (!pts.length) return frame(<text x={w / 2} y={h / 2} textAnchor="middle" fill="#a8b3c1">داده‌ای نیست</text>);
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const X = (v: number) => L + ((v - x0) / (x1 - x0 || 1)) * pw;
+    const Y = (v: number) => T + ph - ((v - y0) / (y1 - y0 || 1)) * ph;
+    let marks: React.ReactNode;
+    if (cfg.plugin === 'Density') {
+      const nx = 24, ny = 16;
+      const bins = new Array<number>(nx * ny).fill(0);
+      pts.forEach((p) => {
+        const i = Math.min(nx - 1, Math.floor(((p.x - x0) / (x1 - x0 || 1)) * nx));
+        const j = Math.min(ny - 1, Math.floor(((p.y - y0) / (y1 - y0 || 1)) * ny));
+        bins[j * nx + i] += 1;
+      });
+      const max = Math.max(...bins);
+      marks = bins.map((n, k) => n > 0 && (
+        <rect key={k} x={L + ((k % nx) * pw) / nx} y={T + ph - ((Math.floor(k / nx) + 1) * ph) / ny} width={pw / nx} height={ph / ny} fill="#38bdf8" opacity={0.15 + (0.85 * n) / max}>
+          <title>{`${n} روز`}</title>
+        </rect>
+      ));
+    } else {
+      marks = (
+        <>
+          {cfg.plugin === 'X/Y Line' && <polyline fill="none" stroke={PSP_COLORS[0]} strokeWidth="2" points={pts.map((p) => `${X(p.x)},${Y(p.y)}`).join(' ')} />}
+          {pts.map((p, i) => (
+            <circle key={i} cx={X(p.x)} cy={Y(p.y)} r="3" fill={PSP_COLORS[0]} opacity="0.75">
+              <title>{`${p.label} ${xk}: ${pspFmt(p.x)} | ${yk}: ${pspFmt(p.y)}`}</title>
+            </circle>
+          ))}
+        </>
+      );
+    }
+    return frame(<>{yAxis(y0, y1, Y)}{xLabels(pspTicks(x0, x1).map(pspFmt), (i) => L + (pw * i) / 4)}{marks}</>);
+  }
+
+  if (cfg.plugin === 'Sunburst') {
+    const [outer, inner] = cfg.group_by!;
+    const root: FeHierarchyNode = {
+      name: spec.title,
+      children: pspUniq(rows, outer).map((o) => ({
+        name: o,
+        children: rows.filter((r) => String(r[outer]) === o).map((r) => ({ name: String(r[inner]), value: pspNum(r[cols[0]]) ?? 0 })),
+      })),
+    };
+    return <div ref={ref} className="psp-host" style={{ overflow: 'auto' }}><FeSvgSunburstChart root={root} size={Math.min(w, h, 340)} /></div>;
+  }
+
+  const how = (c: string) => cfg.aggregates?.[c] ?? 'last';
+  const valuesOf = (list: PspRow[], c: string) => list.map((r) => pspNum(r[c])).filter((v): v is number => v !== null);
+  const groups = pspUniq(rows, gKey);
+  const byGroup = new Map<string, PspRow[]>(groups.map((g) => [g, []]));
+  rows.forEach((r) => byGroup.get(String(r[gKey] ?? ''))!.push(r));
+  const splits = sKey ? pspUniq(rows, sKey).sort() : [];
+
+  if (cfg.plugin === 'Heatmap') {
+    const cells = groups.map((g) => splits.map((s) => pspAgg(valuesOf(byGroup.get(g)!.filter((r) => String(r[sKey!]) === s), cols[0]), how(cols[0]))));
+    const abs = Math.max(1e-9, ...cells.flat().map((v) => Math.abs(v ?? 0)));
+    const left = 90, cw = (w - left) / Math.max(1, splits.length), ch = (h - 20) / Math.max(1, groups.length);
+    return frame(
+      <>
+        {splits.map((s, i) => <text key={s} x={left + cw * (i + 0.5)} y={h - 6} textAnchor="middle" fontSize="11" fill="#a8b3c1">{s}</text>)}
+        {groups.map((g, j) => (
+          <g key={g}>
+            <text x={left - 6} y={ch * (j + 0.5) + 4} textAnchor="end" fontSize="11" fill="#a8b3c1" direction="ltr">{g}</text>
+            {cells[j].map((v, i) => v !== null && (
+              <g key={i}>
+                <rect x={left + cw * i} y={ch * j} width={Math.max(0, cw - 1)} height={Math.max(0, ch - 1)} fill={v >= 0 ? '#10b981' : '#f43f5e'} opacity={0.15 + (0.85 * Math.abs(v)) / abs}>
+                  <title>{`${g} ${splits[i]}: ${pspFmt(v)}`}</title>
+                </rect>
+                {cw > 44 && ch > 14 && <text x={left + cw * (i + 0.5)} y={ch * (j + 0.5) + 4} textAnchor="middle" fontSize="10" fill="#fff">{pspFmt(v)}</text>}
+              </g>
+            ))}
+          </g>
+        ))}
+      </>,
+    );
+  }
+
+  if (cfg.plugin === 'Box') {
+    const q = (a: number[], p: number) => {
+      const i = (a.length - 1) * p, lo = Math.floor(i);
+      return a[lo] + (a[Math.ceil(i)] - a[lo]) * (i - lo);
+    };
+    const boxes = groups.map((g) => ({ g, a: valuesOf(byGroup.get(g)!, cols[0]).sort((x, y) => x - y) })).filter((b) => b.a.length);
+    const all = boxes.flatMap((b) => b.a);
+    const lo = Math.min(0, ...all), hi = Math.max(0, ...all);
+    const Y = (v: number) => T + ph - ((v - lo) / (hi - lo || 1)) * ph;
+    const bw = pw / Math.max(1, boxes.length);
+    return frame(
+      <>
+        {yAxis(lo, hi, Y)}
+        {xLabels(boxes.map((b) => b.g), (i) => L + bw * (i + 0.5))}
+        {boxes.map((b, i) => {
+          const cx = L + bw * (i + 0.5), half = Math.min(18, bw * 0.35);
+          return (
+            <g key={b.g}>
+              <line x1={cx} x2={cx} y1={Y(b.a[b.a.length - 1])} y2={Y(b.a[0])} stroke="#a8b3c1" />
+              <rect x={cx - half} y={Y(q(b.a, 0.75))} width={half * 2} height={Math.max(1, Y(q(b.a, 0.25)) - Y(q(b.a, 0.75)))} fill="#0c4a6e" stroke="#38bdf8">
+                <title>{`${b.g} | میانه: ${pspFmt(q(b.a, 0.5))}`}</title>
+              </rect>
+              <line x1={cx - half} x2={cx + half} y1={Y(q(b.a, 0.5))} y2={Y(q(b.a, 0.5))} stroke="#fff" />
+            </g>
+          );
+        })}
+      </>,
+    );
+  }
+
+  // خطی، سطحی، ستونی و نقطه‌ای
+  const series = sKey
+    ? splits.map((s) => ({ name: s, data: groups.map((g) => pspAgg(valuesOf(byGroup.get(g)!.filter((r) => String(r[sKey]) === s), cols[0]), how(cols[0]))) }))
+    : cols.map((c) => ({ name: c, data: groups.map((g) => pspAgg(valuesOf(byGroup.get(g)!, c), how(c))) }));
+  let labels = groups;
+  if (cfg.sort) {
+    const order = groups.map((_, i) => i).sort((a, b) => (series[0].data[b] ?? 0) - (series[0].data[a] ?? 0));
+    labels = order.map((i) => groups[i]);
+    series.forEach((s) => { s.data = order.map((i) => s.data[i]); });
+  }
+  const all = series.flatMap((s) => s.data).filter((v): v is number => v !== null);
+  if (!all.length) return frame(<text x={w / 2} y={h / 2} textAnchor="middle" fill="#a8b3c1">داده‌ای نیست</text>);
+  const isBar = cfg.plugin === 'Y Bar' || cfg.plugin === 'X Bar';
+  const zero = isBar || cfg.plugin === 'Y Area';
+  const lo = zero ? Math.min(0, ...all) : Math.min(...all);
+  const hi = zero ? Math.max(0, ...all) : Math.max(...all);
+  const legend = series.length > 1 ? series.map((s) => s.name) : [];
+
+  if (cfg.plugin === 'X Bar') {
+    const left = 140, bh = (h - legendH) / Math.max(1, labels.length);
+    const X = (v: number) => left + ((v - lo) / (hi - lo || 1)) * Math.max(10, w - left - 70);
+    return frame(
+      <>
+        {labels.map((l, i) => {
+          const v = series[0].data[i] ?? 0;
+          return (
+            <g key={l}>
+              <text x={4} y={bh * (i + 0.5) + 4} fontSize="11" fill="#e6edf3">{l.length > 24 ? `${l.slice(0, 23)}…` : l}</text>
+              <rect x={Math.min(X(0), X(v))} y={bh * i + bh * 0.2} width={Math.abs(X(v) - X(0))} height={bh * 0.6} fill={PSP_COLORS[0]}><title>{`${l}: ${pspFmt(v)}`}</title></rect>
+              <text x={Math.max(X(0), X(v)) + 5} y={bh * (i + 0.5) + 4} fontSize="11" fill="#a8b3c1">{pspFmt(v)}</text>
+            </g>
+          );
+        })}
+      </>,
+    );
+  }
+
+  const n = labels.length;
+  const slot = pw / Math.max(1, n);
+  const X = (i: number) => (isBar ? L + slot * (i + 0.5) : L + (n > 1 ? (pw * i) / (n - 1) : pw / 2));
+  const Y = (v: number) => T + ph - ((v - lo) / (hi - lo || 1)) * ph;
+  return frame(
+    <>
+      {yAxis(lo, hi, Y)}
+      {xLabels(labels, X)}
+      {series.map((s, si) => {
+        const color = PSP_COLORS[si % PSP_COLORS.length];
+        const pts = s.data.map((v, i) => (v === null ? null : { i, v, x: X(i), y: Y(v) })).filter((p): p is { i: number; v: number; x: number; y: number } => p !== null);
+        if (isBar) {
+          const bw = (slot * 0.8) / series.length;
+          return <g key={s.name}>{pts.map((p) => (
+            <rect key={p.i} x={p.x - slot * 0.4 + bw * si} y={Math.min(p.y, Y(0))} width={Math.max(0.5, bw)} height={Math.abs(Y(0) - p.y)} fill={series.length === 1 && p.v < 0 ? '#f43f5e' : color}>
+              <title>{`${labels[p.i]} ${s.name}: ${pspFmt(p.v)}`}</title>
+            </rect>
+          ))}</g>;
+        }
+        const line = pts.map((p) => `${p.x},${p.y}`).join(' ');
+        return (
+          <g key={s.name}>
+            {cfg.plugin === 'Y Area' && pts.length > 1 && <polygon fill={color} opacity="0.25" points={`${pts[0].x},${Y(0)} ${line} ${pts[pts.length - 1].x},${Y(0)}`} />}
+            {cfg.plugin !== 'Y Scatter' && <polyline fill="none" stroke={color} strokeWidth="1.8" points={line} />}
+            {pts.map((p) => (
+              <circle key={p.i} cx={p.x} cy={p.y} r={cfg.plugin === 'Y Scatter' || pts.length < 20 ? 3 : 4} fill={color} opacity={cfg.plugin === 'Y Scatter' || pts.length < 20 ? 1 : 0}>
+                <title>{`${labels[p.i]} ${s.name}: ${pspFmt(p.v)}`}</title>
+              </circle>
+            ))}
+          </g>
+        );
+      })}
+    </>,
+    legend,
+  );
+}
+
+function PspCard({ spec }: { spec: PspChartSpec }) {
   return (
     <article className={`psp-card${spec.wide ? ' psp-wide' : ''}`}>
       <header>
@@ -58494,16 +63912,7 @@ function PspCard({ spec }: { spec: PspChartSpec }) {
       {!spec.rows.length ? (
         <div className="psp-state">برای این نمودار داده واقعی وجود ندارد. قیمت‌ها را زنده دریافت کنید یا گزارش کدال را بارگذاری کنید.</div>
       ) : (
-        <div className="psp-stage" dir="ltr">
-          <div ref={host} className="psp-host" />
-          {status === 'loading' && <div className="psp-state psp-over">در حال رسم نمودار…</div>}
-          {status === 'error' && (
-            <div className="psp-state psp-over" dir="rtl">
-              <span>نمودار رسم نشد: {error}</span>
-              <button type="button" onClick={() => setAttempt((n) => n + 1)}>تلاش دوباره</button>
-            </div>
-          )}
-        </div>
+        <div className="psp-stage" dir="ltr"><PspNativeChart spec={spec} /></div>
       )}
     </article>
   );
@@ -58563,17 +63972,23 @@ function FeCleanTreemapCard({
 
   const tileColor = (chg?: number | null, idx = 0) => {
     if (mode === 'fin') {
-      const finColors = ['#0f766e', '#0369a1', '#1d4ed8', '#4f46e5', '#0e7490', '#334155', '#155e75'];
+      const finColors = ['#0284C7', '#0891B2', '#0D9488', '#059669', '#4F46E5', '#2563EB', '#334155'];
       return finColors[idx % finColors.length];
     }
     const v = Number(chg ?? 0);
-    if (v >= 4) return '#15803d';
-    if (v >= 1.5) return '#166534';
-    if (v > 0.15) return '#1f4f45';
-    if (v <= -4) return '#b91c1c';
-    if (v <= -1.5) return '#991b1b';
-    if (v < -0.15) return '#5c262d';
-    return '#2b3948';
+    if (Math.abs(v) < 0.15) return '#1E293B';
+    if (v > 0) {
+      const t = Math.min(1, v / 5);
+      const r = Math.round(16 + (16 - 16) * t);
+      const g = Math.round(68 + (185 - 68) * t);
+      const b = Math.round(64 + (129 - 64) * t);
+      return `rgb(${r}, ${g}, ${b})`;
+    }
+    const t = Math.min(1, Math.abs(v) / 5);
+    const r = Math.round(88 + (225 - 88) * t);
+    const g = Math.round(30 + (29 - 30) * t);
+    const b = Math.round(46 + (72 - 46) * t);
+    return `rgb(${r}, ${g}, ${b})`;
   };
 
   return (
@@ -58587,27 +64002,32 @@ function FeCleanTreemapCard({
         <div className="psp-state">برای این نمودار داده واقعی وجود ندارد.</div>
       ) : (
         <div
-          className="relative p-2.5 sm:p-3"
+          className="relative p-2.5 sm:p-3 space-y-2.5"
           style={{ minHeight: wide ? 'clamp(340px, 56vh, 520px)' : 'clamp(280px, 46vh, 390px)' }}
           onMouseLeave={() => setHoverItem(null)}
         >
-          <div className="flex flex-wrap gap-2 h-full w-full items-stretch">
+          <div className="flex flex-wrap gap-2 w-full items-stretch">
             {groupedData.map((grp, gIdx) => {
               const grandTotal = Math.max(1e-6, validItems.reduce((s, x) => s + x.value, 0));
               const grpShare = (grp.total / grandTotal) * 100;
               return (
                 <div
                   key={grp.name}
-                  className="flex flex-col rounded-[6px] border border-slate-700/70 bg-slate-900/50 p-1.5 overflow-hidden"
+                  className="flex flex-col rounded-[6px] border p-1.5 overflow-hidden"
                   style={{
+                    backgroundColor: 'var(--term-panel)',
+                    borderColor: 'var(--term-border)',
                     flexGrow: Math.max(1, Math.round(grp.total * 10)),
                     flexBasis: grpShare >= 38 ? '46%' : grpShare >= 18 ? '28%' : '180px',
                     minWidth: 'min(100%, 150px)',
                   }}
                 >
-                  <div className="flex items-center justify-between gap-2 px-1 pb-1 text-[11.5px] font-bold text-slate-200 border-b border-slate-700/50 mb-1.5">
+                  <div
+                    className="flex items-center justify-between gap-2 px-1 pb-1 text-[11.5px] font-bold border-b mb-1.5"
+                    style={{ color: 'var(--term-text)', borderColor: 'var(--term-border)' }}
+                  >
                     <span className="truncate">{grp.name}</span>
-                    <bdi dir="ltr" className="font-numeric text-[10.5px] text-slate-400 shrink-0 tabular-nums">
+                    <bdi dir="ltr" className="font-numeric text-[10.5px] shrink-0 tabular-nums" style={{ color: 'var(--term-muted)' }}>
                       {grpShare.toFixed(1)}%
                     </bdi>
                   </div>
@@ -58621,9 +64041,13 @@ function FeCleanTreemapCard({
                           onMouseMove={(e) => {
                             const rect = e.currentTarget.closest('.relative')?.getBoundingClientRect();
                             if (!rect) return;
-                            setHoverItem({ item: ch, x: e.clientX - rect.left, y: e.clientY - rect.top });
+                            setHoverItem({
+                              item: ch,
+                              x: Math.max(8, Math.min(e.clientX - rect.left + 12, Math.max(12, rect.width - 252))),
+                              y: Math.max(8, e.clientY - rect.top - 72),
+                            });
                           }}
-                          className="rounded-[4px] border border-white/15 px-2 py-2 flex flex-col items-center justify-center text-center transition-transform duration-150 hover:scale-[1.015] hover:border-white/60 overflow-hidden cursor-default"
+                          className="rounded-[4px] border border-white/15 px-2 py-2 flex flex-col items-center justify-center text-center transition-transform duration-150 hover:scale-[1.015] hover:border-sky-300/70 overflow-hidden cursor-default"
                           style={{
                             backgroundColor: bg,
                             flexGrow: Math.max(1, Math.round(ch.value * 10)),
@@ -58633,7 +64057,7 @@ function FeCleanTreemapCard({
                         >
                           <span
                             className="font-bold text-white leading-snug truncate max-w-full"
-                            style={{ fontSize: shareInGrp >= 35 ? '13.5px' : '12px', textShadow: 'none' }}
+                            style={{ fontSize: shareInGrp >= 35 ? '13.5px' : '12px', textShadow: '0 1px 2px rgba(0,0,0,0.28)' }}
                           >
                             {ch.label}
                           </span>
@@ -58654,21 +64078,37 @@ function FeCleanTreemapCard({
               );
             })}
           </div>
+          {mode === 'market' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1" style={{ color: 'var(--term-muted)' }}>
+              <span>طیف بازده روزانه نمادها</span>
+              <div className="flex items-center gap-2" dir="ltr">
+                <span className="font-mono tabular-nums">-5%</span>
+                <span className="inline-block w-32 h-2 rounded-sm" style={{ background: 'linear-gradient(90deg, rgb(225,29,72) 0%, rgb(30,41,59) 50%, rgb(16,185,129) 100%)' }} />
+                <span className="font-mono tabular-nums">+5%</span>
+              </div>
+            </div>
+          )}
           {hoverItem && (
             <div
-              className="pointer-events-none absolute z-20 rounded-[6px] border border-slate-600 bg-slate-950/95 px-3 py-2 text-[12px] text-slate-100 shadow-xl"
+              className="pointer-events-none absolute z-20 rounded-[6px] border px-3 py-2 text-[12px]"
               style={{
-                left: Math.max(8, Math.min(hoverItem.x + 12, 520)),
-                top: Math.max(8, hoverItem.y - 68),
+                left: hoverItem.x,
+                top: hoverItem.y,
                 maxWidth: '240px',
+                backgroundColor: 'rgba(10, 15, 24, 0.95)',
+                borderColor: 'var(--term-border-strong)',
+                color: 'var(--term-text)',
+                boxShadow: '0 14px 32px -8px rgba(0,0,0,0.62)',
+                backdropFilter: 'blur(10px)',
+                WebkitBackdropFilter: 'blur(10px)',
               }}
             >
               <div className="font-bold truncate">{hoverItem.item.label}</div>
-              <div className="text-[11px] text-slate-400 truncate">{hoverItem.item.group}</div>
+              <div className="text-[11px] truncate" style={{ color: 'var(--term-muted)' }}>{hoverItem.item.group}</div>
               <div className="mt-1 flex items-center justify-between gap-3 font-numeric text-[11.5px]" dir="ltr">
                 <span>{hoverItem.item.valueLabel}</span>
                 {mode === 'market' && hoverItem.item.changePct !== null && hoverItem.item.changePct !== undefined && (
-                  <span className={hoverItem.item.changePct >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                  <span style={{ color: hoverItem.item.changePct >= 0 ? FE_CHART_THEME.positiveSoft : FE_CHART_THEME.negativeSoft, fontWeight: 700 }}>
                     {hoverItem.item.changePct >= 0 ? '+' : ''}{hoverItem.item.changePct.toFixed(2)}%
                   </span>
                 )}
@@ -59231,7 +64671,7 @@ function FundamentalResearchHub({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t" style={{ borderColor: 'var(--term-border)' }}>
           <div>
             <div className="text-[10px] opacity-60">سلامت و تطبیق حسابداری</div>
-            <div className="text-sm font-bold mt-0.5" style={{ color: recon.failed > 0 ? '#ef4444' : '#10b981', fontVariantNumeric: 'tabular-nums' }}>
+            <div className="text-sm font-bold mt-0.5" style={{ color: recon.failed > 0 ? FE_CHART_THEME.negativeSoft : FE_CHART_THEME.positiveSoft, fontVariantNumeric: 'tabular-nums' }}>
               {recon.passed} تأیید / {recon.failed} رد
             </div>
           </div>
@@ -59409,18 +64849,33 @@ function FundamentalResearchHub({
           {/* ─── PANE B: 106-METRIC EXPLORER + COVERAGE CHART ─── */}
           {profilePane === 'metrics' && (
           <div className="space-y-3">
-            <div className="border p-3 space-y-2" style={feCardStyle}>
-              <h2 className="font-bold text-xs">پوشش داده‌ای ۱۰۶ شاخص به تفکیک دسته</h2>
-              <div style={{ height: 210 }}>
+            <div className="border p-3 space-y-2 fe-chart-card" style={feCardStyle}>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h2 className="font-bold text-xs">پوشش داده‌ای ۱۰۶ شاخص به تفکیک دسته</h2>
+                <span className="text-[11px] tabular-nums" style={{ color: 'var(--term-muted)' }}>
+                  {metricsBundle.summary.ok} از {metricsBundle.summary.total} معتبر · {Math.round((metricsBundle.summary.ok / Math.max(1, metricsBundle.summary.total)) * 100)}% پوشش
+                </span>
+              </div>
+              <div style={{ height: 220 }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={catCoverageData} layout="vertical" margin={{ top: 4, right: 20, left: 10, bottom: 4 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.16)" />
-                    <XAxis type="number" tick={{ fontSize: 10, fill: '#94a3b8' }} />
-                    <YAxis type="category" dataKey="name" width={120} tick={{ fontSize: 10, fill: '#cbd5e1' }} />
-                    <Tooltip content={<FeRechartsTooltip unitSuffix="شاخص" />} />
-                    <Legend wrapperStyle={{ fontSize: '11px' }} />
-                    <Bar dataKey="ok" name="معتبر" stackId="a" fill="#10b981" />
-                    <Bar dataKey="missing" name="غایب / هشدار" stackId="a" fill="#64748b" radius={[0, 3, 3, 0]} />
+                  <BarChart data={catCoverageData} layout="vertical" margin={{ top: 6, right: 20, left: 10, bottom: 4 }} barCategoryGap="24%">
+                    <defs>
+                      <linearGradient id="feCovOk" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stopColor={FE_CHART_THEME.positiveDeep} />
+                        <stop offset="100%" stopColor={FE_CHART_THEME.positiveSoft} />
+                      </linearGradient>
+                      <linearGradient id="feCovMiss" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stopColor="#334155" />
+                        <stop offset="100%" stopColor="#475569" />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 4" horizontal={false} stroke={FE_CHART_THEME.grid} />
+                    <XAxis type="number" tick={{ fontSize: 10.5, fill: FE_CHART_THEME.tick }} axisLine={{ stroke: FE_CHART_THEME.grid }} tickLine={false} />
+                    <YAxis type="category" dataKey="name" width={128} tick={{ fontSize: 10.5, fill: FE_CHART_THEME.label }} axisLine={false} tickLine={false} />
+                    <Tooltip cursor={{ fill: FE_CHART_THEME.cursorFill }} content={<FeRechartsTooltip unitSuffix="شاخص" />} />
+                    <Legend wrapperStyle={{ fontSize: '11px', color: FE_CHART_THEME.tick }} iconType="circle" iconSize={8} />
+                    <Bar dataKey="ok" name="معتبر" stackId="a" fill="url(#feCovOk)" radius={[3, 0, 0, 3]} />
+                    <Bar dataKey="missing" name="غایب / هشدار" stackId="a" fill="url(#feCovMiss)" radius={[0, 4, 4, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -59525,17 +64980,27 @@ function FundamentalResearchHub({
               </div>
               <p className="text-[10px] opacity-70">{beneish.warning}</p>
               {beneishBarData.length > 0 && (
-                <div style={{ height: 180 }}>
+                <div style={{ height: 196 }}>
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={beneishBarData} margin={{ top: 6, right: 10, left: 0, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.16)" />
-                      <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#cbd5e1' }} />
-                      <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} />
-                      <ReferenceLine y={0} stroke="rgba(148,163,184,0.45)" />
-                      <Tooltip content={<FeRechartsTooltip />} />
-                      <Bar dataKey="contribution" name="اثر وزنی بر M-Score">
+                    <BarChart data={beneishBarData} margin={{ top: 8, right: 12, left: -4, bottom: 2 }} barCategoryGap="24%">
+                      <defs>
+                        <linearGradient id="feBenRisk" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor={FE_CHART_THEME.negativeSoft} />
+                          <stop offset="100%" stopColor={FE_CHART_THEME.negativeDeep} />
+                        </linearGradient>
+                        <linearGradient id="feBenSafe" x1="0" y1="1" x2="0" y2="0">
+                          <stop offset="0%" stopColor={FE_CHART_THEME.positiveDeep} />
+                          <stop offset="100%" stopColor={FE_CHART_THEME.positiveSoft} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 4" vertical={false} stroke={FE_CHART_THEME.grid} />
+                      <XAxis dataKey="name" tick={{ fontSize: 10.5, fill: FE_CHART_THEME.label }} axisLine={{ stroke: FE_CHART_THEME.grid }} tickLine={false} />
+                      <YAxis tick={{ fontSize: 10, fill: FE_CHART_THEME.tick }} axisLine={false} tickLine={false} />
+                      <ReferenceLine y={0} stroke={FE_CHART_THEME.gridStrong} />
+                      <Tooltip cursor={{ fill: FE_CHART_THEME.cursorFill }} content={<FeRechartsTooltip />} />
+                      <Bar dataKey="contribution" name="اثر وزنی بر M-Score" radius={[4, 4, 4, 4]}>
                         {beneishBarData.map((d) => (
-                          <Cell key={d.name} fill={d.contribution > 0 ? '#ef4444' : '#10b981'} />
+                          <Cell key={d.name} fill={d.contribution > 0 ? 'url(#feBenRisk)' : 'url(#feBenSafe)'} />
                         ))}
                       </Bar>
                     </BarChart>
@@ -59684,17 +65149,42 @@ function FundamentalResearchHub({
 
           {/* Consensus & Football Field Chart */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-            <div className="border p-3 space-y-2 lg:col-span-2" style={feCardStyle}>
-              <h2 className="font-bold text-xs">مقایسه ارزش ذاتی مدل‌ها (Football Field — ریال به ازای هر سهم)</h2>
-              <div style={{ height: 260 }}>
+            <div className="border p-3 space-y-2 lg:col-span-2 fe-chart-card" style={feCardStyle}>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h2 className="font-bold text-xs">مقایسه ارزش ذاتی مدل‌ها (Football Field)</h2>
+                <span className="text-[11px]" style={{ color: 'var(--term-muted)' }}>
+                  ریال به ازای هر سهم · سبز بالاتر از قیمت تابلو · قرمز پایین‌تر
+                </span>
+              </div>
+              <div style={{ height: 274 }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={valuation.models.filter((m) => m.perShareRial !== null && m.perShareRial > 0).map((m) => ({ name: m.name, val: Math.round(m.perShareRial!) }))} layout="vertical" margin={{ left: 10, right: 20 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.18)" />
-                    <XAxis type="number" tick={{ fontSize: 10, fill: '#94a3b8' }} />
-                    <YAxis type="category" dataKey="name" width={125} tick={{ fontSize: 10, fill: '#cbd5e1' }} />
-                    <Tooltip content={<FeRechartsTooltip unitSuffix="ریال" />} />
-                    {priceNow > 0 && <ReferenceLine x={priceNow} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: 'قیمت تابلو', fill: '#f59e0b', fontSize: 10 }} />}
-                    <Bar dataKey="val" fill="#10b981" radius={[0, 4, 4, 0]} />
+                  <BarChart data={valuation.models.filter((m) => m.perShareRial !== null && m.perShareRial > 0).map((m) => ({ name: m.name, val: Math.round(m.perShareRial!) }))} layout="vertical" margin={{ top: 14, left: 10, right: 24, bottom: 4 }} barCategoryGap="22%">
+                    <defs>
+                      <linearGradient id="feValUp" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stopColor={FE_CHART_THEME.positiveDeep} />
+                        <stop offset="100%" stopColor={FE_CHART_THEME.positiveSoft} />
+                      </linearGradient>
+                      <linearGradient id="feValDown" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stopColor={FE_CHART_THEME.negativeDeep} />
+                        <stop offset="100%" stopColor={FE_CHART_THEME.negativeSoft} />
+                      </linearGradient>
+                      <linearGradient id="feValNeutral" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stopColor={FE_CHART_THEME.accentDeep} />
+                        <stop offset="100%" stopColor={FE_CHART_THEME.accent} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 4" horizontal={false} stroke={FE_CHART_THEME.grid} />
+                    <XAxis type="number" tick={{ fontSize: 10, fill: FE_CHART_THEME.tick }} axisLine={{ stroke: FE_CHART_THEME.grid }} tickLine={false} tickFormatter={(v) => Number(v).toLocaleString('en-US')} />
+                    <YAxis type="category" dataKey="name" width={132} tick={{ fontSize: 10.5, fill: FE_CHART_THEME.label }} axisLine={false} tickLine={false} />
+                    <Tooltip cursor={{ fill: FE_CHART_THEME.cursorFill }} content={<FeRechartsTooltip unitSuffix="ریال" />} />
+                    {priceNow > 0 && <ReferenceLine x={priceNow} stroke={FE_CHART_THEME.warning} strokeWidth={1.6} strokeDasharray="4 4" label={{ value: `قیمت تابلو: ${Math.round(priceNow).toLocaleString('en-US')}`, position: 'top', fill: FE_CHART_THEME.warningSoft, fontSize: 10 }} />}
+                    <Bar dataKey="val" name="ارزش ذاتی" radius={[0, 5, 5, 0]} background={{ fill: FE_CHART_THEME.trackFill, radius: 5 }}>
+                      {valuation.models.filter((m) => m.perShareRial !== null && m.perShareRial > 0).map((m) => {
+                        const v = m.perShareRial!;
+                        const fillId = !(priceNow > 0) ? 'url(#feValNeutral)' : v >= priceNow * 1.05 ? 'url(#feValUp)' : v <= priceNow * 0.95 ? 'url(#feValDown)' : 'url(#feValNeutral)';
+                        return <Cell key={m.id} fill={fillId} />;
+                      })}
+                    </Bar>
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -59934,16 +65424,26 @@ function FundamentalResearchHub({
               <h2 className="font-bold text-xs">بهینه‌سازی پرتفوی و تست استرس Latin Hypercube</h2>
               {portOpt?.res ? (
                 <div className="space-y-2">
-                  <div style={{ height: 180 }}>
+                  <div style={{ height: 196 }}>
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={portChartData} margin={{ top: 6, right: 10, left: 0, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.16)" />
-                        <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#cbd5e1' }} />
-                        <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} />
-                        <Tooltip content={<FeRechartsTooltip unitSuffix="%" />} />
-                        <Legend wrapperStyle={{ fontSize: '10px' }} />
-                        <Bar dataKey="ret" name="بازده انتظاری %" fill="#10b981" radius={[3, 3, 0, 0]} />
-                        <Bar dataKey="vol" name="نوسان سالانه %" fill="#f59e0b" radius={[3, 3, 0, 0]} />
+                      <BarChart data={portChartData} margin={{ top: 8, right: 12, left: -4, bottom: 2 }} barGap={6} barCategoryGap="24%">
+                        <defs>
+                          <linearGradient id="fePortRet" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor={FE_CHART_THEME.positiveSoft} />
+                            <stop offset="100%" stopColor={FE_CHART_THEME.positiveDeep} />
+                          </linearGradient>
+                          <linearGradient id="fePortVol" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor={FE_CHART_THEME.accent} />
+                            <stop offset="100%" stopColor={FE_CHART_THEME.indigo} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 4" vertical={false} stroke={FE_CHART_THEME.grid} />
+                        <XAxis dataKey="name" tick={{ fontSize: 10.5, fill: FE_CHART_THEME.label }} axisLine={{ stroke: FE_CHART_THEME.grid }} tickLine={false} />
+                        <YAxis tick={{ fontSize: 10, fill: FE_CHART_THEME.tick }} axisLine={false} tickLine={false} />
+                        <Tooltip cursor={{ fill: FE_CHART_THEME.cursorFill }} content={<FeRechartsTooltip unitSuffix="%" />} />
+                        <Legend wrapperStyle={{ fontSize: '10.5px', color: FE_CHART_THEME.tick }} iconType="circle" iconSize={8} />
+                        <Bar dataKey="ret" name="بازده انتظاری %" fill="url(#fePortRet)" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="vol" name="نوسان سالانه %" fill="url(#fePortVol)" radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -60010,27 +65510,55 @@ function FundamentalResearchHub({
                 </span>
               </div>
               <p className="text-[10px] opacity-70">{score8d.warning}</p>
-              <div style={{ height: 260 }}>
+              <div style={{ height: 274 }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <RadarChart data={score8d.dimensions.map((d) => ({ dim: d.labelFa, score: d.score ?? 0 }))}>
-                    <PolarGrid stroke="rgba(148,163,184,0.22)" />
-                    <PolarAngleAxis dataKey="dim" tick={{ fontSize: 10, fill: '#cbd5e1' }} />
-                    <PolarRadiusAxis domain={[0, 100]} tick={{ fontSize: 9, fill: '#94a3b8' }} />
-                    <Radar name={stock.symbol} dataKey="score" stroke="#10b981" fill="#10b981" fillOpacity={0.28} />
+                  <RadarChart data={score8d.dimensions.map((d) => ({ dim: d.labelFa, score: d.score ?? 0 }))} outerRadius="72%">
+                    <defs>
+                      <radialGradient id="feRadarFill" cx="50%" cy="50%" r="60%">
+                        <stop offset="0%" stopColor={FE_CHART_THEME.accent} stopOpacity={0.18} />
+                        <stop offset="100%" stopColor={FE_CHART_THEME.positive} stopOpacity={0.44} />
+                      </radialGradient>
+                    </defs>
+                    <PolarGrid stroke={FE_CHART_THEME.gridStrong} strokeDasharray="2 3" />
+                    <PolarAngleAxis dataKey="dim" tick={{ fontSize: 10.5, fill: FE_CHART_THEME.label, fontWeight: 600 }} />
+                    <PolarRadiusAxis domain={[0, 100]} tick={{ fontSize: 9.5, fill: FE_CHART_THEME.tick }} axisLine={false} tickCount={5} />
+                    <Radar
+                      name={stock.symbol}
+                      dataKey="score"
+                      stroke={FE_CHART_THEME.positiveSoft}
+                      strokeWidth={2}
+                      fill="url(#feRadarFill)"
+                      dot={{ r: 3.5, fill: FE_CHART_THEME.accent, stroke: '#0A0E14', strokeWidth: 1.2 }}
+                      activeDot={{ r: 5, fill: FE_CHART_THEME.positiveSoft, stroke: '#F8FAFC', strokeWidth: 1.5 }}
+                    />
                     <Tooltip content={<FeRechartsTooltip unitSuffix="از ۱۰۰" />} />
                   </RadarChart>
                 </ResponsiveContainer>
               </div>
-              <div className="pt-2 border-t" style={{ borderColor: 'var(--term-border)', height: 190 }}>
+              <div className="pt-2 border-t" style={{ borderColor: 'var(--term-border)', height: 204 }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={score8d.dimensions.map((d) => ({ name: d.labelFa, score: d.score !== null ? Number(d.score.toFixed(1)) : 0 }))} layout="vertical" margin={{ top: 4, right: 16, left: 6, bottom: 4 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.16)" />
-                    <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 10, fill: '#94a3b8' }} />
-                    <YAxis type="category" dataKey="name" width={118} tick={{ fontSize: 10, fill: '#cbd5e1' }} />
-                    <Tooltip content={<FeRechartsTooltip unitSuffix="از ۱۰۰" />} />
-                    <Bar dataKey="score" name="امتیاز بعد" radius={[0, 3, 3, 0]}>
+                  <BarChart data={score8d.dimensions.map((d) => ({ name: d.labelFa, score: d.score !== null ? Number(d.score.toFixed(1)) : 0 }))} layout="vertical" margin={{ top: 4, right: 18, left: 6, bottom: 4 }} barCategoryGap="22%">
+                    <defs>
+                      <linearGradient id="feScoreHi" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stopColor={FE_CHART_THEME.positiveDeep} />
+                        <stop offset="100%" stopColor={FE_CHART_THEME.positiveSoft} />
+                      </linearGradient>
+                      <linearGradient id="feScoreMid" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stopColor="#D97706" />
+                        <stop offset="100%" stopColor={FE_CHART_THEME.warningSoft} />
+                      </linearGradient>
+                      <linearGradient id="feScoreLow" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stopColor={FE_CHART_THEME.negativeDeep} />
+                        <stop offset="100%" stopColor={FE_CHART_THEME.negativeSoft} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 4" horizontal={false} stroke={FE_CHART_THEME.grid} />
+                    <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 10, fill: FE_CHART_THEME.tick }} axisLine={{ stroke: FE_CHART_THEME.grid }} tickLine={false} />
+                    <YAxis type="category" dataKey="name" width={122} tick={{ fontSize: 10.5, fill: FE_CHART_THEME.label }} axisLine={false} tickLine={false} />
+                    <Tooltip cursor={{ fill: FE_CHART_THEME.cursorFill }} content={<FeRechartsTooltip unitSuffix="از ۱۰۰" />} />
+                    <Bar dataKey="score" name="امتیاز بعد" radius={[0, 5, 5, 0]} background={{ fill: FE_CHART_THEME.trackFill, radius: 5 }}>
                       {score8d.dimensions.map((d) => (
-                        <Cell key={d.id} fill={d.score === null ? '#64748b' : d.score >= 70 ? '#10b981' : d.score >= 45 ? '#f59e0b' : '#ef4444'} />
+                        <Cell key={d.id} fill={d.score === null ? FE_CHART_THEME.slate : d.score >= 70 ? 'url(#feScoreHi)' : d.score >= 45 ? 'url(#feScoreMid)' : 'url(#feScoreLow)'} />
                       ))}
                     </Bar>
                   </BarChart>
@@ -60151,6 +65679,50 @@ function App() {
       if (window.location.pathname !== nextPath && window.location.pathname !== decodeURIComponent(nextPath)) {
         window.history.pushState(null, '', nextPath);
       }
+      const sectionSeo: Record<string, { title: string; desc: string }> = {
+        market: {
+          title: 'نقشه بازار و صنایع بورس تهران | بورس‌نگار',
+          desc: 'نقشه بازار بورس و فرابورس، ارزش معاملات، ورود پول حقیقی به صنایع و غربال سهام با داده‌های زنده TSETMC.',
+        },
+        research: {
+          title: selectedSymbol
+            ? `پژوهش بنیادی ${selectedSymbol} — ۱۰۶ شاخص و ارزش‌گذاری | بورس‌نگار`
+            : 'پژوهش بنیادی، ۱۰۶ شاخص مالی و ارزش‌گذاری بورس ایران | بورس‌نگار',
+          desc: 'استودیوی نمودار تعاملی، تطبیق حسابداری کدال، کیفیت سود، رادار ۸‌بعدی و ارزش‌گذاری چندمدله سهام بورس ایران.',
+        },
+        codal: {
+          title: selectedSymbol ? `صورت‌های مالی کدال ${selectedSymbol} | بورس‌نگار` : 'صورت‌های مالی کدال | بورس‌نگار',
+          desc: 'استخراج و تحلیل صورت‌های مالی کدال با تطبیق استاندارد حسابداری ایران و تفکیک واحدهای مالی.',
+        },
+        dcf: {
+          title: selectedSymbol ? `ارزش‌گذاری DCF و اخزا ${selectedSymbol} | بورس‌نگار` : 'تحلیل اوراق اخزا و ارزش‌گذاری DCF | بورس‌نگار',
+          desc: 'محاسبه نرخ بازده اوراق خزانه اسلامی (اخزا) و مدل تنزیل جریان نقدی آزاد (DCF) برای سهام بورس ایران.',
+        },
+        nav: {
+          title: selectedSymbol ? `محاسبه NAV ${selectedSymbol} | بورس‌نگار` : 'محاسبه NAV هلدینگ‌ها | بورس‌نگار',
+          desc: 'برآورد خالص ارزش دارایی‌ها (NAV) شرکت‌های سرمایه‌گذاری و هلدینگ‌های بورس ایران بر اساس قیمت روز بازار.',
+        },
+        options: {
+          title: 'آپشن آرنا — داشبورد، دیده‌بان و استراتژی اختیار معامله | بورس‌نگار',
+          desc: 'داشبورد بازار اختیار معامله بورس تهران، دیده‌بان پیشرفته، IV Smile، اسکنر آربیتراژ، سازنده استراتژی و سوابق بازار.',
+        },
+      };
+      const meta = sectionSeo[activeSection] ?? {
+        title: selectedSymbol ? `تحلیل نماد ${selectedSymbol} | بورس‌نگار` : 'بورس‌نگار | تحلیل بنیادی، پژوهش و ارزش‌گذاری بورس ایران',
+        desc: 'ترمینال زنده بورس ایران و کدال با پژوهش بنیادی، ۱۰۶ شاخص مالی، ارزش‌گذاری DCF و NAV، نمودار تکنیکال و اختیار معامله.',
+      };
+      document.title = meta.title;
+      const setMeta = (sel: string, val: string) => {
+        const el = document.querySelector(sel);
+        if (el) el.setAttribute('content', val);
+      };
+      setMeta('meta[name="description"]', meta.desc);
+      setMeta('meta[property="og:title"]', meta.title);
+      setMeta('meta[property="og:description"]', meta.desc);
+      setMeta('meta[name="twitter:title"]', meta.title);
+      setMeta('meta[name="twitter:description"]', meta.desc);
+      const canon = document.querySelector('link[rel="canonical"]');
+      if (canon) canon.setAttribute('href', `${window.location.origin}${nextPath}`);
     } catch {
       // Ignore sandboxed History API restrictions
     }
@@ -60186,6 +65758,9 @@ function App() {
   const [financialsBySymbol, setFinancialsBySymbol] = useState<Record<string, FinancialYearData[]>>(
     dropSubsidiaryData ? {} : initialSaved.financialsBySymbol ?? {},
   );
+  const [consolidatedFinancialsBySymbol, setConsolidatedFinancialsBySymbol] = useState<Record<string, FinancialYearData[]>>(
+    dropSubsidiaryData ? {} : initialSaved.consolidatedFinancialsBySymbol ?? {},
+  );
 
   // Real upstream connectivity & mirror probe state
   const [syncMetaBySymbol, setSyncMetaBySymbol] = useState<Record<string, SymbolSyncMeta>>({});
@@ -60214,6 +65789,7 @@ function App() {
     Record<string, CodalParseDiagnostics>
   >({});
   const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [debugModalOpen, setDebugModalOpen] = useState(false);
   const [themeConfig, setThemeConfig] = useState<SavedThemeConfig>(() => loadSavedThemeConfig());
   const [adjustEventsBySymbol, setAdjustEventsBySymbol] = useState<
     Record<string, PriceAdjustEvent[]>
@@ -60703,6 +66279,7 @@ function App() {
       navHoldingsBySymbol,
       navAdjustmentsBySymbol,
       financialsBySymbol,
+      consolidatedFinancialsBySymbol,
     };
     persistPayloadRef.current = payload;
     if (persistTimerRef.current !== null) {
@@ -60729,6 +66306,7 @@ function App() {
     navHoldingsBySymbol,
     navAdjustmentsBySymbol,
     financialsBySymbol,
+    consolidatedFinancialsBySymbol,
   ]);
 
   // Flush pending debounced localStorage snapshot on tab close
@@ -60913,6 +66491,7 @@ function App() {
         ok: boolean;
         fetchedAt?: string;
         financials?: FinancialYearData[];
+        consolidatedFinancials?: FinancialYearData[];
         monthlySales?: StockProfile['monthlySales'];
         navHoldings?: NavHoldingItem[];
       };
@@ -60922,6 +66501,12 @@ function App() {
         setFinancialsBySymbol((prev) => ({
           ...prev,
           [symbol]: mergeFinancialYears([prev[symbol] ?? [], data.financials!]),
+        }));
+      }
+      if (Array.isArray(data.consolidatedFinancials) && data.consolidatedFinancials.length > 0) {
+        setConsolidatedFinancialsBySymbol((prev) => ({
+          ...prev,
+          [symbol]: mergeFinancialYears([prev[symbol] ?? [], data.consolidatedFinancials!]),
         }));
       }
       if (Array.isArray(data.monthlySales) && data.monthlySales.length > 0) {
@@ -61192,10 +66777,15 @@ function App() {
       const tick = liveTickByInsCode[s.insCode];
       const ticked = tick ? applyTick(s, tick) : s;
       const customFinancials = financialsBySymbol[s.symbol];
-      if (!customFinancials || customFinancials.length === 0) return ticked;
-      return { ...ticked, financials: customFinancials };
+      const customCons = consolidatedFinancialsBySymbol[s.symbol];
+      if ((!customFinancials || customFinancials.length === 0) && (!customCons || customCons.length === 0)) return ticked;
+      return {
+        ...ticked,
+        ...(customFinancials && customFinancials.length > 0 ? { financials: customFinancials } : {}),
+        ...(customCons && customCons.length > 0 ? { consolidatedFinancials: customCons } : {}),
+      };
     });
-  }, [stocks, financialsBySymbol, liveTickByInsCode]);
+  }, [stocks, financialsBySymbol, consolidatedFinancialsBySymbol, liveTickByInsCode]);
 
   // Propagate live synced prices into listed NAV holdings automatically
   const effectiveNavHoldingsBySymbol = useMemo(() => {
@@ -61221,11 +66811,16 @@ function App() {
       const tick = liveTickByInsCode[previewStock.insCode];
       const ticked = tick ? applyTick(previewStock, tick) : previewStock;
       const customFinancials = financialsBySymbol[previewStock.symbol];
-      return customFinancials && customFinancials.length > 0 ? { ...ticked, financials: customFinancials } : ticked;
+      const customCons = consolidatedFinancialsBySymbol[previewStock.symbol];
+      return {
+        ...ticked,
+        ...(customFinancials && customFinancials.length > 0 ? { financials: customFinancials } : {}),
+        ...(customCons && customCons.length > 0 ? { consolidatedFinancials: customCons } : {}),
+      };
     }
     if (mergedStocks.length === 0) return previewStock;
     return mergedStocks.find((s) => s.symbol === selectedSymbol) ?? mergedStocks[0];
-  }, [mergedStocks, selectedSymbol, previewStock, liveTickByInsCode, financialsBySymbol]);
+  }, [mergedStocks, selectedSymbol, previewStock, liveTickByInsCode, financialsBySymbol, consolidatedFinancialsBySymbol]);
 
   const activeDcfAssumptions = useMemo(() => {
     if (!activeStock) return null;
@@ -61305,6 +66900,7 @@ function App() {
     setStocks((prev) => prev.filter((s) => s.symbol !== symbol));
     setFavorites((prev) => prev.filter((s) => s !== symbol));
     setFinancialsBySymbol(omitKey);
+    setConsolidatedFinancialsBySymbol(omitKey);
     setDcfBySymbol(omitKey);
     setNavHoldingsBySymbol(omitKey);
     setNavAdjustmentsBySymbol(omitKey);
@@ -61646,6 +67242,11 @@ function App() {
         delete next[symbol];
         return next;
       });
+      setConsolidatedFinancialsBySymbol((prev) => {
+        const next = { ...prev };
+        delete next[symbol];
+        return next;
+      });
       setMultiYearCoverageBySymbol((prev) => {
         const next = { ...prev };
         delete next[symbol];
@@ -61679,6 +67280,7 @@ function App() {
         reportsRejected?: number;
         yearsFound?: string[];
         financials?: FinancialYearData[];
+        consolidatedFinancials?: FinancialYearData[];
         coverage?: MultiYearCoverageItem[];
         diagnostics?: CodalParseDiagnostics;
         error?: string;
@@ -61711,6 +67313,14 @@ function App() {
           : mergeFinancialYears([prev[symbol] ?? [], data.financials!]);
         return { ...prev, [symbol]: merged };
       });
+      if (Array.isArray(data.consolidatedFinancials) && data.consolidatedFinancials.length > 0) {
+        setConsolidatedFinancialsBySymbol((prev) => {
+          const mergedCons = resetCache
+            ? mergeFinancialYears([data.consolidatedFinancials!])
+            : mergeFinancialYears([prev[symbol] ?? [], data.consolidatedFinancials!]);
+          return { ...prev, [symbol]: mergedCons };
+        });
+      }
       setStocks((prev) =>
         prev.map((s) =>
           s.symbol === symbol
@@ -61769,6 +67379,7 @@ function App() {
     setNotice(null);
     try {
       const financialGroups: FinancialYearData[][] = [];
+      const consFinancialGroups: FinancialYearData[][] = [];
       let latestMonthly: StockProfile['monthlySales'] = [];
       let latestHoldings: NavHoldingItem[] = [];
       const unitNotes: string[] = [];
@@ -61800,6 +67411,7 @@ function App() {
           const data = (await resp.json()) as {
             ok?: boolean;
             financials?: FinancialYearData[];
+            consolidatedFinancials?: FinancialYearData[];
             diagnostics?: CodalParseDiagnostics;
             error?: string;
           };
@@ -61808,6 +67420,7 @@ function App() {
             continue;
           }
           if (data.financials?.length) financialGroups.push(data.financials);
+          if (data.consolidatedFinancials?.length) consFinancialGroups.push(data.consolidatedFinancials);
           if (data.diagnostics) {
             combinedDiagnostics.sourceFormat = 'pdf';
             combinedDiagnostics.issuerProfile = data.diagnostics.issuerProfile ?? combinedDiagnostics.issuerProfile;
@@ -61828,6 +67441,7 @@ function App() {
           const dsRes = parseCodalHtmlDatasource(decodedHtml, `upload-html:${file.name.slice(0, 18)}`);
           if (dsRes.financials.length > 0) {
             financialGroups.push(dsRes.financials);
+            if (dsRes.consolidatedFinancials?.length) consFinancialGroups.push(dsRes.consolidatedFinancials);
             unitNotes.push(dsRes.financials[0]?.unitNote ? `واحد: ${dsRes.financials[0].unitNote}` : 'واحد پیش‌فرض: میلیون ریال');
             combinedDiagnostics.sourceFormat = 'html-datasource';
             combinedDiagnostics.issuerProfile = dsRes.diagnostics.issuerProfile ?? combinedDiagnostics.issuerProfile;
@@ -61843,6 +67457,7 @@ function App() {
         }
         const parsed = parseCodalWorkbookBuffer(buffer, `upload:${file.name.slice(0, 18)}`);
         if (parsed.financials.length > 0) financialGroups.push(parsed.financials);
+        if (parsed.consolidatedFinancials?.length) consFinancialGroups.push(parsed.consolidatedFinancials);
         if (parsed.monthlySales.length > latestMonthly.length) latestMonthly = parsed.monthlySales;
         if (parsed.navHoldings.length > latestHoldings.length) latestHoldings = parsed.navHoldings;
         if (parsed.unitNote) unitNotes.push(parsed.unitNote);
@@ -61858,8 +67473,10 @@ function App() {
       }
 
       const mergedFinancials = mergeFinancialYears(financialGroups);
+      const mergedConsFinancials = consFinancialGroups.length > 0 ? mergeFinancialYears(consFinancialGroups) : [];
       if (
         mergedFinancials.length === 0 &&
+        mergedConsFinancials.length === 0 &&
         latestMonthly.length === 0 &&
         latestHoldings.length === 0
       ) {
@@ -61912,6 +67529,12 @@ function App() {
           [inferredSym]: mergeFinancialYears([prev[inferredSym] ?? [], mergedFinancials]),
         }));
       }
+      if (mergedConsFinancials.length > 0) {
+        setConsolidatedFinancialsBySymbol((prev) => ({
+          ...prev,
+          [inferredSym]: mergeFinancialYears([prev[inferredSym] ?? [], mergedConsFinancials]),
+        }));
+      }
       setParseDiagnosticsBySymbol((prev) => ({ ...prev, [inferredSym]: combinedDiagnostics }));
       if (latestHoldings.length > 0) {
         setNavHoldingsBySymbol((prev) => ({ ...prev, [inferredSym]: latestHoldings }));
@@ -61957,9 +67580,19 @@ function App() {
     setFinancialsBySymbol((prev) => ({ ...prev, [activeStock.symbol]: updated }));
   };
 
+  const handleUpdateConsolidatedFinancials = (updated: FinancialYearData[]) => {
+    if (!activeStock) return;
+    setConsolidatedFinancialsBySymbol((prev) => ({ ...prev, [activeStock.symbol]: updated }));
+  };
+
   const handleResetFinancials = () => {
     if (!activeStock) return;
     setFinancialsBySymbol((prev) => {
+      const next = { ...prev };
+      delete next[activeStock.symbol];
+      return next;
+    });
+    setConsolidatedFinancialsBySymbol((prev) => {
       const next = { ...prev };
       delete next[activeStock.symbol];
       return next;
@@ -62058,6 +67691,7 @@ function App() {
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebarCollapse={() => setSidebarCollapsed((v) => !v)}
           onOpenThemeCustomizer={() => setThemeModalOpen(true)}
+          onOpenDebugConsole={() => setDebugModalOpen(true)}
           eduMode={eduMode}
           onToggleEduMode={toggleEduMode}
           mirrors={mirrors}
@@ -62297,6 +67931,7 @@ function App() {
                   currencyUnit={currencyUnit}
                   digitLocale={digitLocale}
                   onUpdateFinancials={handleUpdateFinancials}
+                  onUpdateConsolidatedFinancials={handleUpdateConsolidatedFinancials}
                   onResetFinancials={handleResetFinancials}
                   onFetchMultiYear={() => void handleFetchMultiYearCodal(activeStock.symbol, false)}
                   onCleanAndRefetch={() => void handleFetchMultiYearCodal(activeStock.symbol, true)}
@@ -62521,6 +68156,10 @@ function App() {
         />
       )}
 
+      {debugModalOpen && (
+        <DebugConsoleModal onClose={() => setDebugModalOpen(false)} />
+      )}
+
       {/* Sleek Bottom-Left Floating Toast Popup (5s auto-dismiss, deduplicated, pauses on hover) */}
       {notice && (
         <div
@@ -62568,7 +68207,11 @@ function App() {
 
 // ============ Bootstrap (Browser + Server) ============
 const APP_CSS = "/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */\n@layer properties{@supports (((-webkit-hyphens:none)) and (not (margin-trim:block))) or ((-moz-orient:inline) and (not (color:rgb(from red r g b)))){*,:before,:after,::backdrop{--tw-translate-x:0;--tw-translate-y:0;--tw-translate-z:0;--tw-scale-x:1;--tw-scale-y:1;--tw-scale-z:1;--tw-rotate-x:initial;--tw-rotate-y:initial;--tw-rotate-z:initial;--tw-skew-x:initial;--tw-skew-y:initial;--tw-space-y-reverse:0;--tw-divide-x-reverse:0;--tw-border-style:solid;--tw-divide-y-reverse:0;--tw-leading:initial;--tw-font-weight:initial;--tw-tracking:initial;--tw-ordinal:initial;--tw-slashed-zero:initial;--tw-numeric-figure:initial;--tw-numeric-spacing:initial;--tw-numeric-fraction:initial;--tw-shadow:0 0 #0000;--tw-shadow-color:initial;--tw-shadow-alpha:100%;--tw-inset-shadow:0 0 #0000;--tw-inset-shadow-color:initial;--tw-inset-shadow-alpha:100%;--tw-ring-color:initial;--tw-ring-shadow:0 0 #0000;--tw-inset-ring-color:initial;--tw-inset-ring-shadow:0 0 #0000;--tw-ring-inset:initial;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-offset-shadow:0 0 #0000;--tw-outline-style:solid;--tw-blur:initial;--tw-brightness:initial;--tw-contrast:initial;--tw-grayscale:initial;--tw-hue-rotate:initial;--tw-invert:initial;--tw-opacity:initial;--tw-saturate:initial;--tw-sepia:initial;--tw-drop-shadow:initial;--tw-drop-shadow-color:initial;--tw-drop-shadow-alpha:100%;--tw-drop-shadow-size:initial;--tw-backdrop-blur:initial;--tw-backdrop-brightness:initial;--tw-backdrop-contrast:initial;--tw-backdrop-grayscale:initial;--tw-backdrop-hue-rotate:initial;--tw-backdrop-invert:initial;--tw-backdrop-opacity:initial;--tw-backdrop-saturate:initial;--tw-backdrop-sepia:initial;--tw-duration:initial;--tw-ease:initial}}}@layer theme{:root,:host{--font-sans:-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", \"Noto Sans\", Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\";--font-mono:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace;--color-amber-50:oklch(98.7% .022 95.277);--color-amber-100:oklch(96.2% .059 95.617);--color-amber-200:oklch(92.4% .12 95.746);--color-amber-300:oklch(87.9% .169 91.605);--color-amber-400:oklch(82.8% .189 84.429);--color-amber-500:oklch(76.9% .188 70.08);--color-amber-600:oklch(66.6% .179 58.318);--color-amber-700:oklch(55.5% .163 48.998);--color-amber-800:oklch(47.3% .137 46.201);--color-amber-900:oklch(41.4% .112 45.904);--color-emerald-50:oklch(97.9% .021 166.113);--color-emerald-100:oklch(95% .052 163.051);--color-emerald-200:oklch(90.5% .093 164.15);--color-emerald-300:oklch(84.5% .143 164.978);--color-emerald-400:oklch(76.5% .177 163.223);--color-emerald-500:oklch(69.6% .17 162.48);--color-emerald-600:oklch(59.6% .145 163.225);--color-emerald-700:oklch(50.8% .118 165.612);--color-emerald-800:oklch(43.2% .095 166.913);--color-emerald-900:oklch(37.8% .077 168.94);--color-emerald-950:oklch(26.2% .051 172.552);--color-teal-50:oklch(98.4% .014 180.72);--color-teal-100:oklch(95.3% .051 180.801);--color-teal-200:oklch(91% .096 180.426);--color-teal-300:oklch(85.5% .138 181.071);--color-teal-400:oklch(77.7% .152 181.912);--color-teal-500:oklch(70.4% .14 182.503);--color-teal-600:oklch(60% .118 184.704);--color-teal-700:oklch(51.1% .096 186.391);--color-teal-800:oklch(43.7% .078 188.216);--color-teal-900:oklch(38.6% .063 188.416);--color-sky-50:oklch(97.7% .013 236.62);--color-sky-200:oklch(90.1% .058 230.902);--color-sky-400:oklch(74.6% .16 232.661);--color-sky-500:oklch(68.5% .169 237.323);--color-sky-600:oklch(58.8% .158 241.966);--color-sky-700:oklch(50% .134 242.749);--color-sky-800:oklch(44.3% .11 240.79);--color-purple-50:oklch(97.7% .014 308.299);--color-purple-300:oklch(82.7% .119 306.383);--color-purple-400:oklch(71.4% .203 305.504);--color-purple-500:oklch(62.7% .265 303.9);--color-purple-600:oklch(55.8% .288 302.321);--color-purple-700:oklch(49.6% .265 301.924);--color-purple-950:oklch(29.1% .149 302.717);--color-rose-50:oklch(96.9% .015 12.422);--color-rose-100:oklch(94.1% .03 12.58);--color-rose-200:oklch(89.2% .058 10.001);--color-rose-300:oklch(81% .117 11.638);--color-rose-400:oklch(71.2% .194 13.428);--color-rose-500:oklch(64.5% .246 16.439);--color-rose-600:oklch(58.6% .253 17.585);--color-rose-700:oklch(51.4% .222 16.935);--color-rose-800:oklch(45.5% .188 13.697);--color-rose-900:oklch(41% .159 10.272);--color-rose-950:oklch(27.1% .105 12.094);--color-slate-50:oklch(98.4% .003 247.858);--color-slate-100:oklch(96.8% .007 247.896);--color-slate-200:oklch(92.9% .013 255.508);--color-slate-300:oklch(86.9% .022 252.894);--color-slate-400:oklch(70.4% .04 256.788);--color-slate-500:oklch(55.4% .046 257.417);--color-slate-600:oklch(44.6% .043 257.281);--color-slate-700:oklch(37.2% .044 257.287);--color-slate-800:oklch(27.9% .041 260.031);--color-slate-900:oklch(20.8% .042 265.755);--color-black:#000;--color-white:#fff;--spacing:.25rem;--container-xs:20rem;--container-sm:24rem;--container-lg:32rem;--container-2xl:42rem;--container-3xl:48rem;--container-4xl:56rem;--text-xs:.75rem;--text-xs--line-height:calc(1 / .75);--text-sm:.875rem;--text-sm--line-height:calc(1.25 / .875);--text-base:1rem;--text-base--line-height:calc(1.5 / 1);--text-lg:1.125rem;--text-lg--line-height:calc(1.75 / 1.125);--text-xl:1.25rem;--text-xl--line-height:calc(1.75 / 1.25);--text-2xl:1.5rem;--text-2xl--line-height:calc(2 / 1.5);--text-3xl:1.875rem;--text-3xl--line-height:calc(2.25 / 1.875);--text-4xl:2.25rem;--text-4xl--line-height:calc(2.5 / 2.25);--font-weight-normal:400;--font-weight-medium:500;--font-weight-semibold:600;--font-weight-bold:700;--tracking-tight:-.025em;--leading-snug:1.375;--leading-relaxed:1.625;--radius-sm:.25rem;--radius-md:.375rem;--radius-lg:.5rem;--radius-xl:.75rem;--radius-2xl:1rem;--ease-in-out:cubic-bezier(.4, 0, .2, 1);--animate-spin:spin 1s linear infinite;--blur-sm:8px;--blur-md:12px;--blur-xl:24px;--default-transition-duration:.15s;--default-transition-timing-function:cubic-bezier(.4, 0, .2, 1);--default-font-family:var(--font-sans);--default-mono-font-family:var(--font-mono)}}@layer base{*,:after,:before,::backdrop{box-sizing:border-box;border:0 solid;margin:0;padding:0}::file-selector-button{box-sizing:border-box;border:0 solid;margin:0;padding:0}html,:host{-webkit-text-size-adjust:100%;tab-size:4;line-height:1.5;font-family:var(--default-font-family,-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", \"Noto Sans\", Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\");font-feature-settings:var(--default-font-feature-settings,normal);font-variation-settings:var(--default-font-variation-settings,normal);-webkit-tap-highlight-color:transparent}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,samp,pre{font-family:var(--default-mono-font-family,ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace);font-feature-settings:var(--default-mono-font-feature-settings,normal);font-variation-settings:var(--default-mono-font-variation-settings,normal);font-size:1em}small{font-size:80%}sub,sup{vertical-align:baseline;font-size:75%;line-height:0;position:relative}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}:-moz-focusring:where(:not(iframe)){outline:auto}progress{vertical-align:baseline}summary{display:list-item}ol,ul,menu{list-style:none}img,svg,video,canvas,audio,iframe,embed,object{vertical-align:middle;display:block}img,video{max-width:100%;height:auto}button,input,select,optgroup,textarea{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}::file-selector-button{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}:where(select:is([multiple],[size])) optgroup{font-weight:bolder}:where(select:is([multiple],[size])) optgroup option{padding-inline-start:20px}::file-selector-button{margin-inline-end:4px}::placeholder{opacity:1}@supports (not ((-webkit-appearance:-apple-pay-button))) or (contain-intrinsic-size:1px){::placeholder{color:currentColor}@supports (color:color-mix(in lab, red, red)){::placeholder{color:color-mix(in oklab, currentcolor 50%, transparent)}}}textarea{resize:vertical}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-date-and-time-value{min-height:1lh;text-align:inherit}::-webkit-datetime-edit{display:inline-flex}::-webkit-datetime-edit-fields-wrapper{padding:0}::-webkit-datetime-edit{padding-block:0}::-webkit-datetime-edit-year-field{padding-block:0}::-webkit-datetime-edit-month-field{padding-block:0}::-webkit-datetime-edit-day-field{padding-block:0}::-webkit-datetime-edit-hour-field{padding-block:0}::-webkit-datetime-edit-minute-field{padding-block:0}::-webkit-datetime-edit-second-field{padding-block:0}::-webkit-datetime-edit-millisecond-field{padding-block:0}::-webkit-datetime-edit-meridiem-field{padding-block:0}::-webkit-calendar-picker-indicator{line-height:1}:-moz-ui-invalid{box-shadow:none}button,input:where([type=button],[type=reset],[type=submit]){appearance:button}::file-selector-button{appearance:button}::-webkit-inner-spin-button{height:auto}::-webkit-outer-spin-button{height:auto}[hidden]:where(:not([hidden=until-found])){display:none!important}html{direction:rtl;font-family:Vazirmatn,system-ui,-apple-system,sans-serif}body{font-family:Vazirmatn,system-ui,-apple-system,sans-serif;overflow-x:hidden}html.dark,html.dark body{background-color:var(--term-bg);color:var(--term-text)}}@layer components;@layer utilities{.pointer-events-auto{pointer-events:auto}.pointer-events-none{pointer-events:none}.collapse{visibility:collapse}.visible{visibility:visible}.absolute{position:absolute}.fixed{position:fixed}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0}.inset-x-0{inset-inline:0}.inset-y-0{inset-block:0}.top-0{top:0}.top-1{top:var(--spacing)}.top-1\\/2{top:50%}.top-2{top:calc(var(--spacing) * 2)}.top-3{top:calc(var(--spacing) * 3)}.top-7{top:calc(var(--spacing) * 7)}.top-\\[-2px\\]{top:-2px}.top-auto{top:auto}.top-full{top:100%}.right-0{right:0}.right-2{right:calc(var(--spacing) * 2)}.right-2\\.5{right:calc(var(--spacing) * 2.5)}.right-12{right:calc(var(--spacing) * 12)}.right-24{right:calc(var(--spacing) * 24)}.bottom-0{bottom:0}.bottom-\\[-2px\\]{bottom:-2px}.bottom-full{bottom:100%}.left-0{left:0}.left-1{left:var(--spacing)}.left-1\\/2{left:50%}.left-2{left:calc(var(--spacing) * 2)}.z-10{z-index:10}.z-20{z-index:20}.z-30{z-index:30}.z-40{z-index:40}.z-50{z-index:50}.z-\\[70\\]{z-index:70}.col-span-2{grid-column:span 2/span 2}.col-span-3{grid-column:span 3/span 3}.container{width:100%}@media (min-width:40rem){.container{max-width:40rem}}@media (min-width:48rem){.container{max-width:48rem}}@media (min-width:64rem){.container{max-width:64rem}}@media (min-width:80rem){.container{max-width:80rem}}@media (min-width:96rem){.container{max-width:96rem}}.mx-0{margin-inline:0}.mx-0\\.5{margin-inline:calc(var(--spacing) * .5)}.mx-1{margin-inline:var(--spacing)}.mx-auto{margin-inline:auto}.my-1{margin-block:var(--spacing)}.mt-0{margin-top:0}.mt-0\\.5{margin-top:calc(var(--spacing) * .5)}.mt-1{margin-top:var(--spacing)}.mt-1\\.5{margin-top:calc(var(--spacing) * 1.5)}.mt-2{margin-top:calc(var(--spacing) * 2)}.mt-3{margin-top:calc(var(--spacing) * 3)}.mt-4{margin-top:calc(var(--spacing) * 4)}.mt-5{margin-top:calc(var(--spacing) * 5)}.mr-1{margin-right:var(--spacing)}.mr-1\\.5{margin-right:calc(var(--spacing) * 1.5)}.mr-2{margin-right:calc(var(--spacing) * 2)}.mr-2\\.5{margin-right:calc(var(--spacing) * 2.5)}.mr-auto{margin-right:auto}.mb-1{margin-bottom:var(--spacing)}.mb-1\\.5{margin-bottom:calc(var(--spacing) * 1.5)}.mb-2{margin-bottom:calc(var(--spacing) * 2)}.mb-3{margin-bottom:calc(var(--spacing) * 3)}.mb-4{margin-bottom:calc(var(--spacing) * 4)}.ml-1{margin-left:var(--spacing)}.ml-3{margin-left:calc(var(--spacing) * 3)}.block{display:block}.contents{display:contents}.flex{display:flex}.grid{display:grid}.hidden{display:none}.inline-block{display:inline-block}.inline-flex{display:inline-flex}.table{display:table}.h-1{height:var(--spacing)}.h-1\\.5{height:calc(var(--spacing) * 1.5)}.h-2{height:calc(var(--spacing) * 2)}.h-2\\.5{height:calc(var(--spacing) * 2.5)}.h-3{height:calc(var(--spacing) * 3)}.h-3\\.5{height:calc(var(--spacing) * 3.5)}.h-4{height:calc(var(--spacing) * 4)}.h-5{height:calc(var(--spacing) * 5)}.h-6{height:calc(var(--spacing) * 6)}.h-7{height:calc(var(--spacing) * 7)}.h-8{height:calc(var(--spacing) * 8)}.h-11{height:calc(var(--spacing) * 11)}.h-\\[48vh\\]{height:48vh}.h-\\[240px\\]{height:240px}.h-\\[260px\\]{height:260px}.h-\\[280px\\]{height:280px}.h-\\[290px\\]{height:290px}.h-\\[300px\\]{height:300px}.h-\\[340px\\]{height:340px}.h-full{height:100%}.h-screen{height:100vh}.max-h-40{max-height:calc(var(--spacing) * 40)}.max-h-48{max-height:calc(var(--spacing) * 48)}.max-h-52{max-height:calc(var(--spacing) * 52)}.max-h-56{max-height:calc(var(--spacing) * 56)}.max-h-72{max-height:calc(var(--spacing) * 72)}.max-h-80{max-height:calc(var(--spacing) * 80)}.max-h-\\[44vh\\]{max-height:44vh}.max-h-\\[65vh\\]{max-height:65vh}.max-h-\\[68vh\\]{max-height:68vh}.max-h-\\[72vh\\]{max-height:72vh}.max-h-\\[88vh\\]{max-height:88vh}.max-h-\\[220px\\]{max-height:220px}.max-h-\\[580px\\]{max-height:580px}.min-h-0{min-height:0}.min-h-\\[36px\\]{min-height:36px}.min-h-\\[320px\\]{min-height:320px}.min-h-screen{min-height:100vh}.w-1{width:var(--spacing)}.w-1\\.5{width:calc(var(--spacing) * 1.5)}.w-1\\/2{width:50%}.w-2{width:calc(var(--spacing) * 2)}.w-2\\.5{width:calc(var(--spacing) * 2.5)}.w-3{width:calc(var(--spacing) * 3)}.w-3\\.5{width:calc(var(--spacing) * 3.5)}.w-4{width:calc(var(--spacing) * 4)}.w-5{width:calc(var(--spacing) * 5)}.w-6{width:calc(var(--spacing) * 6)}.w-8{width:calc(var(--spacing) * 8)}.w-10{width:calc(var(--spacing) * 10)}.w-12{width:calc(var(--spacing) * 12)}.w-14{width:calc(var(--spacing) * 14)}.w-16{width:calc(var(--spacing) * 16)}.w-20{width:calc(var(--spacing) * 20)}.w-24{width:calc(var(--spacing) * 24)}.w-28{width:calc(var(--spacing) * 28)}.w-32{width:calc(var(--spacing) * 32)}.w-40{width:calc(var(--spacing) * 40)}.w-44{width:calc(var(--spacing) * 44)}.w-48{width:calc(var(--spacing) * 48)}.w-52{width:calc(var(--spacing) * 52)}.w-56{width:calc(var(--spacing) * 56)}.w-60{width:calc(var(--spacing) * 60)}.w-64{width:calc(var(--spacing) * 64)}.w-68{width:calc(var(--spacing) * 68)}.w-72{width:calc(var(--spacing) * 72)}.w-\\[2px\\]{width:2px}.w-\\[min\\(19rem\\,92vw\\)\\]{width:min(19rem,92vw)}.w-\\[min\\(21rem\\,calc\\(100vw-1rem\\)\\)\\]{width:min(21rem,100vw - 1rem)}.w-\\[min\\(24rem\\,94vw\\)\\]{width:min(24rem,94vw)}.w-\\[min\\(360px\\,94vw\\)\\]{width:min(360px,94vw)}.w-fit{width:fit-content}.w-full{width:100%}.w-px{width:1px}.max-w-2xl{max-width:var(--container-2xl)}.max-w-3xl{max-width:var(--container-3xl)}.max-w-4xl{max-width:var(--container-4xl)}.max-w-\\[85vw\\]{max-width:85vw}.max-w-\\[115px\\]{max-width:115px}.max-w-\\[120px\\]{max-width:120px}.max-w-\\[140px\\]{max-width:140px}.max-w-\\[220px\\]{max-width:220px}.max-w-\\[260px\\]{max-width:260px}.max-w-\\[360px\\]{max-width:360px}.max-w-\\[1680px\\]{max-width:1680px}.max-w-\\[calc\\(100\\%-96px\\)\\]{max-width:calc(100% - 96px)}.max-w-full{max-width:100%}.max-w-lg{max-width:var(--container-lg)}.max-w-sm{max-width:var(--container-sm)}.max-w-xs{max-width:var(--container-xs)}.min-w-0{min-width:0}.min-w-\\[40px\\]{min-width:40px}.min-w-\\[90px\\]{min-width:90px}.min-w-\\[115px\\]{min-width:115px}.min-w-\\[120px\\]{min-width:120px}.min-w-\\[125px\\]{min-width:125px}.min-w-\\[160px\\]{min-width:160px}.min-w-\\[165px\\]{min-width:165px}.min-w-\\[170px\\]{min-width:170px}.min-w-\\[200px\\]{min-width:200px}.min-w-\\[230px\\]{min-width:230px}.min-w-\\[260px\\]{min-width:260px}.flex-1{flex:1}.flex-shrink{flex-shrink:1}.shrink-0{flex-shrink:0}.border-collapse{border-collapse:collapse}.-translate-x-1{--tw-translate-x:calc(var(--spacing) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.-translate-x-1\\/2{--tw-translate-x:calc(calc(1 / 2 * 100%) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.-translate-y-1{--tw-translate-y:calc(var(--spacing) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.-translate-y-1\\/2{--tw-translate-y:calc(calc(1 / 2 * 100%) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.scale-115{--tw-scale-x:115%;--tw-scale-y:115%;--tw-scale-z:115%;scale:var(--tw-scale-x) var(--tw-scale-y)}.-rotate-90{rotate:-90deg}.rotate-180{rotate:180deg}.transform{transform:var(--tw-rotate-x, ) var(--tw-rotate-y, ) var(--tw-rotate-z, ) var(--tw-skew-x, ) var(--tw-skew-y, )}.animate-spin{animation:var(--animate-spin)}.cursor-cell{cursor:cell}.cursor-col-resize{cursor:col-resize}.cursor-crosshair{cursor:crosshair}.cursor-default{cursor:default}.cursor-ew-resize{cursor:ew-resize}.cursor-grabbing{cursor:grabbing}.cursor-ns-resize{cursor:ns-resize}.cursor-pointer{cursor:pointer}.cursor-row-resize{cursor:row-resize}.cursor-zoom-in{cursor:zoom-in}.touch-none{touch-action:none}.resize{resize:both}.appearance-none{appearance:none}.grid-cols-1{grid-template-columns:repeat(1,minmax(0,1fr))}.grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.grid-cols-5{grid-template-columns:repeat(5,minmax(0,1fr))}.grid-cols-6{grid-template-columns:repeat(6,minmax(0,1fr))}.grid-cols-\\[1fr_auto_1fr\\]{grid-template-columns:1fr auto 1fr}.flex-col{flex-direction:column}.flex-row{flex-direction:row}.flex-wrap{flex-wrap:wrap}.items-baseline{align-items:baseline}.items-center{align-items:center}.items-end{align-items:flex-end}.items-start{align-items:flex-start}.justify-between{justify-content:space-between}.justify-center{justify-content:center}.justify-end{justify-content:flex-end}.justify-start{justify-content:flex-start}.gap-0{gap:0}.gap-0\\.5{gap:calc(var(--spacing) * .5)}.gap-1{gap:var(--spacing)}.gap-1\\.5{gap:calc(var(--spacing) * 1.5)}.gap-2{gap:calc(var(--spacing) * 2)}.gap-2\\.5{gap:calc(var(--spacing) * 2.5)}.gap-3{gap:calc(var(--spacing) * 3)}.gap-4{gap:calc(var(--spacing) * 4)}.gap-5{gap:calc(var(--spacing) * 5)}.gap-6{gap:calc(var(--spacing) * 6)}:where(.space-y-0>:not(:last-child)){--tw-space-y-reverse:0;margin-block:0}:where(.space-y-0\\.5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * .5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * .5) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-1>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(var(--spacing) * var(--tw-space-y-reverse));margin-block-end:calc(var(--spacing) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-1\\.5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 1.5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 1.5) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-2>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 2) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 2) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-2\\.5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 2.5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 2.5) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-3>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 3) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 3) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-4>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 4) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 4) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 5) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-6>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 6) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 6) * calc(1 - var(--tw-space-y-reverse)))}.gap-x-2{column-gap:calc(var(--spacing) * 2)}.gap-x-2\\.5{column-gap:calc(var(--spacing) * 2.5)}.gap-x-3{column-gap:calc(var(--spacing) * 3)}.gap-x-6{column-gap:calc(var(--spacing) * 6)}.gap-y-0{row-gap:0}.gap-y-0\\.5{row-gap:calc(var(--spacing) * .5)}.gap-y-1{row-gap:var(--spacing)}:where(.divide-x>:not(:last-child)){--tw-divide-x-reverse:0;border-inline-style:var(--tw-border-style);border-inline-start-width:calc(1px * var(--tw-divide-x-reverse));border-inline-end-width:calc(1px * calc(1 - var(--tw-divide-x-reverse)))}:where(.divide-y>:not(:last-child)){--tw-divide-y-reverse:0;border-bottom-style:var(--tw-border-style);border-top-style:var(--tw-border-style);border-top-width:calc(1px * var(--tw-divide-y-reverse));border-bottom-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)))}:where(.divide-\\[\\#0a212a\\]>:not(:last-child)){border-color:#0a212a}:where(.divide-slate-100>:not(:last-child)){border-color:var(--color-slate-100)}:where(.divide-slate-200>:not(:last-child)){border-color:var(--color-slate-200)}.self-start{align-self:flex-start}.truncate{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}.overflow-auto{overflow:auto}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-x-clip{overflow-x:clip}.overflow-y-auto{overflow-y:auto}.overscroll-contain{overscroll-behavior:contain}.rounded{border-radius:.25rem}.rounded-2xl{border-radius:var(--radius-2xl)}.rounded-full{border-radius:2147483647px}.rounded-lg{border-radius:var(--radius-lg)}.rounded-md{border-radius:var(--radius-md)}.rounded-sm{border-radius:var(--radius-sm)}.rounded-xl{border-radius:var(--radius-xl)}.border{border-style:var(--tw-border-style);border-width:1px}.border-2{border-style:var(--tw-border-style);border-width:2px}.border-t{border-top-style:var(--tw-border-style);border-top-width:1px}.border-t-2{border-top-style:var(--tw-border-style);border-top-width:2px}.border-r{border-right-style:var(--tw-border-style);border-right-width:1px}.border-b{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.border-b-2{border-bottom-style:var(--tw-border-style);border-bottom-width:2px}.border-l{border-left-style:var(--tw-border-style);border-left-width:1px}.border-\\[\\#0d2933\\]{border-color:#0d2933}.border-\\[\\#0f2e38\\]{border-color:#0f2e38}.border-\\[\\#00e5ff\\]{border-color:#00e5ff}.border-\\[\\#00e5ff\\]\\/40{border-color:oklab(84.4151% -.127039 -.0712476/.4)}.border-\\[\\#00e5ff\\]\\/50{border-color:oklab(84.4151% -.127039 -.0712476/.5)}.border-\\[\\#00e676\\]\\/40{border-color:oklab(80.9872% -.188673 .101297/.4)}.border-\\[\\#1a4957\\]{border-color:#1a4957}.border-\\[\\#f5c542\\]\\/40{border-color:oklab(84.3919% .00563622 .15122/.4)}.border-\\[\\#f5c542\\]\\/50{border-color:oklab(84.3919% .00563622 .15122/.5)}.border-\\[\\#f06e5e\\]\\/40{border-color:oklab(69.1682% .143004 .0794442/.4)}.border-\\[\\#ff4d4f\\]\\/40{border-color:oklab(67.3245% .195098 .088769/.4)}.border-\\[\\#ff4d4f\\]\\/50{border-color:oklab(67.3245% .195098 .088769/.5)}.border-\\[var\\(--term-accent\\)\\],.border-\\[var\\(--term-accent\\)\\]\\/40{border-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.border-\\[var\\(--term-accent\\)\\]\\/40{border-color:color-mix(in oklab, var(--term-accent) 40%, transparent)}}.border-\\[var\\(--term-accent\\)\\]\\/50{border-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.border-\\[var\\(--term-accent\\)\\]\\/50{border-color:color-mix(in oklab, var(--term-accent) 50%, transparent)}}.border-\\[var\\(--term-accent\\)\\]\\/60{border-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.border-\\[var\\(--term-accent\\)\\]\\/60{border-color:color-mix(in oklab, var(--term-accent) 60%, transparent)}}.border-\\[var\\(--term-border\\)\\]{border-color:var(--term-border)}.border-\\[var\\(--term-warning\\)\\],.border-\\[var\\(--term-warning\\)\\]\\/40{border-color:var(--term-warning)}@supports (color:color-mix(in lab, red, red)){.border-\\[var\\(--term-warning\\)\\]\\/40{border-color:color-mix(in oklab, var(--term-warning) 40%, transparent)}}.border-\\[var\\(--term-warning\\)\\]\\/60{border-color:var(--term-warning)}@supports (color:color-mix(in lab, red, red)){.border-\\[var\\(--term-warning\\)\\]\\/60{border-color:color-mix(in oklab, var(--term-warning) 60%, transparent)}}.border-amber-200{border-color:var(--color-amber-200)}.border-amber-300{border-color:var(--color-amber-300)}.border-amber-300\\/60{border-color:#ffd23699}@supports (color:color-mix(in lab, red, red)){.border-amber-300\\/60{border-color:color-mix(in oklab, var(--color-amber-300) 60%, transparent)}}.border-amber-400{border-color:var(--color-amber-400)}.border-amber-400\\/30{border-color:#fcbb004d}@supports (color:color-mix(in lab, red, red)){.border-amber-400\\/30{border-color:color-mix(in oklab, var(--color-amber-400) 30%, transparent)}}.border-amber-400\\/50{border-color:#fcbb0080}@supports (color:color-mix(in lab, red, red)){.border-amber-400\\/50{border-color:color-mix(in oklab, var(--color-amber-400) 50%, transparent)}}.border-amber-400\\/60{border-color:#fcbb0099}@supports (color:color-mix(in lab, red, red)){.border-amber-400\\/60{border-color:color-mix(in oklab, var(--color-amber-400) 60%, transparent)}}.border-amber-500{border-color:var(--color-amber-500)}.border-amber-500\\/20{border-color:#f99c0033}@supports (color:color-mix(in lab, red, red)){.border-amber-500\\/20{border-color:color-mix(in oklab, var(--color-amber-500) 20%, transparent)}}.border-amber-500\\/30{border-color:#f99c004d}@supports (color:color-mix(in lab, red, red)){.border-amber-500\\/30{border-color:color-mix(in oklab, var(--color-amber-500) 30%, transparent)}}.border-emerald-200{border-color:var(--color-emerald-200)}.border-emerald-300{border-color:var(--color-emerald-300)}.border-emerald-400\\/50{border-color:#00d29480}@supports (color:color-mix(in lab, red, red)){.border-emerald-400\\/50{border-color:color-mix(in oklab, var(--color-emerald-400) 50%, transparent)}}.border-emerald-500{border-color:var(--color-emerald-500)}.border-emerald-500\\/30{border-color:#00bb7f4d}@supports (color:color-mix(in lab, red, red)){.border-emerald-500\\/30{border-color:color-mix(in oklab, var(--color-emerald-500) 30%, transparent)}}.border-purple-400\\/40{border-color:#c07eff66}@supports (color:color-mix(in lab, red, red)){.border-purple-400\\/40{border-color:color-mix(in oklab, var(--color-purple-400) 40%, transparent)}}.border-purple-400\\/50{border-color:#c07eff80}@supports (color:color-mix(in lab, red, red)){.border-purple-400\\/50{border-color:color-mix(in oklab, var(--color-purple-400) 50%, transparent)}}.border-purple-500{border-color:var(--color-purple-500)}.border-rose-200{border-color:var(--color-rose-200)}.border-rose-300{border-color:var(--color-rose-300)}.border-rose-300\\/70{border-color:#ffa2aeb3}@supports (color:color-mix(in lab, red, red)){.border-rose-300\\/70{border-color:color-mix(in oklab, var(--color-rose-300) 70%, transparent)}}.border-rose-400\\/50{border-color:#ff667f80}@supports (color:color-mix(in lab, red, red)){.border-rose-400\\/50{border-color:color-mix(in oklab, var(--color-rose-400) 50%, transparent)}}.border-rose-500{border-color:var(--color-rose-500)}.border-rose-500\\/30{border-color:#ff23574d}@supports (color:color-mix(in lab, red, red)){.border-rose-500\\/30{border-color:color-mix(in oklab, var(--color-rose-500) 30%, transparent)}}.border-sky-200{border-color:var(--color-sky-200)}.border-sky-400{border-color:var(--color-sky-400)}.border-sky-400\\/50{border-color:#00bcfe80}@supports (color:color-mix(in lab, red, red)){.border-sky-400\\/50{border-color:color-mix(in oklab, var(--color-sky-400) 50%, transparent)}}.border-slate-100{border-color:var(--color-slate-100)}.border-slate-200{border-color:var(--color-slate-200)}.border-slate-200\\/80{border-color:#e2e8f0cc}@supports (color:color-mix(in lab, red, red)){.border-slate-200\\/80{border-color:color-mix(in oklab, var(--color-slate-200) 80%, transparent)}}.border-slate-300{border-color:var(--color-slate-300)}.border-teal-200{border-color:var(--color-teal-200)}.border-teal-200\\/70{border-color:#96f7e4b3}@supports (color:color-mix(in lab, red, red)){.border-teal-200\\/70{border-color:color-mix(in oklab, var(--color-teal-200) 70%, transparent)}}.border-teal-300{border-color:var(--color-teal-300)}.border-teal-400\\/50{border-color:#00d3bd80}@supports (color:color-mix(in lab, red, red)){.border-teal-400\\/50{border-color:color-mix(in oklab, var(--color-teal-400) 50%, transparent)}}.border-teal-500\\/50{border-color:#00baa780}@supports (color:color-mix(in lab, red, red)){.border-teal-500\\/50{border-color:color-mix(in oklab, var(--color-teal-500) 50%, transparent)}}.border-teal-600{border-color:var(--color-teal-600)}.border-teal-700{border-color:var(--color-teal-700)}.border-transparent{border-color:#0000}.border-white{border-color:var(--color-white)}.border-white\\/5{border-color:#ffffff0d}@supports (color:color-mix(in lab, red, red)){.border-white\\/5{border-color:color-mix(in oklab, var(--color-white) 5%, transparent)}}.border-white\\/10{border-color:#ffffff1a}@supports (color:color-mix(in lab, red, red)){.border-white\\/10{border-color:color-mix(in oklab, var(--color-white) 10%, transparent)}}.border-white\\/15{border-color:#ffffff26}@supports (color:color-mix(in lab, red, red)){.border-white\\/15{border-color:color-mix(in oklab, var(--color-white) 15%, transparent)}}.border-white\\/20{border-color:#fff3}@supports (color:color-mix(in lab, red, red)){.border-white\\/20{border-color:color-mix(in oklab, var(--color-white) 20%, transparent)}}.border-white\\/25{border-color:#ffffff40}@supports (color:color-mix(in lab, red, red)){.border-white\\/25{border-color:color-mix(in oklab, var(--color-white) 25%, transparent)}}.bg-\\[\\#0a212a\\]{background-color:#0a212a}.bg-\\[\\#0f2e38\\]{background-color:#0f2e38}.bg-\\[\\#00e5ff\\]{background-color:#00e5ff}.bg-\\[\\#00e5ff\\]\\/15{background-color:oklab(84.4151% -.127039 -.0712476/.15)}.bg-\\[\\#00e5ff\\]\\/20{background-color:oklab(84.4151% -.127039 -.0712476/.2)}.bg-\\[\\#00e676\\]{background-color:#00e676}.bg-\\[\\#00e676\\]\\/10{background-color:oklab(80.9872% -.188673 .101297/.1)}.bg-\\[\\#00e676\\]\\/15{background-color:oklab(80.9872% -.188673 .101297/.15)}.bg-\\[\\#1a2b44\\]{background-color:#1a2b44}.bg-\\[\\#4b6d7a\\]{background-color:#4b6d7a}.bg-\\[\\#020a0d\\]{background-color:#020a0d}.bg-\\[\\#020c10\\]{background-color:#020c10}.bg-\\[\\#090a0d\\]{background-color:#090a0d}.bg-\\[\\#01090c\\]{background-color:#01090c}.bg-\\[\\#04151c\\]{background-color:#04151c}.bg-\\[\\#f5c542\\]{background-color:#f5c542}.bg-\\[\\#f5c542\\]\\/15{background-color:oklab(84.3919% .00563622 .15122/.15)}.bg-\\[\\#f5c542\\]\\/20{background-color:oklab(84.3919% .00563622 .15122/.2)}.bg-\\[\\#ff4d4f\\]{background-color:#ff4d4f}.bg-\\[\\#ff4d4f\\]\\/10{background-color:oklab(67.3245% .195098 .088769/.1)}.bg-\\[\\#ff4d4f\\]\\/15{background-color:oklab(67.3245% .195098 .088769/.15)}.bg-\\[\\#ff4d4f\\]\\/20{background-color:oklab(67.3245% .195098 .088769/.2)}.bg-\\[var\\(--term-accent\\)\\],.bg-\\[var\\(--term-accent\\)\\]\\/10{background-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-accent\\)\\]\\/10{background-color:color-mix(in oklab, var(--term-accent) 10%, transparent)}}.bg-\\[var\\(--term-accent\\)\\]\\/12{background-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-accent\\)\\]\\/12{background-color:color-mix(in oklab, var(--term-accent) 12%, transparent)}}.bg-\\[var\\(--term-accent\\)\\]\\/15{background-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-accent\\)\\]\\/15{background-color:color-mix(in oklab, var(--term-accent) 15%, transparent)}}.bg-\\[var\\(--term-bg\\)\\]\\/65{background-color:var(--term-bg)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-bg\\)\\]\\/65{background-color:color-mix(in oklab, var(--term-bg) 65%, transparent)}}.bg-\\[var\\(--term-elevated\\)\\],.bg-\\[var\\(--term-elevated\\)\\]\\/95{background-color:var(--term-elevated)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-elevated\\)\\]\\/95{background-color:color-mix(in oklab, var(--term-elevated) 95%, transparent)}}.bg-\\[var\\(--term-panel\\)\\]{background-color:var(--term-panel)}.bg-\\[var\\(--term-surface\\)\\]{background-color:var(--term-surface)}.bg-\\[var\\(--term-warning\\)\\]\\/10{background-color:var(--term-warning)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-warning\\)\\]\\/10{background-color:color-mix(in oklab, var(--term-warning) 10%, transparent)}}.bg-\\[var\\(--term-warning\\)\\]\\/12{background-color:var(--term-warning)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-warning\\)\\]\\/12{background-color:color-mix(in oklab, var(--term-warning) 12%, transparent)}}.bg-\\[var\\(--term-warning\\)\\]\\/15{background-color:var(--term-warning)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-warning\\)\\]\\/15{background-color:color-mix(in oklab, var(--term-warning) 15%, transparent)}}.bg-amber-50{background-color:var(--color-amber-50)}.bg-amber-50\\/50{background-color:#fffbeb80}@supports (color:color-mix(in lab, red, red)){.bg-amber-50\\/50{background-color:color-mix(in oklab, var(--color-amber-50) 50%, transparent)}}.bg-amber-50\\/60{background-color:#fffbeb99}@supports (color:color-mix(in lab, red, red)){.bg-amber-50\\/60{background-color:color-mix(in oklab, var(--color-amber-50) 60%, transparent)}}.bg-amber-50\\/70{background-color:#fffbebb3}@supports (color:color-mix(in lab, red, red)){.bg-amber-50\\/70{background-color:color-mix(in oklab, var(--color-amber-50) 70%, transparent)}}.bg-amber-50\\/90{background-color:#fffbebe6}@supports (color:color-mix(in lab, red, red)){.bg-amber-50\\/90{background-color:color-mix(in oklab, var(--color-amber-50) 90%, transparent)}}.bg-amber-500{background-color:var(--color-amber-500)}.bg-amber-500\\/10{background-color:#f99c001a}@supports (color:color-mix(in lab, red, red)){.bg-amber-500\\/10{background-color:color-mix(in oklab, var(--color-amber-500) 10%, transparent)}}.bg-amber-600{background-color:var(--color-amber-600)}.bg-amber-700{background-color:var(--color-amber-700)}.bg-black{background-color:var(--color-black)}.bg-black\\/20{background-color:#0003}@supports (color:color-mix(in lab, red, red)){.bg-black\\/20{background-color:color-mix(in oklab, var(--color-black) 20%, transparent)}}.bg-black\\/30{background-color:#0000004d}@supports (color:color-mix(in lab, red, red)){.bg-black\\/30{background-color:color-mix(in oklab, var(--color-black) 30%, transparent)}}.bg-black\\/40{background-color:#0006}@supports (color:color-mix(in lab, red, red)){.bg-black\\/40{background-color:color-mix(in oklab, var(--color-black) 40%, transparent)}}.bg-black\\/45{background-color:#00000073}@supports (color:color-mix(in lab, red, red)){.bg-black\\/45{background-color:color-mix(in oklab, var(--color-black) 45%, transparent)}}.bg-black\\/50{background-color:#00000080}@supports (color:color-mix(in lab, red, red)){.bg-black\\/50{background-color:color-mix(in oklab, var(--color-black) 50%, transparent)}}.bg-black\\/65{background-color:#000000a6}@supports (color:color-mix(in lab, red, red)){.bg-black\\/65{background-color:color-mix(in oklab, var(--color-black) 65%, transparent)}}.bg-black\\/70{background-color:#000000b3}@supports (color:color-mix(in lab, red, red)){.bg-black\\/70{background-color:color-mix(in oklab, var(--color-black) 70%, transparent)}}.bg-black\\/75{background-color:#000000bf}@supports (color:color-mix(in lab, red, red)){.bg-black\\/75{background-color:color-mix(in oklab, var(--color-black) 75%, transparent)}}.bg-emerald-50{background-color:var(--color-emerald-50)}.bg-emerald-50\\/60{background-color:#ecfdf599}@supports (color:color-mix(in lab, red, red)){.bg-emerald-50\\/60{background-color:color-mix(in oklab, var(--color-emerald-50) 60%, transparent)}}.bg-emerald-100{background-color:var(--color-emerald-100)}.bg-emerald-500{background-color:var(--color-emerald-500)}.bg-emerald-500\\/12{background-color:#00bb7f1f}@supports (color:color-mix(in lab, red, red)){.bg-emerald-500\\/12{background-color:color-mix(in oklab, var(--color-emerald-500) 12%, transparent)}}.bg-emerald-500\\/15{background-color:#00bb7f26}@supports (color:color-mix(in lab, red, red)){.bg-emerald-500\\/15{background-color:color-mix(in oklab, var(--color-emerald-500) 15%, transparent)}}.bg-emerald-500\\/18{background-color:#00bb7f2e}@supports (color:color-mix(in lab, red, red)){.bg-emerald-500\\/18{background-color:color-mix(in oklab, var(--color-emerald-500) 18%, transparent)}}.bg-emerald-500\\/75{background-color:#00bb7fbf}@supports (color:color-mix(in lab, red, red)){.bg-emerald-500\\/75{background-color:color-mix(in oklab, var(--color-emerald-500) 75%, transparent)}}.bg-emerald-600{background-color:var(--color-emerald-600)}.bg-inherit{background-color:inherit}.bg-purple-50{background-color:var(--color-purple-50)}.bg-purple-500\\/15{background-color:#ac4bff26}@supports (color:color-mix(in lab, red, red)){.bg-purple-500\\/15{background-color:color-mix(in oklab, var(--color-purple-500) 15%, transparent)}}.bg-purple-600{background-color:var(--color-purple-600)}.bg-rose-50{background-color:var(--color-rose-50)}.bg-rose-50\\/70{background-color:#fff1f2b3}@supports (color:color-mix(in lab, red, red)){.bg-rose-50\\/70{background-color:color-mix(in oklab, var(--color-rose-50) 70%, transparent)}}.bg-rose-100{background-color:var(--color-rose-100)}.bg-rose-500{background-color:var(--color-rose-500)}.bg-rose-500\\/12{background-color:#ff23571f}@supports (color:color-mix(in lab, red, red)){.bg-rose-500\\/12{background-color:color-mix(in oklab, var(--color-rose-500) 12%, transparent)}}.bg-rose-500\\/15{background-color:#ff235726}@supports (color:color-mix(in lab, red, red)){.bg-rose-500\\/15{background-color:color-mix(in oklab, var(--color-rose-500) 15%, transparent)}}.bg-rose-500\\/18{background-color:#ff23572e}@supports (color:color-mix(in lab, red, red)){.bg-rose-500\\/18{background-color:color-mix(in oklab, var(--color-rose-500) 18%, transparent)}}.bg-rose-500\\/20{background-color:#ff235733}@supports (color:color-mix(in lab, red, red)){.bg-rose-500\\/20{background-color:color-mix(in oklab, var(--color-rose-500) 20%, transparent)}}.bg-rose-500\\/30{background-color:#ff23574d}@supports (color:color-mix(in lab, red, red)){.bg-rose-500\\/30{background-color:color-mix(in oklab, var(--color-rose-500) 30%, transparent)}}.bg-rose-500\\/75{background-color:#ff2357bf}@supports (color:color-mix(in lab, red, red)){.bg-rose-500\\/75{background-color:color-mix(in oklab, var(--color-rose-500) 75%, transparent)}}.bg-rose-600{background-color:var(--color-rose-600)}.bg-sky-50{background-color:var(--color-sky-50)}.bg-sky-500{background-color:var(--color-sky-500)}.bg-sky-500\\/30{background-color:#00a5ef4d}@supports (color:color-mix(in lab, red, red)){.bg-sky-500\\/30{background-color:color-mix(in oklab, var(--color-sky-500) 30%, transparent)}}.bg-sky-600{background-color:var(--color-sky-600)}.bg-slate-50{background-color:var(--color-slate-50)}.bg-slate-50\\/40{background-color:#f8fafc66}@supports (color:color-mix(in lab, red, red)){.bg-slate-50\\/40{background-color:color-mix(in oklab, var(--color-slate-50) 40%, transparent)}}.bg-slate-50\\/70{background-color:#f8fafcb3}@supports (color:color-mix(in lab, red, red)){.bg-slate-50\\/70{background-color:color-mix(in oklab, var(--color-slate-50) 70%, transparent)}}.bg-slate-50\\/90{background-color:#f8fafce6}@supports (color:color-mix(in lab, red, red)){.bg-slate-50\\/90{background-color:color-mix(in oklab, var(--color-slate-50) 90%, transparent)}}.bg-slate-50\\/95{background-color:#f8fafcf2}@supports (color:color-mix(in lab, red, red)){.bg-slate-50\\/95{background-color:color-mix(in oklab, var(--color-slate-50) 95%, transparent)}}.bg-slate-100{background-color:var(--color-slate-100)}.bg-slate-200{background-color:var(--color-slate-200)}.bg-slate-200\\/70{background-color:#e2e8f0b3}@supports (color:color-mix(in lab, red, red)){.bg-slate-200\\/70{background-color:color-mix(in oklab, var(--color-slate-200) 70%, transparent)}}.bg-slate-200\\/80{background-color:#e2e8f0cc}@supports (color:color-mix(in lab, red, red)){.bg-slate-200\\/80{background-color:color-mix(in oklab, var(--color-slate-200) 80%, transparent)}}.bg-slate-900{background-color:var(--color-slate-900)}.bg-teal-50{background-color:var(--color-teal-50)}.bg-teal-50\\/70{background-color:#f0fdfab3}@supports (color:color-mix(in lab, red, red)){.bg-teal-50\\/70{background-color:color-mix(in oklab, var(--color-teal-50) 70%, transparent)}}.bg-teal-600{background-color:var(--color-teal-600)}.bg-teal-700{background-color:var(--color-teal-700)}.bg-transparent{background-color:#0000}.bg-white{background-color:var(--color-white)}.bg-white\\/5{background-color:#ffffff0d}@supports (color:color-mix(in lab, red, red)){.bg-white\\/5{background-color:color-mix(in oklab, var(--color-white) 5%, transparent)}}.bg-white\\/10{background-color:#ffffff1a}@supports (color:color-mix(in lab, red, red)){.bg-white\\/10{background-color:color-mix(in oklab, var(--color-white) 10%, transparent)}}.bg-white\\/15{background-color:#ffffff26}@supports (color:color-mix(in lab, red, red)){.bg-white\\/15{background-color:color-mix(in oklab, var(--color-white) 15%, transparent)}}.bg-white\\/60{background-color:#fff9}@supports (color:color-mix(in lab, red, red)){.bg-white\\/60{background-color:color-mix(in oklab, var(--color-white) 60%, transparent)}}.bg-white\\/70{background-color:#ffffffb3}@supports (color:color-mix(in lab, red, red)){.bg-white\\/70{background-color:color-mix(in oklab, var(--color-white) 70%, transparent)}}.bg-white\\/80{background-color:#fffc}@supports (color:color-mix(in lab, red, red)){.bg-white\\/80{background-color:color-mix(in oklab, var(--color-white) 80%, transparent)}}.bg-white\\/85{background-color:#ffffffd9}@supports (color:color-mix(in lab, red, red)){.bg-white\\/85{background-color:color-mix(in oklab, var(--color-white) 85%, transparent)}}.bg-white\\/95{background-color:#fffffff2}@supports (color:color-mix(in lab, red, red)){.bg-white\\/95{background-color:color-mix(in oklab, var(--color-white) 95%, transparent)}}.bg-white\\/\\[0\\.02\\]{background-color:#ffffff05}@supports (color:color-mix(in lab, red, red)){.bg-white\\/\\[0\\.02\\]{background-color:color-mix(in oklab, var(--color-white) 2%, transparent)}}.bg-white\\/\\[0\\.03\\]{background-color:#ffffff08}@supports (color:color-mix(in lab, red, red)){.bg-white\\/\\[0\\.03\\]{background-color:color-mix(in oklab, var(--color-white) 3%, transparent)}}.fill-\\[\\#00e5ff\\]{fill:#00e5ff}.p-0{padding:0}.p-0\\.5{padding:calc(var(--spacing) * .5)}.p-1{padding:var(--spacing)}.p-1\\.5{padding:calc(var(--spacing) * 1.5)}.p-2{padding:calc(var(--spacing) * 2)}.p-2\\.5{padding:calc(var(--spacing) * 2.5)}.p-3{padding:calc(var(--spacing) * 3)}.p-3\\.5{padding:calc(var(--spacing) * 3.5)}.p-4{padding:calc(var(--spacing) * 4)}.p-5{padding:calc(var(--spacing) * 5)}.p-6{padding:calc(var(--spacing) * 6)}.p-8{padding:calc(var(--spacing) * 8)}.px-0{padding-inline:0}.px-0\\.5{padding-inline:calc(var(--spacing) * .5)}.px-1{padding-inline:var(--spacing)}.px-1\\.5{padding-inline:calc(var(--spacing) * 1.5)}.px-2{padding-inline:calc(var(--spacing) * 2)}.px-2\\.5{padding-inline:calc(var(--spacing) * 2.5)}.px-3{padding-inline:calc(var(--spacing) * 3)}.px-3\\.5{padding-inline:calc(var(--spacing) * 3.5)}.px-4{padding-inline:calc(var(--spacing) * 4)}.px-5{padding-inline:calc(var(--spacing) * 5)}.px-6{padding-inline:calc(var(--spacing) * 6)}.py-0{padding-block:0}.py-0\\.5{padding-block:calc(var(--spacing) * .5)}.py-1{padding-block:var(--spacing)}.py-1\\.5{padding-block:calc(var(--spacing) * 1.5)}.py-2{padding-block:calc(var(--spacing) * 2)}.py-2\\.5{padding-block:calc(var(--spacing) * 2.5)}.py-3{padding-block:calc(var(--spacing) * 3)}.py-3\\.5{padding-block:calc(var(--spacing) * 3.5)}.py-6{padding-block:calc(var(--spacing) * 6)}.py-8{padding-block:calc(var(--spacing) * 8)}.pt-0{padding-top:0}.pt-0\\.5{padding-top:calc(var(--spacing) * .5)}.pt-1{padding-top:var(--spacing)}.pt-1\\.5{padding-top:calc(var(--spacing) * 1.5)}.pt-2{padding-top:calc(var(--spacing) * 2)}.pt-3{padding-top:calc(var(--spacing) * 3)}.pt-4{padding-top:calc(var(--spacing) * 4)}.pt-16{padding-top:calc(var(--spacing) * 16)}.pr-7{padding-right:calc(var(--spacing) * 7)}.pr-8{padding-right:calc(var(--spacing) * 8)}.pb-0{padding-bottom:0}.pb-0\\.5{padding-bottom:calc(var(--spacing) * .5)}.pb-1{padding-bottom:var(--spacing)}.pb-2{padding-bottom:calc(var(--spacing) * 2)}.pb-3{padding-bottom:calc(var(--spacing) * 3)}.pb-4{padding-bottom:calc(var(--spacing) * 4)}.pb-6{padding-bottom:calc(var(--spacing) * 6)}.pb-\\[calc\\(48vh\\+22px\\)\\]{padding-bottom:calc(48vh + 22px)}.pl-0{padding-left:0}.pl-0\\.5{padding-left:calc(var(--spacing) * .5)}.pl-1{padding-left:var(--spacing)}.pl-2{padding-left:calc(var(--spacing) * 2)}.pl-2\\.5{padding-left:calc(var(--spacing) * 2.5)}.text-center{text-align:center}.text-left{text-align:left}.text-right{text-align:right}.font-mono{font-family:var(--font-mono)}.font-sans{font-family:var(--font-sans)}.text-2xl{font-size:var(--text-2xl);line-height:var(--tw-leading,var(--text-2xl--line-height))}.text-3xl{font-size:var(--text-3xl);line-height:var(--tw-leading,var(--text-3xl--line-height))}.text-base{font-size:var(--text-base);line-height:var(--tw-leading,var(--text-base--line-height))}.text-lg{font-size:var(--text-lg);line-height:var(--tw-leading,var(--text-lg--line-height))}.text-sm{font-size:var(--text-sm);line-height:var(--tw-leading,var(--text-sm--line-height))}.text-xl{font-size:var(--text-xl);line-height:var(--tw-leading,var(--text-xl--line-height))}.text-xs{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}.text-\\[8\\.5px\\]{font-size:8.5px}.text-\\[9\\.5px\\]{font-size:9.5px}.text-\\[9px\\]{font-size:9px}.text-\\[10\\.5px\\]{font-size:10.5px}.text-\\[10px\\]{font-size:10px}.text-\\[11px\\]{font-size:11px}.text-\\[13px\\]{font-size:13px}.leading-relaxed{--tw-leading:var(--leading-relaxed);line-height:var(--leading-relaxed)}.leading-snug{--tw-leading:var(--leading-snug);line-height:var(--leading-snug)}.font-bold{--tw-font-weight:var(--font-weight-bold);font-weight:var(--font-weight-bold)}.font-medium{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}.font-normal{--tw-font-weight:var(--font-weight-normal);font-weight:var(--font-weight-normal)}.font-semibold{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.tracking-tight{--tw-tracking:var(--tracking-tight);letter-spacing:var(--tracking-tight)}.whitespace-nowrap{white-space:nowrap}.text-\\[\\#00e5ff\\]{color:#00e5ff}.text-\\[\\#00e676\\]{color:#00e676}.text-\\[\\#4b6d7a\\]{color:#4b6d7a}.text-\\[\\#4ee6b8\\]{color:#4ee6b8}.text-\\[\\#5c7f8c\\]{color:#5c7f8c}.text-\\[\\#6e93a0\\]{color:#6e93a0}.text-\\[\\#8ad8ea\\]{color:#8ad8ea}.text-\\[\\#8b93a1\\]{color:#8b93a1}.text-\\[\\#8fb8c2\\]{color:#8fb8c2}.text-\\[\\#38bdf8\\]{color:#38bdf8}.text-\\[\\#84a9b5\\]{color:#84a9b5}.text-\\[\\#090a0d\\]{color:#090a0d}.text-\\[\\#93c5fd\\]{color:#93c5fd}.text-\\[\\#94a3b8\\]{color:#94a3b8}.text-\\[\\#05080f\\]{color:#05080f}.text-\\[\\#64748b\\]{color:#64748b}.text-\\[\\#a3cad3\\]{color:#a3cad3}.text-\\[\\#b4bcc9\\]{color:#b4bcc9}.text-\\[\\#b4d6de\\]{color:#b4d6de}.text-\\[\\#c8e4ea\\]{color:#c8e4ea}.text-\\[\\#cbd5e1\\]{color:#cbd5e1}.text-\\[\\#d8eef2\\]{color:#d8eef2}.text-\\[\\#e2e8f0\\]{color:#e2e8f0}.text-\\[\\#e6c27a\\]{color:#e6c27a}.text-\\[\\#eceff4\\]{color:#eceff4}.text-\\[\\#f5c542\\]{color:#f5c542}.text-\\[\\#f06e5e\\]{color:#f06e5e}.text-\\[\\#ff4d4f\\]{color:#ff4d4f}.text-\\[\\#ff5252\\]{color:#ff5252}.text-\\[var\\(--term-accent\\)\\]{color:var(--term-accent)}.text-\\[var\\(--term-muted\\)\\]{color:var(--term-muted)}.text-\\[var\\(--term-negative\\)\\]{color:var(--term-negative)}.text-\\[var\\(--term-positive\\)\\]{color:var(--term-positive)}.text-\\[var\\(--term-text\\)\\]{color:var(--term-text)}.text-\\[var\\(--term-warning\\)\\]{color:var(--term-warning)}.text-amber-200{color:var(--color-amber-200)}.text-amber-400{color:var(--color-amber-400)}.text-amber-600{color:var(--color-amber-600)}.text-amber-700{color:var(--color-amber-700)}.text-amber-800{color:var(--color-amber-800)}.text-amber-900{color:var(--color-amber-900)}.text-black{color:var(--color-black)}.text-emerald-600{color:var(--color-emerald-600)}.text-emerald-700{color:var(--color-emerald-700)}.text-emerald-800{color:var(--color-emerald-800)}.text-emerald-900{color:var(--color-emerald-900)}.text-emerald-950{color:var(--color-emerald-950)}.text-purple-400{color:var(--color-purple-400)}.text-purple-600{color:var(--color-purple-600)}.text-purple-700{color:var(--color-purple-700)}.text-rose-400{color:var(--color-rose-400)}.text-rose-500{color:var(--color-rose-500)}.text-rose-600{color:var(--color-rose-600)}.text-rose-700{color:var(--color-rose-700)}.text-rose-800{color:var(--color-rose-800)}.text-rose-900{color:var(--color-rose-900)}.text-rose-950{color:var(--color-rose-950)}.text-sky-200{color:var(--color-sky-200)}.text-sky-700{color:var(--color-sky-700)}.text-sky-800{color:var(--color-sky-800)}.text-slate-300{color:var(--color-slate-300)}.text-slate-400{color:var(--color-slate-400)}.text-slate-500{color:var(--color-slate-500)}.text-slate-500\\/40{color:#62748e66}@supports (color:color-mix(in lab, red, red)){.text-slate-500\\/40{color:color-mix(in oklab, var(--color-slate-500) 40%, transparent)}}.text-slate-600{color:var(--color-slate-600)}.text-slate-700{color:var(--color-slate-700)}.text-slate-800{color:var(--color-slate-800)}.text-slate-900{color:var(--color-slate-900)}.text-teal-600{color:var(--color-teal-600)}.text-teal-700{color:var(--color-teal-700)}.text-teal-800{color:var(--color-teal-800)}.text-teal-900{color:var(--color-teal-900)}.text-white{color:var(--color-white)}.text-white\\/90{color:#ffffffe6}@supports (color:color-mix(in lab, red, red)){.text-white\\/90{color:color-mix(in oklab, var(--color-white) 90%, transparent)}}.uppercase{text-transform:uppercase}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal, ) var(--tw-slashed-zero, ) var(--tw-numeric-figure, ) var(--tw-numeric-spacing, ) var(--tw-numeric-fraction, )}.line-through{text-decoration-line:line-through}.underline{text-decoration-line:underline}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.placeholder-\\[\\#64748b\\]::placeholder{color:#64748b}.accent-\\[var\\(--term-accent\\)\\]{accent-color:var(--term-accent)}.accent-amber-400{accent-color:var(--color-amber-400)}.accent-amber-500{accent-color:var(--color-amber-500)}.accent-teal-600{accent-color:var(--color-teal-600)}.accent-teal-700{accent-color:var(--color-teal-700)}.opacity-40{opacity:.4}.opacity-50{opacity:.5}.opacity-55{opacity:.55}.opacity-60{opacity:.6}.opacity-70{opacity:.7}.opacity-80{opacity:.8}.opacity-90{opacity:.9}.shadow{--tw-shadow:0 1px 3px 0 var(--tw-shadow-color,#0000001a), 0 1px 2px -1px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-2xl{--tw-shadow:0 25px 50px -12px var(--tw-shadow-color,#00000040);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px var(--tw-shadow-color,#0000001a), 0 4px 6px -4px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 3px 0 var(--tw-shadow-color,#0000001a), 0 1px 2px -1px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-xl{--tw-shadow:0 20px 25px -5px var(--tw-shadow-color,#0000001a), 0 8px 10px -6px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-1{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-2{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-slate-200{--tw-ring-color:var(--color-slate-200)}.ring-slate-900{--tw-ring-color:var(--color-slate-900)}.ring-teal-300{--tw-ring-color:var(--color-teal-300)}.outline,.outline-1{outline-style:var(--tw-outline-style);outline-width:1px}.outline-amber-400\\/60{outline-color:#fcbb0099}@supports (color:color-mix(in lab, red, red)){.outline-amber-400\\/60{outline-color:color-mix(in oklab, var(--color-amber-400) 60%, transparent)}}.filter{filter:var(--tw-blur, ) var(--tw-brightness, ) var(--tw-contrast, ) var(--tw-grayscale, ) var(--tw-hue-rotate, ) var(--tw-invert, ) var(--tw-saturate, ) var(--tw-sepia, ) var(--tw-drop-shadow, )}.backdrop-blur{--tw-backdrop-blur:blur(8px);-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.backdrop-blur-\\[1px\\]{--tw-backdrop-blur:blur(1px);-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.backdrop-blur-\\[2px\\]{--tw-backdrop-blur:blur(2px);-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.backdrop-blur-md{--tw-backdrop-blur:blur(var(--blur-md));-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.backdrop-blur-sm{--tw-backdrop-blur:blur(var(--blur-sm));-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.backdrop-blur-xl{--tw-backdrop-blur:blur(var(--blur-xl));-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.backdrop-filter{-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.transition-\\[width\\]{transition-property:width;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-all{transition-property:all;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-colors{transition-property:color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-opacity{transition-property:opacity;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-transform{transition-property:transform,translate,scale,rotate;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.duration-150{--tw-duration:.15s;transition-duration:.15s}.duration-200{--tw-duration:.2s;transition-duration:.2s}.duration-300{--tw-duration:.3s;transition-duration:.3s}.ease-in-out{--tw-ease:var(--ease-in-out);transition-timing-function:var(--ease-in-out)}.outline-none{--tw-outline-style:none;outline-style:none}.select-none{-webkit-user-select:none;user-select:none}:where(.divide-x-reverse>:not(:last-child)){--tw-divide-x-reverse:1}.ring-inset{--tw-ring-inset:inset}.placeholder\\:text-\\[\\#4b6d7a\\]::placeholder{color:#4b6d7a}.placeholder\\:text-slate-400::placeholder{color:var(--color-slate-400)}.last\\:border-b-0:last-child{border-bottom-style:var(--tw-border-style);border-bottom-width:0}.last\\:pb-0:last-child{padding-bottom:0}@media (hover:hover){.hover\\:scale-110:hover{--tw-scale-x:110%;--tw-scale-y:110%;--tw-scale-z:110%;scale:var(--tw-scale-x) var(--tw-scale-y)}.hover\\:border-\\[\\#00e5ff\\]:hover{border-color:#00e5ff}.hover\\:border-\\[\\#00e5ff\\]\\/60:hover{border-color:oklab(84.4151% -.127039 -.0712476/.6)}.hover\\:border-\\[\\#ff4d4f\\]\\/50:hover{border-color:oklab(67.3245% .195098 .088769/.5)}.hover\\:border-\\[var\\(--term-accent\\)\\]:hover{border-color:var(--term-accent)}.hover\\:border-amber-500:hover{border-color:var(--color-amber-500)}.hover\\:border-teal-500:hover{border-color:var(--color-teal-500)}.hover\\:border-teal-600:hover{border-color:var(--color-teal-600)}.hover\\:border-teal-600\\/60:hover{border-color:#00958899}@supports (color:color-mix(in lab, red, red)){.hover\\:border-teal-600\\/60:hover{border-color:color-mix(in oklab, var(--color-teal-600) 60%, transparent)}}.hover\\:bg-\\[\\#00e5ff\\]\\/15:hover{background-color:oklab(84.4151% -.127039 -.0712476/.15)}.hover\\:bg-\\[\\#00e676\\]\\/15:hover{background-color:oklab(80.9872% -.188673 .101297/.15)}.hover\\:bg-\\[\\#051a22\\]\\/60:hover{background-color:oklab(20.4789% -.0220398 -.0225339/.6)}.hover\\:bg-\\[\\#08242e\\]:hover{background-color:#08242e}.hover\\:bg-\\[\\#f5c542\\]\\/15:hover{background-color:oklab(84.3919% .00563622 .15122/.15)}.hover\\:bg-\\[var\\(--term-accent\\)\\]\\/10:hover{background-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-\\[var\\(--term-accent\\)\\]\\/10:hover{background-color:color-mix(in oklab, var(--term-accent) 10%, transparent)}}.hover\\:bg-amber-100:hover{background-color:var(--color-amber-100)}.hover\\:bg-amber-700:hover{background-color:var(--color-amber-700)}.hover\\:bg-emerald-700:hover{background-color:var(--color-emerald-700)}.hover\\:bg-purple-500\\/10:hover{background-color:#ac4bff1a}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-purple-500\\/10:hover{background-color:color-mix(in oklab, var(--color-purple-500) 10%, transparent)}}.hover\\:bg-rose-50:hover{background-color:var(--color-rose-50)}.hover\\:bg-rose-100:hover{background-color:var(--color-rose-100)}.hover\\:bg-rose-500\\/10:hover{background-color:#ff23571a}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-rose-500\\/10:hover{background-color:color-mix(in oklab, var(--color-rose-500) 10%, transparent)}}.hover\\:bg-rose-700:hover{background-color:var(--color-rose-700)}.hover\\:bg-slate-50:hover{background-color:var(--color-slate-50)}.hover\\:bg-slate-50\\/60:hover{background-color:#f8fafc99}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-slate-50\\/60:hover{background-color:color-mix(in oklab, var(--color-slate-50) 60%, transparent)}}.hover\\:bg-slate-50\\/70:hover{background-color:#f8fafcb3}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-slate-50\\/70:hover{background-color:color-mix(in oklab, var(--color-slate-50) 70%, transparent)}}.hover\\:bg-slate-100:hover{background-color:var(--color-slate-100)}.hover\\:bg-slate-200:hover{background-color:var(--color-slate-200)}.hover\\:bg-slate-200\\/70:hover{background-color:#e2e8f0b3}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-slate-200\\/70:hover{background-color:color-mix(in oklab, var(--color-slate-200) 70%, transparent)}}.hover\\:bg-teal-50:hover{background-color:var(--color-teal-50)}.hover\\:bg-teal-100:hover{background-color:var(--color-teal-100)}.hover\\:bg-teal-800:hover{background-color:var(--color-teal-800)}.hover\\:bg-white\\/5:hover{background-color:#ffffff0d}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-white\\/5:hover{background-color:color-mix(in oklab, var(--color-white) 5%, transparent)}}.hover\\:bg-white\\/10:hover{background-color:#ffffff1a}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-white\\/10:hover{background-color:color-mix(in oklab, var(--color-white) 10%, transparent)}}.hover\\:bg-white\\/\\[0\\.08\\]:hover{background-color:#ffffff14}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-white\\/\\[0\\.08\\]:hover{background-color:color-mix(in oklab, var(--color-white) 8%, transparent)}}.hover\\:text-\\[\\#00e5ff\\]:hover{color:#00e5ff}.hover\\:text-\\[\\#ff4d4f\\]:hover{color:#ff4d4f}.hover\\:text-\\[var\\(--term-accent\\)\\]:hover{color:var(--term-accent)}.hover\\:text-\\[var\\(--term-negative\\)\\]:hover{color:var(--term-negative)}.hover\\:text-\\[var\\(--term-text\\)\\]:hover{color:var(--term-text)}.hover\\:text-amber-400:hover{color:var(--color-amber-400)}.hover\\:text-rose-600:hover{color:var(--color-rose-600)}.hover\\:text-slate-700:hover{color:var(--color-slate-700)}.hover\\:text-slate-800:hover{color:var(--color-slate-800)}.hover\\:text-slate-900:hover{color:var(--color-slate-900)}.hover\\:text-teal-700:hover{color:var(--color-teal-700)}.hover\\:text-white:hover{color:var(--color-white)}.hover\\:underline:hover{text-decoration-line:underline}.hover\\:opacity-90:hover{opacity:.9}.hover\\:opacity-100:hover{opacity:1}}.focus\\:border-\\[\\#00e5ff\\]:focus{border-color:#00e5ff}.focus\\:border-\\[var\\(--term-accent\\)\\]:focus{border-color:var(--term-accent)}.focus\\:border-teal-600:focus{border-color:var(--color-teal-600)}.focus\\:ring-1:focus{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus\\:ring-2:focus{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus\\:ring-\\[\\#00e5ff\\]:focus{--tw-ring-color:#00e5ff}.focus\\:ring-teal-500:focus{--tw-ring-color:var(--color-teal-500)}.focus\\:ring-teal-600:focus{--tw-ring-color:var(--color-teal-600)}.focus\\:outline-none:focus{--tw-outline-style:none;outline-style:none}.focus-visible\\:ring-2:focus-visible{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus-visible\\:ring-\\[\\#00e5ff\\]:focus-visible{--tw-ring-color:#00e5ff}.focus-visible\\:ring-\\[var\\(--term-accent\\)\\]:focus-visible{--tw-ring-color:var(--term-accent)}.active\\:scale-95:active{--tw-scale-x:95%;--tw-scale-y:95%;--tw-scale-z:95%;scale:var(--tw-scale-x) var(--tw-scale-y)}.disabled\\:opacity-35:disabled{opacity:.35}.disabled\\:opacity-40:disabled{opacity:.4}.disabled\\:opacity-45:disabled{opacity:.45}.disabled\\:opacity-50:disabled{opacity:.5}.disabled\\:opacity-60:disabled{opacity:.6}@media (min-width:40rem){.sm\\:absolute{position:absolute}.sm\\:top-full{top:100%}.sm\\:left-0{left:0}.sm\\:col-span-2{grid-column:span 2/span 2}.sm\\:col-span-3{grid-column:span 3/span 3}.sm\\:col-span-4{grid-column:span 4/span 4}.sm\\:flex{display:flex}.sm\\:inline{display:inline}.sm\\:inline-block{display:inline-block}.sm\\:h-\\[420px\\]{height:420px}.sm\\:w-2\\/5{width:40%}.sm\\:w-3\\/5{width:60%}.sm\\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.sm\\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.sm\\:grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.sm\\:grid-cols-5{grid-template-columns:repeat(5,minmax(0,1fr))}.sm\\:grid-cols-6{grid-template-columns:repeat(6,minmax(0,1fr))}.sm\\:flex-row{flex-direction:row}.sm\\:items-center{align-items:center}.sm\\:gap-1\\.5{gap:calc(var(--spacing) * 1.5)}.sm\\:gap-2{gap:calc(var(--spacing) * 2)}.sm\\:gap-3{gap:calc(var(--spacing) * 3)}:where(.sm\\:space-y-5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 5) * calc(1 - var(--tw-space-y-reverse)))}:where(.sm\\:divide-x>:not(:last-child)){--tw-divide-x-reverse:0;border-inline-style:var(--tw-border-style);border-inline-start-width:calc(1px * var(--tw-divide-x-reverse));border-inline-end-width:calc(1px * calc(1 - var(--tw-divide-x-reverse)))}:where(.sm\\:divide-y-0>:not(:last-child)){--tw-divide-y-reverse:0;border-bottom-style:var(--tw-border-style);border-top-style:var(--tw-border-style);border-top-width:calc(0px * var(--tw-divide-y-reverse));border-bottom-width:calc(0px * calc(1 - var(--tw-divide-y-reverse)))}.sm\\:p-4{padding:calc(var(--spacing) * 4)}.sm\\:p-5{padding:calc(var(--spacing) * 5)}.sm\\:p-6{padding:calc(var(--spacing) * 6)}.sm\\:px-3{padding-inline:calc(var(--spacing) * 3)}.sm\\:px-4{padding-inline:calc(var(--spacing) * 4)}.sm\\:px-5{padding-inline:calc(var(--spacing) * 5)}.sm\\:py-10{padding-block:calc(var(--spacing) * 10)}.sm\\:text-3xl{font-size:var(--text-3xl);line-height:var(--tw-leading,var(--text-3xl--line-height))}.sm\\:text-4xl{font-size:var(--text-4xl);line-height:var(--tw-leading,var(--text-4xl--line-height))}.sm\\:text-base{font-size:var(--text-base);line-height:var(--tw-leading,var(--text-base--line-height))}.sm\\:text-lg{font-size:var(--text-lg);line-height:var(--tw-leading,var(--text-lg--line-height))}.sm\\:text-sm{font-size:var(--text-sm);line-height:var(--tw-leading,var(--text-sm--line-height))}.sm\\:text-xl{font-size:var(--text-xl);line-height:var(--tw-leading,var(--text-xl--line-height))}.sm\\:text-\\[11px\\]{font-size:11px}.sm\\:text-\\[12\\.5px\\]{font-size:12.5px}.sm\\:opacity-0{opacity:0}:where(.sm\\:divide-x-reverse>:not(:last-child)){--tw-divide-x-reverse:1}@media (hover:hover){:is(:where(.group):hover .sm\\:group-hover\\:opacity-100){opacity:1}}}@media (min-width:48rem){.md\\:absolute{position:absolute}.md\\:static{position:static}.md\\:top-0{top:0}.md\\:right-full{right:100%}.md\\:mx-0{margin-inline:0}.md\\:my-1{margin-block:var(--spacing)}.md\\:hidden{display:none}.md\\:inline-flex{display:inline-flex}.md\\:h-px{height:1px}.md\\:w-6{width:calc(var(--spacing) * 6)}.md\\:w-10{width:calc(var(--spacing) * 10)}.md\\:w-52{width:calc(var(--spacing) * 52)}.md\\:w-72{width:calc(var(--spacing) * 72)}.md\\:w-\\[360px\\]{width:360px}.md\\:min-w-\\[340px\\]{min-width:340px}.md\\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.md\\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.md\\:flex-col{flex-direction:column}.md\\:flex-row{flex-direction:row}.md\\:items-center{align-items:center}.md\\:gap-1\\.5{gap:calc(var(--spacing) * 1.5)}:where(.md\\:divide-x>:not(:last-child)){--tw-divide-x-reverse:0;border-inline-style:var(--tw-border-style);border-inline-start-width:calc(1px * var(--tw-divide-x-reverse));border-inline-end-width:calc(1px * calc(1 - var(--tw-divide-x-reverse)))}:where(.md\\:divide-y-0>:not(:last-child)){--tw-divide-y-reverse:0;border-bottom-style:var(--tw-border-style);border-top-style:var(--tw-border-style);border-top-width:calc(0px * var(--tw-divide-y-reverse));border-bottom-width:calc(0px * calc(1 - var(--tw-divide-y-reverse)))}.md\\:overflow-visible{overflow:visible}.md\\:overflow-y-auto{overflow-y:auto}.md\\:border-b-0{border-bottom-style:var(--tw-border-style);border-bottom-width:0}.md\\:border-l{border-left-style:var(--tw-border-style);border-left-width:1px}.md\\:px-0{padding-inline:0}.md\\:py-2{padding-block:calc(var(--spacing) * 2)}.md\\:pt-0{padding-top:0}.md\\:pr-6{padding-right:calc(var(--spacing) * 6)}.md\\:shadow-none{--tw-shadow:0 0 #0000;box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:where(.md\\:divide-x-reverse>:not(:last-child)){--tw-divide-x-reverse:1}}@media (min-width:64rem){.lg\\:col-span-2{grid-column:span 2/span 2}.lg\\:col-span-5{grid-column:span 5/span 5}.lg\\:col-span-6{grid-column:span 6/span 6}.lg\\:col-span-7{grid-column:span 7/span 7}.lg\\:block{display:block}.lg\\:flex{display:flex}.lg\\:hidden{display:none}.lg\\:inline-flex{display:inline-flex}.lg\\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.lg\\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.lg\\:grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.lg\\:grid-cols-6{grid-template-columns:repeat(6,minmax(0,1fr))}.lg\\:grid-cols-7{grid-template-columns:repeat(7,minmax(0,1fr))}.lg\\:grid-cols-8{grid-template-columns:repeat(8,minmax(0,1fr))}.lg\\:grid-cols-9{grid-template-columns:repeat(9,minmax(0,1fr))}.lg\\:grid-cols-12{grid-template-columns:repeat(12,minmax(0,1fr))}.lg\\:flex-row{flex-direction:row}.lg\\:flex-nowrap{flex-wrap:nowrap}.lg\\:items-center{align-items:center}:where(.lg\\:divide-x>:not(:last-child)){--tw-divide-x-reverse:0;border-inline-style:var(--tw-border-style);border-inline-start-width:calc(1px * var(--tw-divide-x-reverse));border-inline-end-width:calc(1px * calc(1 - var(--tw-divide-x-reverse)))}:where(.lg\\:divide-y-0>:not(:last-child)){--tw-divide-y-reverse:0;border-bottom-style:var(--tw-border-style);border-top-style:var(--tw-border-style);border-top-width:calc(0px * var(--tw-divide-y-reverse));border-bottom-width:calc(0px * calc(1 - var(--tw-divide-y-reverse)))}.lg\\:self-auto{align-self:auto}.lg\\:p-5{padding:calc(var(--spacing) * 5)}:where(.lg\\:divide-x-reverse>:not(:last-child)){--tw-divide-x-reverse:1}}@media (min-width:80rem){.xl\\:col-span-3{grid-column:span 3/span 3}.xl\\:col-span-4{grid-column:span 4/span 4}.xl\\:col-span-5{grid-column:span 5/span 5}.xl\\:col-span-6{grid-column:span 6/span 6}.xl\\:col-span-7{grid-column:span 7/span 7}.xl\\:col-span-8{grid-column:span 8/span 8}.xl\\:inline{display:inline}.xl\\:w-72{width:calc(var(--spacing) * 72)}.xl\\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.xl\\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.xl\\:grid-cols-12{grid-template-columns:repeat(12,minmax(0,1fr))}.xl\\:flex-row{flex-direction:row}.xl\\:items-center{align-items:center}.xl\\:items-end{align-items:flex-end}}@media (min-width:96rem){.\\32 xl\\:inline{display:inline}}:where(.dark\\:divide-\\[\\#0a212a\\]:where(.dark,.dark *)>:not(:last-child)){border-color:#0a212a}:where(.dark\\:divide-\\[\\#0c232b\\]:where(.dark,.dark *)>:not(:last-child)){border-color:#0c232b}:where(.dark\\:divide-\\[\\#0d2933\\]:where(.dark,.dark *)>:not(:last-child)){border-color:#0d2933}:where(.dark\\:divide-\\[\\#0f2e38\\]:where(.dark,.dark *)>:not(:last-child)){border-color:#0f2e38}.dark\\:border:where(.dark,.dark *){border-style:var(--tw-border-style);border-width:1px}.dark\\:border-\\[\\#0a212a\\]:where(.dark,.dark *){border-color:#0a212a}.dark\\:border-\\[\\#0c232b\\]:where(.dark,.dark *){border-color:#0c232b}.dark\\:border-\\[\\#0d4e5e\\]:where(.dark,.dark *){border-color:#0d4e5e}.dark\\:border-\\[\\#0d2933\\]:where(.dark,.dark *){border-color:#0d2933}.dark\\:border-\\[\\#0f2e38\\]:where(.dark,.dark *){border-color:#0f2e38}.dark\\:border-\\[\\#00e5ff\\]:where(.dark,.dark *){border-color:#00e5ff}.dark\\:border-\\[\\#00e5ff\\]\\/40:where(.dark,.dark *){border-color:oklab(84.4151% -.127039 -.0712476/.4)}.dark\\:border-\\[\\#00e5ff\\]\\/45:where(.dark,.dark *){border-color:oklab(84.4151% -.127039 -.0712476/.45)}.dark\\:border-\\[\\#00e5ff\\]\\/50:where(.dark,.dark *){border-color:oklab(84.4151% -.127039 -.0712476/.5)}.dark\\:border-\\[\\#00e5ff\\]\\/60:where(.dark,.dark *){border-color:oklab(84.4151% -.127039 -.0712476/.6)}.dark\\:border-\\[\\#00e676\\]\\/40:where(.dark,.dark *){border-color:oklab(80.9872% -.188673 .101297/.4)}.dark\\:border-\\[\\#1a4957\\]:where(.dark,.dark *){border-color:#1a4957}.dark\\:border-\\[\\#38bdf8\\]\\/40:where(.dark,.dark *){border-color:oklab(75.3513% -.0842999 -.110505/.4)}.dark\\:border-\\[\\#153d4a\\]:where(.dark,.dark *){border-color:#153d4a}.dark\\:border-\\[\\#f5c542\\]\\/40:where(.dark,.dark *){border-color:oklab(84.3919% .00563622 .15122/.4)}.dark\\:border-\\[\\#f5c542\\]\\/50:where(.dark,.dark *){border-color:oklab(84.3919% .00563622 .15122/.5)}.dark\\:border-\\[\\#f5c542\\]\\/60:where(.dark,.dark *){border-color:oklab(84.3919% .00563622 .15122/.6)}.dark\\:border-\\[\\#ff4d4f\\]\\/40:where(.dark,.dark *){border-color:oklab(67.3245% .195098 .088769/.4)}.dark\\:border-\\[\\#ff4d4f\\]\\/50:where(.dark,.dark *){border-color:oklab(67.3245% .195098 .088769/.5)}.dark\\:border-\\[var\\(--term-border\\)\\]:where(.dark,.dark *){border-color:var(--term-border)}.dark\\:border-amber-400\\/50:where(.dark,.dark *){border-color:#fcbb0080}@supports (color:color-mix(in lab, red, red)){.dark\\:border-amber-400\\/50:where(.dark,.dark *){border-color:color-mix(in oklab, var(--color-amber-400) 50%, transparent)}}.dark\\:border-black:where(.dark,.dark *){border-color:var(--color-black)}.dark\\:border-white\\/10:where(.dark,.dark *){border-color:#ffffff1a}@supports (color:color-mix(in lab, red, red)){.dark\\:border-white\\/10:where(.dark,.dark *){border-color:color-mix(in oklab, var(--color-white) 10%, transparent)}}.dark\\:border-white\\/15:where(.dark,.dark *){border-color:#ffffff26}@supports (color:color-mix(in lab, red, red)){.dark\\:border-white\\/15:where(.dark,.dark *){border-color:color-mix(in oklab, var(--color-white) 15%, transparent)}}.dark\\:bg-\\[\\#0c2a35\\]:where(.dark,.dark *){background-color:#0c2a35}.dark\\:bg-\\[\\#0d2933\\]:where(.dark,.dark *){background-color:#0d2933}.dark\\:bg-\\[\\#0f2e38\\]:where(.dark,.dark *){background-color:#0f2e38}.dark\\:bg-\\[\\#00e5ff\\]:where(.dark,.dark *){background-color:#00e5ff}.dark\\:bg-\\[\\#00e5ff\\]\\/10:where(.dark,.dark *){background-color:oklab(84.4151% -.127039 -.0712476/.1)}.dark\\:bg-\\[\\#00e5ff\\]\\/12:where(.dark,.dark *){background-color:oklab(84.4151% -.127039 -.0712476/.12)}.dark\\:bg-\\[\\#00e5ff\\]\\/15:where(.dark,.dark *){background-color:oklab(84.4151% -.127039 -.0712476/.15)}.dark\\:bg-\\[\\#00e676\\]:where(.dark,.dark *){background-color:#00e676}.dark\\:bg-\\[\\#00e676\\]\\/15:where(.dark,.dark *){background-color:oklab(80.9872% -.188673 .101297/.15)}.dark\\:bg-\\[\\#1e1705\\]:where(.dark,.dark *){background-color:#1e1705}.dark\\:bg-\\[\\#2a0705\\]:where(.dark,.dark *){background-color:#2a0705}.dark\\:bg-\\[\\#2b0c12\\]:where(.dark,.dark *){background-color:#2b0c12}.dark\\:bg-\\[\\#3d0a07\\]:where(.dark,.dark *){background-color:#3d0a07}.dark\\:bg-\\[\\#020c10\\]:where(.dark,.dark *){background-color:#020c10}.dark\\:bg-\\[\\#020c10\\]\\/95:where(.dark,.dark *){background-color:oklab(14.4653% -.0157976 -.0133327/.95)}.dark\\:bg-\\[\\#031c0e\\]:where(.dark,.dark *){background-color:#031c0e}.dark\\:bg-\\[\\#38bdf8\\]:where(.dark,.dark *){background-color:#38bdf8}.dark\\:bg-\\[\\#051a22\\]:where(.dark,.dark *){background-color:#051a22}.dark\\:bg-\\[\\#061d26\\]:where(.dark,.dark *){background-color:#061d26}.dark\\:bg-\\[\\#081c29\\]:where(.dark,.dark *){background-color:#081c29}.dark\\:bg-\\[\\#211a06\\]:where(.dark,.dark *){background-color:#211a06}.dark\\:bg-\\[\\#240a0d\\]:where(.dark,.dark *){background-color:#240a0d}.dark\\:bg-\\[\\#240a10\\]:where(.dark,.dark *){background-color:#240a10}.dark\\:bg-\\[\\#241a05\\]\\/40:where(.dark,.dark *){background-color:oklab(22.477% .00394261 .037721/.4)}.dark\\:bg-\\[\\#241a05\\]\\/60:where(.dark,.dark *){background-color:oklab(22.477% .00394261 .037721/.6)}.dark\\:bg-\\[\\#260a10\\]:where(.dark,.dark *){background-color:#260a10}.dark\\:bg-\\[\\#261a05\\]:where(.dark,.dark *){background-color:#261a05}.dark\\:bg-\\[\\#261a05\\]\\/70:where(.dark,.dark *){background-color:oklab(22.7621% .00713863 .0384341/.7)}.dark\\:bg-\\[\\#01080a\\]:where(.dark,.dark *){background-color:#01080a}.dark\\:bg-\\[\\#01090c\\]:where(.dark,.dark *){background-color:#01090c}.dark\\:bg-\\[\\#03201b\\]:where(.dark,.dark *){background-color:#03201b}.dark\\:bg-\\[\\#04151c\\]:where(.dark,.dark *){background-color:#04151c}.dark\\:bg-\\[\\#04151c\\]\\/50:where(.dark,.dark *){background-color:oklab(18.4341% -.0192922 -.0201205/.5)}.dark\\:bg-\\[\\#04151c\\]\\/80:where(.dark,.dark *){background-color:oklab(18.4342% -.0192922 -.0201205/.8)}.dark\\:bg-\\[\\#04232c\\]:where(.dark,.dark *){background-color:#04232c}.dark\\:bg-\\[\\#04261f\\]:where(.dark,.dark *){background-color:#04261f}.dark\\:bg-\\[\\#05222b\\]:where(.dark,.dark *){background-color:#05222b}.dark\\:bg-\\[\\#05331a\\]:where(.dark,.dark *){background-color:#05331a}.dark\\:bg-\\[\\#031117\\]:where(.dark,.dark *){background-color:#031117}.dark\\:bg-\\[\\#042028\\]:where(.dark,.dark *){background-color:#042028}.dark\\:bg-\\[\\#042028\\]\\/60:where(.dark,.dark *){background-color:oklab(22.6793% -.0280133 -.0236486/.6)}.dark\\:bg-\\[\\#240705\\]:where(.dark,.dark *){background-color:#240705}.dark\\:bg-\\[\\#f5c542\\]:where(.dark,.dark *){background-color:#f5c542}.dark\\:bg-\\[\\#ff4d4f\\]:where(.dark,.dark *){background-color:#ff4d4f}.dark\\:bg-\\[\\#ff4d4f\\]\\/15:where(.dark,.dark *){background-color:oklab(67.3245% .195098 .088769/.15)}.dark\\:bg-\\[var\\(--term-elevated\\)\\]:where(.dark,.dark *){background-color:var(--term-elevated)}.dark\\:bg-\\[var\\(--term-panel\\)\\]:where(.dark,.dark *){background-color:var(--term-panel)}.dark\\:bg-amber-500\\/10:where(.dark,.dark *){background-color:#f99c001a}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-amber-500\\/10:where(.dark,.dark *){background-color:color-mix(in oklab, var(--color-amber-500) 10%, transparent)}}.dark\\:bg-black\\/20:where(.dark,.dark *){background-color:#0003}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-black\\/20:where(.dark,.dark *){background-color:color-mix(in oklab, var(--color-black) 20%, transparent)}}.dark\\:bg-black\\/40:where(.dark,.dark *){background-color:#0006}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-black\\/40:where(.dark,.dark *){background-color:color-mix(in oklab, var(--color-black) 40%, transparent)}}.dark\\:bg-purple-950\\/30:where(.dark,.dark *){background-color:#3c03664d}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-purple-950\\/30:where(.dark,.dark *){background-color:color-mix(in oklab, var(--color-purple-950) 30%, transparent)}}.dark\\:bg-slate-900:where(.dark,.dark *){background-color:var(--color-slate-900)}.dark\\:text-\\[\\#00e5ff\\]:where(.dark,.dark *){color:#00e5ff}.dark\\:text-\\[\\#00e676\\]:where(.dark,.dark *){color:#00e676}.dark\\:text-\\[\\#1a4957\\]:where(.dark,.dark *){color:#1a4957}.dark\\:text-\\[\\#3b5a66\\]:where(.dark,.dark *){color:#3b5a66}.dark\\:text-\\[\\#4b6d7a\\]:where(.dark,.dark *){color:#4b6d7a}.dark\\:text-\\[\\#5c7f8c\\]:where(.dark,.dark *){color:#5c7f8c}.dark\\:text-\\[\\#6e93a0\\]:where(.dark,.dark *){color:#6e93a0}.dark\\:text-\\[\\#8fb8c2\\]:where(.dark,.dark *){color:#8fb8c2}.dark\\:text-\\[\\#38bdf8\\]:where(.dark,.dark *){color:#38bdf8}.dark\\:text-\\[\\#66e3a4\\]:where(.dark,.dark *){color:#66e3a4}.dark\\:text-\\[\\#67e8f9\\]:where(.dark,.dark *){color:#67e8f9}.dark\\:text-\\[\\#265c6b\\]:where(.dark,.dark *){color:#265c6b}.dark\\:text-\\[\\#537582\\]:where(.dark,.dark *){color:#537582}.dark\\:text-\\[\\#a3cad3\\]:where(.dark,.dark *){color:#a3cad3}.dark\\:text-\\[\\#a5f3fc\\]:where(.dark,.dark *){color:#a5f3fc}.dark\\:text-\\[\\#b4d6de\\]:where(.dark,.dark *){color:#b4d6de}.dark\\:text-\\[\\#c8e4ea\\]:where(.dark,.dark *){color:#c8e4ea}.dark\\:text-\\[\\#d8eef2\\]:where(.dark,.dark *){color:#d8eef2}.dark\\:text-\\[\\#f5c542\\]:where(.dark,.dark *){color:#f5c542}.dark\\:text-\\[\\#ff4d4f\\]:where(.dark,.dark *){color:#ff4d4f}.dark\\:text-\\[\\#ff6b6b\\]:where(.dark,.dark *){color:#ff6b6b}.dark\\:text-\\[\\#ff837c\\]:where(.dark,.dark *){color:#ff837c}.dark\\:text-\\[var\\(--term-accent\\)\\]:where(.dark,.dark *){color:var(--term-accent)}.dark\\:text-\\[var\\(--term-muted\\)\\]:where(.dark,.dark *){color:var(--term-muted)}.dark\\:text-\\[var\\(--term-negative\\)\\]:where(.dark,.dark *){color:var(--term-negative)}.dark\\:text-\\[var\\(--term-text\\)\\]:where(.dark,.dark *){color:var(--term-text)}.dark\\:text-\\[var\\(--term-warning\\)\\]:where(.dark,.dark *){color:var(--term-warning)}.dark\\:text-black:where(.dark,.dark *){color:var(--color-black)}.dark\\:text-black\\/80:where(.dark,.dark *){color:#000c}@supports (color:color-mix(in lab, red, red)){.dark\\:text-black\\/80:where(.dark,.dark *){color:color-mix(in oklab, var(--color-black) 80%, transparent)}}.dark\\:text-purple-300:where(.dark,.dark *){color:var(--color-purple-300)}.dark\\:text-white:where(.dark,.dark *){color:var(--color-white)}.dark\\:accent-\\[\\#00e5ff\\]:where(.dark,.dark *){accent-color:#00e5ff}.dark\\:ring-\\[\\#00e5ff\\]:where(.dark,.dark *){--tw-ring-color:#00e5ff}.dark\\:ring-\\[\\#00e5ff\\]\\/60:where(.dark,.dark *){--tw-ring-color:oklab(84.4151% -.127039 -.0712476/.6)}.dark\\:placeholder\\:text-\\[\\#4b6d7a\\]:where(.dark,.dark *)::placeholder{color:#4b6d7a}.dark\\:placeholder\\:text-\\[\\#436470\\]:where(.dark,.dark *)::placeholder{color:#436470}@media (hover:hover){.dark\\:hover\\:border-\\[\\#00e5ff\\]:where(.dark,.dark *):hover{border-color:#00e5ff}.dark\\:hover\\:border-\\[\\#00e5ff\\]\\/70:where(.dark,.dark *):hover{border-color:oklab(84.4151% -.127039 -.0712476/.7)}.dark\\:hover\\:border-\\[\\#f5c542\\]:where(.dark,.dark *):hover{border-color:#f5c542}.dark\\:hover\\:bg-\\[\\#0d2933\\]:where(.dark,.dark *):hover{background-color:#0d2933}.dark\\:hover\\:bg-\\[\\#0f2e38\\]:where(.dark,.dark *):hover{background-color:#0f2e38}.dark\\:hover\\:bg-\\[\\#00e5ff\\]\\/10:where(.dark,.dark *):hover{background-color:oklab(84.4151% -.127039 -.0712476/.1)}.dark\\:hover\\:bg-\\[\\#00e5ff\\]\\/20:where(.dark,.dark *):hover{background-color:oklab(84.4151% -.127039 -.0712476/.2)}.dark\\:hover\\:bg-\\[\\#2b0c12\\]:where(.dark,.dark *):hover{background-color:#2b0c12}.dark\\:hover\\:bg-\\[\\#2e2408\\]:where(.dark,.dark *):hover{background-color:#2e2408}.dark\\:hover\\:bg-\\[\\#33ebff\\]:where(.dark,.dark *):hover{background-color:#33ebff}.dark\\:hover\\:bg-\\[\\#051a22\\]:where(.dark,.dark *):hover{background-color:#051a22}.dark\\:hover\\:bg-\\[\\#061d26\\]:where(.dark,.dark *):hover{background-color:#061d26}.dark\\:hover\\:bg-\\[\\#240a10\\]:where(.dark,.dark *):hover{background-color:#240a10}.dark\\:hover\\:bg-\\[\\#330d15\\]:where(.dark,.dark *):hover{background-color:#330d15}.dark\\:hover\\:bg-\\[\\#04151c\\]:where(.dark,.dark *):hover{background-color:#04151c}.dark\\:hover\\:bg-\\[\\#04151c\\]\\/40:where(.dark,.dark *):hover{background-color:oklab(18.4342% -.0192922 -.0201205/.4)}.dark\\:hover\\:bg-\\[\\#04151c\\]\\/60:where(.dark,.dark *):hover{background-color:oklab(18.4341% -.0192922 -.0201205/.6)}.dark\\:hover\\:bg-\\[\\#04171e\\]:where(.dark,.dark *):hover{background-color:#04171e}.dark\\:hover\\:bg-\\[\\#08242e\\]:where(.dark,.dark *):hover{background-color:#08242e}.dark\\:hover\\:bg-\\[\\#083240\\]:where(.dark,.dark *):hover{background-color:#083240}.dark\\:hover\\:bg-\\[\\#382608\\]:where(.dark,.dark *):hover{background-color:#382608}.dark\\:hover\\:bg-\\[\\#e68a00\\]:where(.dark,.dark *):hover{background-color:#e68a00}.dark\\:hover\\:bg-white\\/10:where(.dark,.dark *):hover{background-color:#ffffff1a}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-white\\/10:where(.dark,.dark *):hover{background-color:color-mix(in oklab, var(--color-white) 10%, transparent)}}.dark\\:hover\\:bg-white\\/\\[0\\.08\\]:where(.dark,.dark *):hover{background-color:#ffffff14}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-white\\/\\[0\\.08\\]:where(.dark,.dark *):hover{background-color:color-mix(in oklab, var(--color-white) 8%, transparent)}}.dark\\:hover\\:text-\\[\\#00e5ff\\]:where(.dark,.dark *):hover{color:#00e5ff}.dark\\:hover\\:text-\\[\\#d8eef2\\]:where(.dark,.dark *):hover{color:#d8eef2}.dark\\:hover\\:text-\\[\\#ff4d4f\\]:where(.dark,.dark *):hover{color:#ff4d4f}.dark\\:hover\\:text-\\[var\\(--term-accent\\)\\]:where(.dark,.dark *):hover{color:var(--term-accent)}.dark\\:hover\\:text-\\[var\\(--term-negative\\)\\]:where(.dark,.dark *):hover{color:var(--term-negative)}.dark\\:hover\\:text-white:where(.dark,.dark *):hover{color:var(--color-white)}}.dark\\:focus\\:border-\\[\\#00e5ff\\]:where(.dark,.dark *):focus{border-color:#00e5ff}.dark\\:focus\\:ring-\\[\\#00e5ff\\]:where(.dark,.dark *):focus{--tw-ring-color:#00e5ff}}:root{--term-bg:#020710;--term-panel:#050d1b;--term-elevated:#091529;--term-surface:#060f1e;--term-border:#152946;--term-border-strong:#203c66;--term-accent:#f5a623;--term-accent-soft:#1c180a;--term-positive:#00e676;--term-positive-bg:#062619;--term-negative:#ff4d4f;--term-negative-bg:#2b0d14;--term-warning:#f5c542;--term-warning-bg:#211c09;--term-info:#22d3ee;--term-text:#e2ecf7;--term-muted:#6d88ad}.dark .rounded-xl,.dark .rounded-lg,.dark .rounded-md,.dark input,.dark select,.dark button{border-radius:2px}.dark section.border,.dark div.rounded-xl.border{box-shadow:inset 0 1px #ffffff0a}.dark .dark\\:bg-\\[\\#01080a\\],.dark .dark\\:bg-\\[\\#01090c\\]{background-color:var(--term-bg)!important}.dark .dark\\:bg-\\[\\#020c10\\],.dark .dark\\:bg-\\[\\#020c10\\]\\/95,.dark .dark\\:bg-\\[\\#020f14\\],.dark .dark\\:bg-\\[\\#031117\\]{background-color:var(--term-panel)!important}.dark .dark\\:bg-\\[\\#04151c\\],.dark .dark\\:bg-\\[\\#04171e\\],.dark .dark\\:bg-\\[\\#051a22\\],.dark .dark\\:bg-\\[\\#061d26\\]{background-color:var(--term-elevated)!important}.dark .dark\\:bg-\\[\\#04232c\\],.dark .dark\\:bg-\\[\\#042028\\],.dark .dark\\:bg-\\[\\#05222b\\],.dark .dark\\:bg-\\[\\#062b36\\],.dark .dark\\:bg-\\[\\#083240\\]{background-color:var(--term-accent-soft)!important}.dark .dark\\:bg-\\[\\#00e5ff\\],.dark .dark\\:hover\\:bg-\\[\\#33ebff\\]:hover{background-color:var(--term-accent)!important}@supports (color:color-mix(in lab, red, red)){.dark .dark\\:hover\\:bg-\\[\\#33ebff\\]:hover{background-color:color-mix(in srgb, var(--term-accent) 88%, white)!important}}.dark .dark\\:bg-\\[\\#04261f\\],.dark .dark\\:bg-\\[\\#03201b\\],.dark .dark\\:bg-\\[\\#03241e\\]{background-color:var(--term-positive-bg)!important}.dark .dark\\:bg-\\[\\#2b0c12\\],.dark .dark\\:bg-\\[\\#260a10\\],.dark .dark\\:bg-\\[\\#240a10\\],.dark .dark\\:bg-\\[\\#2f0d14\\],.dark .dark\\:bg-\\[\\#381018\\]{background-color:var(--term-negative-bg)!important}.dark .dark\\:border-\\[\\#0f2e38\\],.dark .dark\\:border-\\[\\#0d2933\\],.dark .dark\\:divide-\\[\\#0d2933\\]>:not(:last-child){border-color:var(--term-border)!important}.dark .dark\\:border-\\[\\#153d4a\\],.dark .dark\\:border-\\[\\#1a4957\\]{border-color:var(--term-border-strong)!important}.dark .dark\\:border-\\[\\#00e5ff\\],.dark .dark\\:border-\\[\\#00e5ff\\]\\/40,.dark .dark\\:border-\\[\\#00e5ff\\]\\/45,.dark .dark\\:border-\\[\\#00e5ff\\]\\/50,.dark .dark\\:border-\\[\\#00e5ff\\]\\/60{border-color:var(--term-accent)!important}@supports (color:color-mix(in lab, red, red)){.dark .dark\\:border-\\[\\#00e5ff\\],.dark .dark\\:border-\\[\\#00e5ff\\]\\/40,.dark .dark\\:border-\\[\\#00e5ff\\]\\/45,.dark .dark\\:border-\\[\\#00e5ff\\]\\/50,.dark .dark\\:border-\\[\\#00e5ff\\]\\/60{border-color:color-mix(in srgb, var(--term-accent) 55%, transparent)!important}}.dark .dark\\:text-\\[\\#00e5ff\\],.dark .dark\\:text-\\[\\#67e8f9\\],.dark .dark\\:text-\\[\\#a5f3fc\\],.dark .dark\\:hover\\:text-\\[\\#00e5ff\\]:hover{color:var(--term-accent)!important}.dark .dark\\:text-\\[\\#00e676\\]{color:var(--term-positive)!important}.dark .dark\\:text-\\[\\#ff4d4f\\]{color:var(--term-negative)!important}.dark .dark\\:text-\\[\\#f5c542\\]{color:var(--term-warning)!important}.dark .dark\\:text-\\[\\#38bdf8\\]{color:var(--term-info)!important}.dark .dark\\:text-\\[\\#d8eef2\\],.dark .dark\\:text-\\[\\#c8e4ea\\],.dark .dark\\:text-\\[\\#b4d6de\\],.dark .dark\\:text-\\[\\#a3cad3\\]{color:var(--term-text)!important}.dark .dark\\:text-\\[\\#6e93a0\\],.dark .dark\\:text-\\[\\#5c7f8c\\],.dark .dark\\:text-\\[\\#537582\\],.dark .dark\\:text-\\[\\#4b6d7a\\],.dark .dark\\:text-\\[\\#436470\\]{color:var(--term-muted)!important}.dark .dark\\:bg-\\[\\#00e676\\]{background-color:var(--term-positive)!important}.dark .dark\\:bg-\\[\\#f5c542\\]{background-color:var(--term-warning)!important}.dark .dark\\:focus\\:border-\\[\\#00e5ff\\]:focus,.dark .focus\\:border-\\[\\#00e5ff\\]:focus{border-color:var(--term-accent)!important}.font-numeric{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate;font-family:IBM Plex Mono,Vazirmatn,monospace}.tabular-nums{font-variant-numeric:tabular-nums}.no-scrollbar{-ms-overflow-style:none;scrollbar-width:none}.no-scrollbar::-webkit-scrollbar{display:none}::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-track{background:0 0}::-webkit-scrollbar-thumb{background-color:#94a3b859;border-radius:2px}.dark ::-webkit-scrollbar-track{background:var(--term-bg)}.dark ::-webkit-scrollbar-thumb{background-color:var(--term-border-strong)}.dark ::-webkit-scrollbar-thumb:hover{background-color:var(--term-accent)}.dark tbody tr:hover{background-color:var(--term-elevated)}@supports (color:color-mix(in lab, red, red)){.dark tbody tr:hover{background-color:color-mix(in srgb, var(--term-elevated) 85%, var(--term-accent) 6%)}}.recharts-tooltip-wrapper{z-index:40}.recharts-default-tooltip{direction:rtl;background-color:var(--term-panel)!important;border-color:var(--term-border-strong)!important;border-radius:2px!important;box-shadow:0 8px 28px #000000c7!important}.dark .recharts-cartesian-axis-tick-value{fill:var(--term-muted);font-family:IBM Plex Mono,Vazirmatn,monospace;font-size:10px}.dark .recharts-cartesian-grid line{stroke:var(--term-border)}@media (prefers-reduced-motion:reduce){*,:before,:after{transition-duration:.01ms!important;animation-duration:.01ms!important}}@property --tw-translate-x{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-y{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-z{syntax:\"*\";inherits:false;initial-value:0}@property --tw-scale-x{syntax:\"*\";inherits:false;initial-value:1}@property --tw-scale-y{syntax:\"*\";inherits:false;initial-value:1}@property --tw-scale-z{syntax:\"*\";inherits:false;initial-value:1}@property --tw-rotate-x{syntax:\"*\";inherits:false}@property --tw-rotate-y{syntax:\"*\";inherits:false}@property --tw-rotate-z{syntax:\"*\";inherits:false}@property --tw-skew-x{syntax:\"*\";inherits:false}@property --tw-skew-y{syntax:\"*\";inherits:false}@property --tw-space-y-reverse{syntax:\"*\";inherits:false;initial-value:0}@property --tw-divide-x-reverse{syntax:\"*\";inherits:false;initial-value:0}@property --tw-border-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-divide-y-reverse{syntax:\"*\";inherits:false;initial-value:0}@property --tw-leading{syntax:\"*\";inherits:false}@property --tw-font-weight{syntax:\"*\";inherits:false}@property --tw-tracking{syntax:\"*\";inherits:false}@property --tw-ordinal{syntax:\"*\";inherits:false}@property --tw-slashed-zero{syntax:\"*\";inherits:false}@property --tw-numeric-figure{syntax:\"*\";inherits:false}@property --tw-numeric-spacing{syntax:\"*\";inherits:false}@property --tw-numeric-fraction{syntax:\"*\";inherits:false}@property --tw-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-shadow-color{syntax:\"*\";inherits:false}@property --tw-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-inset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-shadow-color{syntax:\"*\";inherits:false}@property --tw-inset-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-ring-color{syntax:\"*\";inherits:false}@property --tw-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-ring-color{syntax:\"*\";inherits:false}@property --tw-inset-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-ring-inset{syntax:\"*\";inherits:false}@property --tw-ring-offset-width{syntax:\"<length>\";inherits:false;initial-value:0}@property --tw-ring-offset-color{syntax:\"*\";inherits:false;initial-value:#fff}@property --tw-ring-offset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-outline-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-blur{syntax:\"*\";inherits:false}@property --tw-brightness{syntax:\"*\";inherits:false}@property --tw-contrast{syntax:\"*\";inherits:false}@property --tw-grayscale{syntax:\"*\";inherits:false}@property --tw-hue-rotate{syntax:\"*\";inherits:false}@property --tw-invert{syntax:\"*\";inherits:false}@property --tw-opacity{syntax:\"*\";inherits:false}@property --tw-saturate{syntax:\"*\";inherits:false}@property --tw-sepia{syntax:\"*\";inherits:false}@property --tw-drop-shadow{syntax:\"*\";inherits:false}@property --tw-drop-shadow-color{syntax:\"*\";inherits:false}@property --tw-drop-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-drop-shadow-size{syntax:\"*\";inherits:false}@property --tw-backdrop-blur{syntax:\"*\";inherits:false}@property --tw-backdrop-brightness{syntax:\"*\";inherits:false}@property --tw-backdrop-contrast{syntax:\"*\";inherits:false}@property --tw-backdrop-grayscale{syntax:\"*\";inherits:false}@property --tw-backdrop-hue-rotate{syntax:\"*\";inherits:false}@property --tw-backdrop-invert{syntax:\"*\";inherits:false}@property --tw-backdrop-opacity{syntax:\"*\";inherits:false}@property --tw-backdrop-saturate{syntax:\"*\";inherits:false}@property --tw-backdrop-sepia{syntax:\"*\";inherits:false}@property --tw-duration{syntax:\"*\";inherits:false}@property --tw-ease{syntax:\"*\";inherits:false}@keyframes spin{to{transform:rotate(360deg)}}";
-const APP_HTML = "<!doctype html>\n<html lang=\"fa\" dir=\"rtl\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <title>بورس‌نگار | تحلیل بنیادی و آزمایشگاه کوانت زنده بورس ایران</title>\n    <meta name=\"description\" content=\"ترمینال زنده و آزمایشگاه کوانت ۱۰مدله (Orthant) برای بورس ایران و کدال با ارزش‌گذاری DCF، محاسبه NAV هلدینگ‌ها، صورت‌های مالی، نمودار تکنیکال و اوراق اخزا.\" />\n    <meta property=\"og:title\" content=\"بورس‌نگار | تحلیل بنیادی و آزمایشگاه کوانت زنده بورس ایران\" />\n    <meta property=\"og:description\" content=\"ترمینال زنده و آزمایشگاه کوانت ۱۰مدله (Orthant) برای بورس ایران و کدال با ارزش‌گذاری DCF، محاسبه NAV هلدینگ‌ها، صورت‌های مالی، نمودار تکنیکال و اوراق اخزا.\" />\n    <meta property=\"og:type\" content=\"website\" />\n    <meta name=\"twitter:card\" content=\"summary\" />\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n    <link href=\"https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700;800&display=swap\" rel=\"stylesheet\" />\n    <link rel=\"stylesheet\" href=\"/style.css\" />\n  </head>\n  <body class=\"bg-[#05070B] text-[#E5EEF7] antialiased\">\n    <div id=\"root\"></div>\n    <script src=\"/app.js\" defer></script>\n  </body>\n</html>";
+const APP_HTML = "<!doctype html>\n<html lang=\"fa\" dir=\"rtl\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <title>بورس‌نگار | تحلیل بنیادی، پژوهش و ارزش‌گذاری بورس ایران</title>\n    <meta name=\"description\" content=\"ترمینال زنده بورس ایران و کدال با پژوهش بنیادی، ۱۰۶ شاخص مالی، ارزش‌گذاری DCF و NAV، نمودار تکنیکال، آپشن آرنا و آزمایشگاه کوانت.\" />\n    <meta property=\"og:title\" content=\"بورس‌نگار | تحلیل بنیادی، پژوهش و ارزش‌گذاری بورس ایران\" />\n    <meta property=\"og:description\" content=\"ترمینال زنده بورس ایران و کدال با پژوهش بنیادی، ۱۰۶ شاخص مالی، ارزش‌گذاری DCF و NAV، نمودار تکنیکال، آپشن آرنا و آزمایشگاه کوانت.\" />\n    <meta property=\"og:type\" content=\"website\" />\n    <meta property=\"og:locale\" content=\"fa_IR\" />\n    <meta property=\"og:site_name\" content=\"بورس‌نگار\" />\n    <meta name=\"twitter:card\" content=\"summary_large_image\" />\n    <meta name=\"twitter:title\" content=\"بورس‌نگار | تحلیل بنیادی، پژوهش و ارزش‌گذاری بورس ایران\" />\n    <meta name=\"twitter:description\" content=\"ترمینال زنده بورس ایران و کدال با پژوهش بنیادی، ۱۰۶ شاخص مالی، ارزش‌گذاری DCF و NAV، نمودار تکنیکال، آپشن آرنا و آزمایشگاه کوانت.\" />\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n    <link href=\"https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700;800&display=swap\" rel=\"stylesheet\" />\n    <link rel=\"stylesheet\" href=\"/style.css\" />\n  </head>\n  <body class=\"bg-[#05070B] text-[#E5EEF7] antialiased\">\n    <div id=\"root\"></div>\n    <script src=\"/app.js\" defer></script>\n  </body>\n</html>";
+
+// کلاس‌های اندازه‌ای که در APP_CSS از پیش کامپایل‌شده جا افتاده بودند (ارتفاع صفر/نامشخص نمودارها)
+const MISSING_SIZE_CSS_BASE = ".h-0\\.5{height:calc(var(--spacing)*0.5)}.h-10{height:calc(var(--spacing)*10)}.h-12{height:calc(var(--spacing)*12)}.h-13{height:calc(var(--spacing)*13)}.h-16{height:calc(var(--spacing)*16)}.h-72{height:calc(var(--spacing)*72)}.h-\\[196px\\]{height:196px}.h-\\[220px\\]{height:220px}.h-\\[270px\\]{height:270px}.h-\\[30px\\]{height:30px}.h-\\[320px\\]{height:320px}.h-\\[420px\\]{height:420px}.h-\\[96dvh\\]{height:96dvh}.max-h-44{max-height:calc(var(--spacing)*44)}.max-h-\\[180px\\]{max-height:180px}.max-h-\\[200px\\]{max-height:200px}.max-h-\\[260px\\]{max-height:260px}.max-h-\\[300px\\]{max-height:300px}.max-h-\\[30px\\]{max-height:30px}.max-h-\\[340px\\]{max-height:340px}.max-h-\\[380px\\]{max-height:380px}.max-h-\\[430px\\]{max-height:430px}.max-h-\\[540px\\]{max-height:540px}.max-h-\\[560px\\]{max-height:560px}.max-h-\\[90vh\\]{max-height:90vh}.max-h-\\[92dvh\\]{max-height:92dvh}.min-h-\\[30px\\]{min-height:30px}.min-w-\\[100px\\]{min-width:100px}.min-w-\\[138px\\]{min-width:138px}.min-w-\\[155px\\]{min-width:155px}.min-w-\\[36px\\]{min-width:36px}.min-w-\\[420px\\]{min-width:420px}.min-w-\\[600px\\]{min-width:600px}.min-w-\\[680px\\]{min-width:680px}.min-w-\\[74px\\]{min-width:74px}.min-w-\\[78px\\]{min-width:78px}.min-w-\\[820px\\]{min-width:820px}.min-w-\\[82px\\]{min-width:82px}.w-80{width:calc(var(--spacing)*80)}";
+const MISSING_SIZE_CSS_SM = "@media (min-width:40rem){.sm\\:w-36{width:calc(var(--spacing)*36)}.sm\\:w-40{width:calc(var(--spacing)*40)}.sm\\:w-56{width:calc(var(--spacing)*56)}.sm\\:w-\\[400px\\]{width:400px}}";
 
 let browserJs = '';
 
@@ -62654,7 +68297,7 @@ const ALLOWED_HOSTS = new Set([
 
 // ============ Persistent Local Disk Cache (.codal-cache/) ============
 const CODAL_CACHE_DIR = path.resolve(process.cwd(), '.codal-cache');
-const CODAL_PARSER_SCHEMA_VERSION = 6;
+const CODAL_PARSER_SCHEMA_VERSION = 8;
 const CODAL_SEARCH_DISK_TTL_MS = 30 * 60_000;
 const bufferCache = new Map<string, { buffer: ArrayBuffer; sourceHost: string; storedAt: number }>();
 
@@ -65361,6 +71004,29 @@ async function createServer() {
     });
   });
 
+  app.get('/api/debug/logs', (req, res) => {
+    const level = typeof req.query.level === 'string' ? req.query.level.trim() : '';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+    const logs = serverDebugLogs.filter((entry) => {
+      if (level && level !== 'all' && entry.level !== level) return false;
+      if (q && !`${entry.category} ${entry.target} ${entry.detail} ${entry.status ?? ''}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    res.json({
+      ok: true,
+      serverTime: new Date().toISOString(),
+      uptimeSec: Math.round((Date.now() - SERVER_BOOT_MS) / 1000),
+      cacheSize: cache.size,
+      logs,
+      circuits: serializeCircuits(),
+    });
+  });
+
+  app.delete('/api/debug/logs', (_req, res) => {
+    serverDebugLogs.length = 0;
+    res.json({ ok: true });
+  });
+
   // Dynamic live online discovery of ALL active Iranian Treasury Bills (اخزا) with zero hardcoded bond list
   let lastAkhzaAvgYtmPct: number | null = null;
   app.get('/api/market/akhza', async (req, res) => {
@@ -66112,7 +71778,7 @@ async function createServer() {
     }
   });
 
-  // Multi-year Codal fetcher: Excel FIRST (prevents codal.ir captcha/429) + HTML `var datasource` fallback +
+  // Multi-year Codal fetcher: strict priority PDF #1 -> Excel #2 -> HTML last +
   // immutable disk cache (.codal-cache) + sequential paced dual-spelling search + CompanyName fallback for funds.
   app.post('/api/codal/fetch-multi-year', async (req, res) => {
     const symbol = sanitizeTextQuery(req.body?.symbol, 24);
@@ -66160,6 +71826,7 @@ async function createServer() {
       method: 'html' | 'excel' | 'html+excel' | 'pdf' | 'html+excel+pdf';
       parserVersion?: number;
       financials: FinancialYearData[];
+      consolidatedFinancials?: FinancialYearData[];
       monthlySales: MonthlySalePoint[];
       navHoldings: NavHoldingItem[];
       sheets: Array<Record<string, unknown>>;
@@ -66228,7 +71895,7 @@ async function createServer() {
             rejected++;
             continue;
           }
-          const score = cls.score + (letter.excelUrl ? 20 : 0);
+          const score = cls.score + (letter.pdfUrl ? 35 : 0) + (letter.excelUrl ? 18 : 0);
           const existing = bestByYear.get(year);
           if (
             !existing ||
@@ -66422,6 +72089,7 @@ async function createServer() {
         error?: string;
       }> = [];
       const extractedGroups: FinancialYearData[][] = [];
+      const extractedConsGroups: FinancialYearData[][] = [];
       const allSheets: Array<Record<string, unknown>> = [];
       const allMappings: Array<Record<string, unknown>> = [];
       const allWarnings: string[] = [];
@@ -66454,6 +72122,7 @@ async function createServer() {
           const cachedReport = readCodalDiskCache<DiskReportEntry>('report', cacheReportKey);
           if (cachedReport && cachedReport.financials.length > 0) {
             extractedGroups.push(cachedReport.financials);
+            if (cachedReport.consolidatedFinancials?.length) extractedConsGroups.push(cachedReport.consolidatedFinancials);
             if (cachedReport.monthlySales.length > monthlySales.length) monthlySales = cachedReport.monthlySales;
             if (cachedReport.navHoldings.length && year > holdingsYear) {
               navHoldings = cachedReport.navHoldings;
@@ -66478,8 +72147,12 @@ async function createServer() {
 
         const letterCls = classifyCodalAnnualTitle(letter.title);
         const allowSemiAnnual = letterPeriodMonths === 6 || letterCls.periodMonths === 6 || normalizeFaText(letter.title).includes('صندوق');
-        let htmlRows: FinancialYearData[] = [];
+        let pdfRows: FinancialYearData[] = [];
+        let pdfConsRows: FinancialYearData[] = [];
         let excelRows: FinancialYearData[] = [];
+        let excelConsRows: FinancialYearData[] = [];
+        let htmlRows: FinancialYearData[] = [];
+        let htmlConsRows: FinancialYearData[] = [];
         const localSheets: Array<Record<string, unknown>> = [];
         const localMappings: Array<Record<string, unknown>> = [];
         const localWarnings: string[] = [];
@@ -66488,11 +72161,45 @@ async function createServer() {
         let localMonthly: MonthlySalePoint[] = [];
         let localHoldings: NavHoldingItem[] = [];
         let localProfile: CodalIssuerProfile | undefined;
-        let localFormat: CodalParseDiagnostics['sourceFormat'] = 'xlsx';
+        let localFormat: CodalParseDiagnostics['sourceFormat'] = 'pdf';
         let lastErrMsg: string | undefined;
 
-        // ===== PRIORITY 1: Official Excel (`excel.codal.ir`) FIRST — avoids codal.ir 5KB captcha & HTTP 429! =====
-        if (letter.excelUrl) {
+        // ===== PRIORITY 1: Official Codal PDF FIRST (highest accuracy & full audited dual-scope tables) =====
+        if (letter.pdfUrl && isAllowedCodalPageUrl(letter.pdfUrl)) {
+          try {
+            const { buffer: pdfBuf } = await fetchAllowlistedBuffer(letter.pdfUrl, 'https://codal.ir/');
+            const pdfParsed = await parseCodalPdfBuffer(pdfBuf, `pdf:${year}`, { allowSemiAnnual });
+            localSheets.push(...(pdfParsed.diagnostics.sheets as unknown as Array<Record<string, unknown>>));
+            localMappings.push(...(pdfParsed.diagnostics.mappings as unknown as Array<Record<string, unknown>>));
+            localWarnings.push(...pdfParsed.diagnostics.warnings);
+            if (pdfParsed.diagnostics.unmatchedSample?.length) localUnmatched.push(...pdfParsed.diagnostics.unmatchedSample);
+            localRejectedInterim += pdfParsed.diagnostics.rejectedInterimColumns;
+            localProfile = localProfile ?? pdfParsed.diagnostics.issuerProfile;
+            if (pdfParsed.financials.length > 0) {
+              pdfRows = pdfParsed.financials.map((f) => ({
+                ...f,
+                statementScope: f.statementScope === 'main' || f.statementScope === 'consolidated' ? f.statementScope : letterCls.statementScope,
+                isAudited: f.isAudited !== undefined ? f.isAudited : letterCls.isAudited,
+                periodMonths: f.periodMonths ?? letterCls.periodMonths ?? 12,
+              }));
+              localFormat = 'pdf';
+            }
+            if (pdfParsed.consolidatedFinancials?.length) {
+              pdfConsRows = pdfParsed.consolidatedFinancials.map((f) => ({
+                ...f,
+                statementScope: 'consolidated',
+                isAudited: f.isAudited !== undefined ? f.isAudited : letterCls.isAudited,
+                periodMonths: f.periodMonths ?? letterCls.periodMonths ?? 12,
+              }));
+            }
+          } catch (err) {
+            lastErrMsg = err instanceof Error ? err.message : 'PDF fetch failed';
+          }
+        }
+
+        // ===== PRIORITY 2: Official Excel (`excel.codal.ir`) when PDF is missing or incomplete =====
+        const needExcelFallback = !hasCoreStatements(pdfRows, allowSemiAnnual || localProfile === 'fund');
+        if (needExcelFallback && letter.excelUrl) {
           try {
             const { buffer } = await fetchAllowlistedBuffer(letter.excelUrl, 'https://codal.ir/');
             const parsed = parseCodalWorkbookBuffer(buffer, `excel:${year}`, { allowSemiAnnual });
@@ -66507,19 +72214,28 @@ async function createServer() {
             if (parsed.financials.length > 0) {
               excelRows = parsed.financials.map((f) => ({
                 ...f,
-                statementScope: f.statementScope === 'consolidated' ? 'consolidated' : letterCls.statementScope,
+                statementScope: f.statementScope === 'main' || f.statementScope === 'consolidated' ? f.statementScope : letterCls.statementScope,
                 isAudited: f.isAudited !== undefined ? f.isAudited : letterCls.isAudited,
                 periodMonths: f.periodMonths ?? letterCls.periodMonths ?? 12,
               }));
-              localFormat = parsed.diagnostics.sourceFormat;
+              localFormat = pdfRows.length > 0 ? 'pdf' : parsed.diagnostics.sourceFormat;
+            }
+            if (parsed.consolidatedFinancials?.length) {
+              excelConsRows = parsed.consolidatedFinancials.map((f) => ({
+                ...f,
+                statementScope: 'consolidated',
+                isAudited: f.isAudited !== undefined ? f.isAudited : letterCls.isAudited,
+                periodMonths: f.periodMonths ?? letterCls.periodMonths ?? 12,
+              }));
             }
           } catch (err) {
-            lastErrMsg = err instanceof Error ? err.message : 'Excel fetch failed';
+            if (!lastErrMsg) lastErrMsg = err instanceof Error ? err.message : 'Excel fetch failed';
           }
         }
 
-        // ===== PRIORITY 2: HTML `codal.ir/Reports/Decision.aspx` ONLY as fallback when Excel is missing/incomplete =====
-        const needHtmlFallback = !hasCoreStatements(excelRows, allowSemiAnnual || localProfile === 'fund');
+        // ===== PRIORITY 3: HTML `codal.ir/Reports/Decision.aspx` STRICTLY LAST (only if both PDF & Excel failed/incomplete) =====
+        const needHtmlFallback =
+          !hasCoreStatements(mergeFinancialYears([pdfRows, excelRows]), allowSemiAnnual || localProfile === 'fund');
         if (needHtmlFallback && letter.url && isAllowedCodalPageUrl(letter.url)) {
           try {
             const mainPage = await fetchAllowlistedText(letter.url, 'https://codal.ir/', 12_000);
@@ -66560,52 +72276,35 @@ async function createServer() {
 
               htmlRows = mergeFinancialYears(htmlParsedList.map((p) => p.financials)).map((f) => ({
                 ...f,
-                statementScope: f.statementScope === 'consolidated' ? 'consolidated' : letterCls.statementScope,
+                statementScope: f.statementScope === 'main' || f.statementScope === 'consolidated' ? f.statementScope : letterCls.statementScope,
                 isAudited: f.isAudited !== undefined ? f.isAudited : letterCls.isAudited,
                 periodMonths: f.periodMonths ?? letterCls.periodMonths ?? 12,
               }));
+              const htmlConsLists = htmlParsedList.map((p) => p.consolidatedFinancials ?? []).filter((arr) => arr.length > 0);
+              if (htmlConsLists.length > 0) {
+                htmlConsRows = mergeFinancialYears(htmlConsLists).map((f) => ({
+                  ...f,
+                  statementScope: 'consolidated',
+                  isAudited: f.isAudited !== undefined ? f.isAudited : letterCls.isAudited,
+                  periodMonths: f.periodMonths ?? letterCls.periodMonths ?? 12,
+                }));
+              }
               localSheets.push(...htmlParsedList.flatMap((p) => p.diagnostics.sheets as unknown as Array<Record<string, unknown>>));
               localMappings.push(...htmlParsedList.flatMap((p) => p.diagnostics.mappings as unknown as Array<Record<string, unknown>>));
               localWarnings.push(...htmlParsedList.flatMap((p) => p.diagnostics.warnings));
               localUnmatched.push(...htmlParsedList.flatMap((p) => p.diagnostics.unmatchedSample ?? []));
               localRejectedInterim += htmlParsedList.reduce((n, p) => n + p.diagnostics.rejectedInterimColumns, 0);
               localProfile = localProfile ?? htmlParsedList.find((p) => p.diagnostics.issuerProfile)?.diagnostics.issuerProfile;
-              localFormat = excelRows.length > 0 ? 'html+excel' : 'html-datasource';
+              localFormat = pdfRows.length > 0 ? 'pdf' : excelRows.length > 0 ? 'html+excel' : 'html-datasource';
             }
           } catch (err) {
             if (!lastErrMsg) lastErrMsg = err instanceof Error ? err.message : 'HTML fetch failed';
           }
         }
 
-        // ===== PRIORITY 3: Official Codal PDF fallback (multi-page text table parser) =====
-        let pdfRows: FinancialYearData[] = [];
-        const needPdfFallback =
-          !hasCoreStatements(mergeFinancialYears([excelRows, htmlRows]), allowSemiAnnual || localProfile === 'fund');
-        if (needPdfFallback && letter.pdfUrl && isAllowedCodalPageUrl(letter.pdfUrl)) {
-          try {
-            const { buffer: pdfBuf } = await fetchAllowlistedBuffer(letter.pdfUrl, 'https://codal.ir/');
-            const pdfParsed = await parseCodalPdfBuffer(pdfBuf, `pdf:${year}`, { allowSemiAnnual });
-            localSheets.push(...(pdfParsed.diagnostics.sheets as unknown as Array<Record<string, unknown>>));
-            localMappings.push(...(pdfParsed.diagnostics.mappings as unknown as Array<Record<string, unknown>>));
-            localWarnings.push(...pdfParsed.diagnostics.warnings);
-            if (pdfParsed.diagnostics.unmatchedSample?.length) localUnmatched.push(...pdfParsed.diagnostics.unmatchedSample);
-            localRejectedInterim += pdfParsed.diagnostics.rejectedInterimColumns;
-            localProfile = localProfile ?? pdfParsed.diagnostics.issuerProfile;
-            if (pdfParsed.financials.length > 0) {
-              pdfRows = pdfParsed.financials.map((f) => ({
-                ...f,
-                statementScope: f.statementScope === 'consolidated' ? 'consolidated' : letterCls.statementScope,
-                isAudited: f.isAudited !== undefined ? f.isAudited : letterCls.isAudited,
-                periodMonths: f.periodMonths ?? letterCls.periodMonths ?? 12,
-              }));
-              localFormat = excelRows.length > 0 || htmlRows.length > 0 ? 'html+excel' : 'pdf';
-            }
-          } catch (err) {
-            if (!lastErrMsg) lastErrMsg = err instanceof Error ? err.message : 'PDF fetch failed';
-          }
-        }
-
-        const combinedYearRows = mergeFinancialYears([excelRows, htmlRows, pdfRows]);
+        // Strict merge authority order: PDF #1 -> Excel #2 -> HTML last
+        const combinedYearRows = mergeFinancialYears([pdfRows, excelRows, htmlRows]);
+        const combinedConsRows = mergeFinancialYears([pdfConsRows, excelConsRows, htmlConsRows]);
         totalRejectedInterimCols += localRejectedInterim;
         allSheets.push(...localSheets);
         allMappings.push(...localMappings);
@@ -66625,13 +72324,14 @@ async function createServer() {
               ? 'html+excel+pdf'
               : pdfRows.length > 0
                 ? 'pdf'
-                : htmlRows.length > 0 && excelRows.length > 0
+                : excelRows.length > 0 && htmlRows.length > 0
                   ? 'html+excel'
-                  : htmlRows.length > 0
-                    ? 'html'
-                    : 'excel';
+                  : excelRows.length > 0
+                    ? 'excel'
+                    : 'html';
 
           extractedGroups.push(combinedYearRows);
+          if (combinedConsRows.length > 0) extractedConsGroups.push(combinedConsRows);
           // Persist immutable audited annual report to disk cache (.codal-cache/report/)
           // Incomplete rows are not persisted, so a later run can finish them after a rate limit
           if (hasCoreStatements(combinedYearRows, allowSemiAnnual || localProfile === 'fund')) writeCodalDiskCache<DiskReportEntry>('report', cacheReportKey, {
@@ -66639,6 +72339,7 @@ async function createServer() {
             method,
             parserVersion: CODAL_PARSER_SCHEMA_VERSION,
             financials: combinedYearRows,
+            consolidatedFinancials: combinedConsRows.length > 0 ? combinedConsRows : undefined,
             monthlySales: localMonthly,
             navHoldings: localHoldings,
             sheets: localSheets.slice(0, 20),
@@ -66663,7 +72364,7 @@ async function createServer() {
           method: 'failed',
           title: letter.title.slice(0, 90),
           yearsExtracted: [],
-          error: lastErrMsg || 'فایل اکسل یا جدول HTML قابل پارس برای دوره ۱۲ ماهه اصلی یافت نشد',
+          error: lastErrMsg || 'فایل PDF، اکسل یا جدول HTML قابل پارس برای دوره ۱۲ ماهه اصلی یافت نشد',
         });
       });
 
@@ -66685,6 +72386,7 @@ async function createServer() {
       }
 
       const merged = mergeFinancialYears(extractedGroups);
+      const mergedCons = extractedConsGroups.length > 0 ? mergeFinancialYears(extractedConsGroups) : [];
       coverage.sort((a, b) => a.year.localeCompare(b.year));
 
       const accountingSummary: Record<string, CodalAccountingCheck[]> = {};
@@ -66723,6 +72425,7 @@ async function createServer() {
         reportsRejected,
         yearsFound: merged.map((m) => m.year),
         financials: merged,
+        consolidatedFinancials: mergedCons.length > 0 ? mergedCons : undefined,
         monthlySales,
         navHoldings,
         coverage,
@@ -68033,6 +73736,8 @@ async function createServer() {
     };
   };
 
+  const lastGoodOptionsByKey = new Map<string, Record<string, unknown>>();
+
   app.get('/api/market/options', async (req, res) => {
     const force = req.query.force === '1';
     const flowParam = typeof req.query.flow === 'string' && (req.query.flow === '1' || req.query.flow === '2') ? req.query.flow : '1';
@@ -68040,13 +73745,13 @@ async function createServer() {
     const rawInsCode = typeof req.query.insCode === 'string' ? req.query.insCode.trim() : '';
     const filterInsCode = isValidInsCode(rawInsCode) ? rawInsCode : '';
     const filterKey = rawSymbol ? normalizeBourseKey(rawSymbol) : '';
-    const maxContracts = Math.min(Math.max(Number(req.query.maxContracts) || 350, 10), 600);
+    const maxContracts = Math.min(Math.max(Number(req.query.maxContracts) || 1500, 10), 2500);
     const rfQuery = Number(req.query.rf);
     const riskFreeRatePct = Number.isFinite(rfQuery) && rfQuery > 0 && rfQuery < 100
       ? rfQuery
       : (lastAkhzaAvgYtmPct && lastAkhzaAvgYtmPct > 0 ? lastAkhzaAvgYtmPct : 30);
     const rfDecimal = riskFreeRatePct / 100;
-    const cacheKey = `options:chain_v2:${flowParam}:${filterKey || filterInsCode || 'all'}:${Math.round(riskFreeRatePct * 10)}`;
+    const cacheKey = `options:chain_v3:${flowParam}:${filterKey || filterInsCode || 'all'}:${Math.round(riskFreeRatePct * 10)}:${maxContracts}`;
     const cached = !force ? getCached(cacheKey) : null;
     if (cached && cached.data && typeof cached.data === 'object') {
       return void res.json({ ...(cached.data as Record<string, unknown>), cached: true });
@@ -68088,6 +73793,9 @@ async function createServer() {
         theta: number | null;
         vega: number | null;
         leverage: number | null;
+        yesterdayPrice?: number;
+        changePct?: number | null;
+        tradesCount?: number;
       }
       interface OptionChainRow {
         key: string;
@@ -68127,6 +73835,8 @@ async function createServer() {
         spot: number,
         strike: number,
         remainedDays: number,
+        yesterdayPrice = 0,
+        tradesCount = 0,
       ): OptionLeg => {
         const mid = bid > 0 && ask > 0 && ask >= bid ? 0.5 * (bid + ask) : 0;
         const refPrice = lastPrice > 0 ? lastPrice : closePrice > 0 ? closePrice : mid;
@@ -68137,6 +73847,9 @@ async function createServer() {
         const timeValue = refPrice > 0 ? Math.max(0, refPrice - intrinsicValue) : 0;
         const spreadPct = bid > 0 && ask > 0 && ask >= bid ? Math.round(((ask - bid) / mid) * 1000) / 10 : null;
         const greeks = srvSolveIvAndGreeks(side, spot, strike, remainedDays, rfDecimal, refPrice);
+        const changePct = yesterdayPrice > 0 && refPrice > 0
+          ? Math.round(((refPrice - yesterdayPrice) / yesterdayPrice) * 10000) / 100
+          : null;
         parserMetrics.optionContractsParsed += 1;
         return {
           insCode,
@@ -68157,11 +73870,26 @@ async function createServer() {
           timeValue: Math.round(timeValue),
           spreadPct,
           ...greeks,
+          yesterdayPrice: yesterdayPrice > 0 ? yesterdayPrice : undefined,
+          changePct,
+          tradesCount: tradesCount > 0 ? tradesCount : undefined,
         };
       };
 
       const rowsMap = new Map<string, OptionChainRow>();
-      const underlyingCounts = new Map<string, { underlying: string; uaInsCode: string; spotPrice: number; count: number; totalOi: number }>();
+      const underlyingCounts = new Map<string, {
+        underlying: string; uaInsCode: string; spotPrice: number; count: number;
+        totalOi: number; callOi: number; putOi: number;
+        callVol: number; putVol: number; totalVol: number;
+        callVal: number; putVal: number; totalValueRial: number;
+      }>();
+      const expiryBucketsMap = new Map<string, {
+        endDate: string; remainedDays: number; count: number;
+        callOi: number; putOi: number; callVol: number; putVol: number;
+        callVal: number; putVal: number;
+      }>();
+      let mktCallVol = 0, mktPutVol = 0, mktCallOi = 0, mktPutOi = 0;
+      let mktCallVal = 0, mktPutVal = 0, mktContracts = 0, mktActiveTrades = 0;
 
       for (const item of rawList) {
         const hasPaired = item.insCode_C !== undefined || item.insCode_P !== undefined || item.lVal18AFC_C !== undefined;
@@ -68180,14 +73908,65 @@ async function createServer() {
 
         const normUa = normalizeBourseKey(underlying);
         const prevUa = underlyingCounts.get(normUa);
-        const pairOi = parseBourseNumber(item.op_C) + parseBourseNumber(item.op_P) + parseBourseNumber(item.oI ?? item.openInterest);
+        const cOi = hasPaired ? parseBourseNumber(item.op_C) : 0;
+        const pOi = hasPaired ? parseBourseNumber(item.op_P) : 0;
+        const cVol = hasPaired ? parseBourseNumber(item.qTotTran5J_C) : 0;
+        const pVol = hasPaired ? parseBourseNumber(item.qTotTran5J_P) : 0;
+        const cVal = hasPaired ? parseBourseNumber(item.qTotCap_C) : 0;
+        const pVal = hasPaired ? parseBourseNumber(item.qTotCap_P) : 0;
+        const isSinglePut = !hasPaired && (titleSample.startsWith('اختیارف') || normalizeBourseText(item.lVal18AFC).startsWith('ط'));
+        const sOi = !hasPaired ? parseBourseNumber(item.oI ?? item.openInterest) : 0;
+        const sVol = !hasPaired ? parseBourseNumber(item.qTotTran5J) : 0;
+        const sVal = !hasPaired ? parseBourseNumber(item.qTotCap) : 0;
+
+        const addCallOi = hasPaired ? (item.insCode_C || item.lVal18AFC_C ? cOi : 0) : (!isSinglePut ? sOi : 0);
+        const addPutOi = hasPaired ? (item.insCode_P || item.lVal18AFC_P ? pOi : 0) : (isSinglePut ? sOi : 0);
+        const addCallVol = hasPaired ? (item.insCode_C || item.lVal18AFC_C ? cVol : 0) : (!isSinglePut ? sVol : 0);
+        const addPutVol = hasPaired ? (item.insCode_P || item.lVal18AFC_P ? pVol : 0) : (isSinglePut ? sVol : 0);
+        const addCallVal = hasPaired ? (item.insCode_C || item.lVal18AFC_C ? cVal : 0) : (!isSinglePut ? sVal : 0);
+        const addPutVal = hasPaired ? (item.insCode_P || item.lVal18AFC_P ? pVal : 0) : (isSinglePut ? sVal : 0);
+
+        mktCallOi += addCallOi; mktPutOi += addPutOi;
+        mktCallVol += addCallVol; mktPutVol += addPutVol;
+        mktCallVal += addCallVal; mktPutVal += addPutVal;
+        if (hasPaired) {
+          if (item.insCode_C || item.lVal18AFC_C) { mktContracts += 1; if (cVol > 0) mktActiveTrades += 1; }
+          if (item.insCode_P || item.lVal18AFC_P) { mktContracts += 1; if (pVol > 0) mktActiveTrades += 1; }
+        } else {
+          mktContracts += 1;
+          if (sVol > 0) mktActiveTrades += 1;
+        }
+
         underlyingCounts.set(normUa, {
           underlying,
           uaInsCode: uaInsCode || prevUa?.uaInsCode || '',
           spotPrice: spotPrice || prevUa?.spotPrice || 0,
           count: (prevUa?.count ?? 0) + 1,
-          totalOi: (prevUa?.totalOi ?? 0) + pairOi,
+          totalOi: (prevUa?.totalOi ?? 0) + addCallOi + addPutOi,
+          callOi: (prevUa?.callOi ?? 0) + addCallOi,
+          putOi: (prevUa?.putOi ?? 0) + addPutOi,
+          callVol: (prevUa?.callVol ?? 0) + addCallVol,
+          putVol: (prevUa?.putVol ?? 0) + addPutVol,
+          totalVol: (prevUa?.totalVol ?? 0) + addCallVol + addPutVol,
+          callVal: (prevUa?.callVal ?? 0) + addCallVal,
+          putVal: (prevUa?.putVal ?? 0) + addPutVal,
+          totalValueRial: (prevUa?.totalValueRial ?? 0) + addCallVal + addPutVal,
         });
+
+        if (endDate) {
+          const prevEx = expiryBucketsMap.get(endDate);
+          expiryBucketsMap.set(endDate, {
+            endDate,
+            remainedDays: remainedDays || prevEx?.remainedDays || 0,
+            count: (prevEx?.count ?? 0) + 1,
+            callOi: (prevEx?.callOi ?? 0) + addCallOi,
+            putOi: (prevEx?.putOi ?? 0) + addPutOi,
+            callVol: (prevEx?.callVol ?? 0) + addCallVol,
+            putVol: (prevEx?.putVol ?? 0) + addPutVol,
+            callVal: (prevEx?.callVal ?? 0) + addCallVal,
+            putVal: (prevEx?.putVal ?? 0) + addPutVal,
+          });
+        }
 
         if (filterInsCode && uaInsCode !== filterInsCode) continue;
         if (filterKey && !normUa.includes(filterKey) && !normalizeBourseKey(titleSample).includes(filterKey)) continue;
@@ -68218,6 +73997,8 @@ async function createServer() {
               spotPrice,
               strike,
               remainedDays,
+              parseBourseNumber(item.priceYesterday_C ?? item.pYesterday_C ?? item.yesterday_C),
+              parseBourseNumber(item.zTotTran_C ?? item.trades_C),
             );
           }
           if (item.insCode_P || item.lVal18AFC_P) {
@@ -68238,6 +74019,8 @@ async function createServer() {
               spotPrice,
               strike,
               remainedDays,
+              parseBourseNumber(item.priceYesterday_P ?? item.pYesterday_P ?? item.yesterday_P),
+              parseBourseNumber(item.zTotTran_P ?? item.trades_P),
             );
           }
         } else {
@@ -68260,6 +74043,8 @@ async function createServer() {
             spotPrice,
             strike,
             remainedDays,
+            parseBourseNumber(item.priceYesterday ?? item.pYesterday ?? item.yesterday),
+            parseBourseNumber(item.zTotTran ?? item.trades),
           );
           if (isPut) row.put = leg;
           else row.call = leg;
@@ -68298,8 +74083,10 @@ async function createServer() {
       }
 
       const underlyings = Array.from(underlyingCounts.values())
-        .sort((a, b) => b.totalOi - a.totalOi || b.count - a.count)
-        .slice(0, 40);
+        .sort((a, b) => b.totalValueRial - a.totalValueRial || b.totalOi - a.totalOi || b.count - a.count)
+        .slice(0, 80);
+      const expiryBuckets = Array.from(expiryBucketsMap.values())
+        .sort((a, b) => a.endDate.localeCompare(b.endDate));
 
       pushServerDebug({
         level: 'ok',
@@ -68326,16 +74113,44 @@ async function createServer() {
           putCallOiRatio: totalCallOi > 0 ? Math.round((totalPutOi / totalCallOi) * 100) / 100 : null,
           maxPainStrike: maxPainStrike || null,
         },
+        marketStats: {
+          totalContracts: mktContracts,
+          activeWithTrades: mktActiveTrades,
+          totalCallVol: mktCallVol,
+          totalPutVol: mktPutVol,
+          totalCallOi: mktCallOi,
+          totalPutOi: mktPutOi,
+          totalCallValueRial: mktCallVal,
+          totalPutValueRial: mktPutVal,
+          totalValueRial: mktCallVal + mktPutVal,
+          putCallVolumeRatio: mktCallVol > 0 ? Math.round((mktPutVol / mktCallVol) * 100) / 100 : null,
+          putCallOiRatio: mktCallOi > 0 ? Math.round((mktPutOi / mktCallOi) * 100) / 100 : null,
+          putCallValueRatio: mktCallVal > 0 ? Math.round((mktPutVal / mktCallVal) * 100) / 100 : null,
+          expiryBuckets,
+        },
         underlyings,
         chain,
       };
       setCached(cacheKey, payload, sourceHost, 60_000);
+      lastGoodOptionsByKey.set(cacheKey, payload);
       res.json(payload);
     } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Options endpoint unavailable';
+      pushServerDebug({
+        level: 'error',
+        category: 'OPTIONS',
+        target: rawSymbol || rawInsCode || `flow:${flowParam}`,
+        status: 502,
+        detail: `خطا در دریافت زنجیره اختیار از TSETMC: ${reason}`,
+      });
+      const fallback = lastGoodOptionsByKey.get(cacheKey);
+      if (fallback) {
+        return void res.json({ ...fallback, stale: true, staleReason: reason });
+      }
       res.status(502).json({
         ok: false,
         flow: flowParam,
-        error: err instanceof Error ? err.message : 'Options endpoint unavailable',
+        error: reason,
         underlyings: [],
         chain: [],
       });
@@ -69016,7 +74831,7 @@ async function createServer() {
     res.status(404).json({ ok: false, error: 'مسیر API یافت نشد.' });
   });
 
-  const siteUrl = '';
+  const siteUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
   const escapeHtml = (value: string): string =>
     String(value)
       .replace(/&/g, '&amp;')
@@ -69042,7 +74857,8 @@ async function createServer() {
     res.send(hyperGlassBgBuf);
   });
 
-  const css = `${APP_CSS}
+  const css = `${APP_CSS.replace('@layer utilities{', () => `@layer utilities{${MISSING_SIZE_CSS_BASE}`)}
+@layer utilities{${MISSING_SIZE_CSS_SM}}
 /* === Institutional Dual-Theme Terminal (Bloomberg Dark + Reuters Light) === */
 :root{
   font-variant-numeric:tabular-nums;
@@ -70061,6 +75877,140 @@ aside.fixed, .fixed.inset-0 > aside { padding-top: env(safe-area-inset-top); pad
   min-height: 360px !important;
   height: auto !important;
 }
+.ot-ntm-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  overflow: hidden;
+}
+.ot-ntm-head-btn {
+  position: absolute;
+  z-index: 10;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 0 5px !important;
+  margin: 0;
+  min-height: 0 !important;
+  min-width: 0;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 2px 2px 0 0;
+  font-family: 'Vazirmatn', Tahoma, system-ui, sans-serif;
+  font-size: 10.5px;
+  line-height: 1.1;
+  text-align: right;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: filter 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, opacity 0.14s ease;
+}
+.ot-ntm-head-btn.ot-ntm-head-lg {
+  padding: 0 7px !important;
+  font-size: 11.5px;
+}
+.ot-ntm-head-dark {
+  background-color: rgba(15, 23, 36, 0.96);
+  color: #e6edf3;
+  border-bottom-color: rgba(148, 163, 184, 0.22);
+}
+.ot-ntm-head-light {
+  background-color: rgba(241, 245, 249, 0.97);
+  color: #0f172a;
+  border-bottom-color: rgba(15, 23, 42, 0.14);
+}
+.ot-ntm-head-btn:hover {
+  filter: brightness(1.12);
+}
+.ot-ntm-head-light:hover {
+  background-color: rgba(226, 232, 240, 0.98);
+  filter: none;
+}
+.ot-ntm-head-btn:focus-visible {
+  outline: 2px solid var(--term-accent);
+  outline-offset: -2px;
+  z-index: 15;
+}
+.ot-ntm-head-name {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+  text-align: right;
+}
+.ot-ntm-head-stat {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-family: 'IBM Plex Mono', monospace !important;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+.ot-ntm-head-lg .ot-ntm-head-stat {
+  font-size: 10px;
+}
+.ot-ntm-compact-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 2px 0 4px;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+.ot-ntm-compact-label {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--term-muted);
+  white-space: nowrap;
+  padding-inline-end: 2px;
+}
+.ot-ntm-compact-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px !important;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--term-border);
+  background-color: var(--term-panel);
+  color: var(--term-text);
+  font-size: 11px;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, opacity 0.14s ease;
+}
+.ot-ntm-compact-btn:hover {
+  border-color: var(--term-accent);
+  background-color: var(--term-elevated);
+}
+.ot-ntm-compact-btn:focus-visible {
+  outline: 2px solid var(--term-accent);
+  outline-offset: 1px;
+}
+.ot-ntm-compact-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.ot-ntm-compact-stat {
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.ot-ntm-topbar {
+  min-width: 0;
+}
 .ot-ntm-head rect {
   transition: filter 0.16s ease;
 }
@@ -70165,6 +76115,166 @@ html.dark .ot-map-drawer .bg-rose-500\\/18 {
 .rounded-\\[2px\\] { border-radius: 2px; }
 .rounded-\\[3px\\] { border-radius: 3px; }
 .rounded-\\[4px\\] { border-radius: 4px; }
+.ot-opt-split-track {
+  display: flex;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--term-elevated);
+  border: 1px solid var(--term-border);
+}
+.ot-opt-split-call {
+  height: 100%;
+  background: var(--term-positive);
+  transition: width 0.2s ease;
+}
+.ot-opt-split-put {
+  height: 100%;
+  background: var(--term-negative);
+  transition: width 0.2s ease;
+}
+.ot-opt-heatmap th,
+.ot-opt-heatmap td {
+  border-left: 1px solid var(--term-border);
+}
+.ot-opt-heatmap th:last-child,
+.ot-opt-heatmap td:last-child {
+  border-left: 0;
+}
+.ot-opt-hm-cell {
+  transition: filter 0.14s ease, box-shadow 0.14s ease;
+}
+.ot-opt-hm-cell:hover {
+  filter: brightness(1.12);
+  box-shadow: inset 0 0 0 1px var(--term-border-strong);
+}
+/* ---- Modernized Fundamental Research Studio (.psp-* & .fe-chart-card) ---- */
+.fe-chart-card {
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.fe-chart-card:hover {
+  border-color: var(--term-border-strong) !important;
+}
+.psp-root {
+  gap: 14px;
+}
+.psp-bar {
+  background: var(--term-surface);
+  border: 1px solid var(--term-border);
+  border-radius: 6px;
+  padding: 4px 10px;
+}
+.psp-tabs {
+  gap: 4px;
+}
+.psp-tabs button {
+  padding: 8px 13px;
+  font-size: 13px;
+  border-radius: 4px 4px 0 0;
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+.psp-tabs button:hover {
+  color: var(--term-text);
+  background: var(--term-elevated);
+}
+.psp-tabs button[aria-selected="true"] {
+  color: var(--term-accent);
+  border-bottom-color: var(--term-accent);
+  background: var(--term-accent-soft);
+}
+.psp-range {
+  padding-bottom: 0;
+  color: var(--term-muted);
+}
+.psp-range select {
+  background: var(--term-elevated);
+  color: var(--term-text);
+  border: 1px solid var(--term-border-strong);
+  border-radius: 4px;
+  padding: 4px 10px;
+}
+.psp-card {
+  background: var(--term-surface);
+  color: var(--term-text);
+  border: 1px solid var(--term-border);
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  transition: border-color 0.18s ease;
+}
+.psp-card:hover {
+  border-color: var(--term-border-strong);
+}
+.psp-card header {
+  padding: 11px 14px 4px;
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.04) 0%, transparent 100%);
+}
+.psp-card h3 {
+  font-size: 13.5px;
+  color: var(--term-text);
+}
+.psp-info {
+  width: 24px;
+  height: 24px;
+  font-size: 11.5px;
+  color: var(--term-muted);
+  border: 1px solid var(--term-border-strong);
+  background: var(--term-elevated);
+  transition: border-color 0.16s ease, color 0.16s ease;
+}
+.psp-info:hover {
+  border-color: var(--term-accent);
+  color: var(--term-accent);
+}
+.psp-note {
+  font-size: 12px;
+  color: var(--term-muted);
+  padding: 0 14px 10px;
+  border-bottom: 1px solid var(--term-border);
+}
+.psp-state {
+  color: var(--term-muted);
+  background: var(--term-panel);
+}
+.psp-over {
+  background: var(--term-surface);
+}
+.psp-host perspective-viewer {
+  --plugin--background: #0C1119;
+  --interface-toolbar--background: #0A0E14;
+  --interface-pos: #10B981;
+  --interface-neg: #F43F5E;
+  --d3fc-axis-tick--color: #98ACC2;
+  --d3fc-gridline--color: rgba(148, 163, 184, 0.14);
+  --d3fc-full--color: #E5EEF7;
+  --d3fc-series-1: #38BDF8;
+  --d3fc-series-2: #10B981;
+  --d3fc-series-3: #F59E0B;
+  --d3fc-series-4: #818CF8;
+  --d3fc-series-5: #2DD4BF;
+  --d3fc-series-6: #FB7185;
+}
+html:not(.dark) .psp-host perspective-viewer {
+  --plugin--background: var(--term-surface);
+  --interface-toolbar--background: var(--term-panel);
+  --d3fc-axis-tick--color: var(--term-muted);
+  --d3fc-full--color: var(--term-text);
+}
+.align-middle { vertical-align: middle; }
+.h-0\\.5 { height: 2px; }
+.h-16 { height: 4rem; }
+.h-72 { height: 18rem; }
+.h-\\[270px\\] { height: 270px; }
+.max-h-\\[300px\\] { max-height: 300px; }
+.max-h-\\[340px\\] { max-height: 340px; }
+.max-h-\\[380px\\] { max-height: 380px; }
+.max-h-\\[540px\\] { max-height: 540px; }
+.max-h-\\[560px\\] { max-height: 560px; }
+.py-10 { padding-top: 2.5rem; padding-bottom: 2.5rem; }
+@media (min-width: 768px) {
+  .md\\:grid-cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
 @media (max-width: 639px) {
   .ot-map-drawer-backdrop {
     align-items: flex-end;
@@ -70181,14 +76291,38 @@ html.dark .ot-map-drawer .bg-rose-500\\/18 {
     animation: otMapSheetIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
   }
   .ot-ntm-wrap:not(.ot-ntm-wrap-full) {
-    height: clamp(360px, 60vh, 520px) !important;
+    height: clamp(420px, 68dvh, 560px) !important;
   }
+  .ot-ntm-head-btn {
+    min-height: 0 !important;
+    padding: 0 4px !important;
+    font-size: 10px;
+  }
+  .ot-ntm-head-btn.ot-ntm-head-lg {
+    font-size: 10.5px;
+  }
+  .ot-ntm-compact-btn {
+    min-height: 34px !important;
+    padding: 4px 10px;
+    font-size: 11.5px;
+  }
+  .ot-opt-heatmap th,
+  .ot-opt-heatmap td {
+    padding-inline: 6px;
+    white-space: nowrap;
+  }
+  .h-\\[270px\\] { height: 220px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ot-map-drawer-backdrop,
   .ot-map-drawer,
   .ot-map-drawer .animate-pulse,
-  .ot-ntm-head rect {
+  .ot-ntm-head rect,
+  .ot-ntm-head-btn,
+  .ot-ntm-compact-btn,
+  .ot-opt-split-call,
+  .ot-opt-split-put,
+  .ot-opt-hm-cell {
     animation: none !important;
     transition: none !important;
   }
@@ -70249,6 +76383,7 @@ html.dark .ot-map-drawer .bg-rose-500\\/18 {
     const symbolLabel = route.symbol || '';
     const subLabelMap: Record<string, string> = {
       financials: 'صورت‌های مالی کدال',
+      research: 'پژوهش بنیادی و استودیوی نمودار',
       dcf: 'ارزش‌گذاری DCF',
       nav: 'محاسبه NAV هلدینگ',
       technical: 'نمودار تکنیکال و اردرفلو',
@@ -70258,10 +76393,10 @@ html.dark .ot-map-drawer .bg-rose-500\\/18 {
 
     let status = 200;
     let noindex = false;
-    let title = 'بورس‌نگار | تحلیل بنیادی، تکنیکال و ارزش‌گذاری بورس ایران';
-    let description = 'داشبورد تعاملی داده‌های بورس و فرابورس ایران و کدال با ارزش‌گذاری DCF، محاسبه NAV هلدینگ‌ها، تحلیل تکنیکال چندتایم‌فریم، مونت‌کارلو و اوراق اخزا.';
+    let title = 'بورس‌نگار | تحلیل بنیادی، پژوهش و ارزش‌گذاری بورس ایران';
+    let description = 'ترمینال زنده بورس ایران و کدال با پژوهش بنیادی، ۱۰۶ شاخص مالی، ارزش‌گذاری DCF و NAV، نمودار تکنیکال، آپشن آرنا و آزمایشگاه کوانت.';
     let h1 = 'بورس‌نگار: تحلیل بنیادی، تکنیکال و مدل‌سازی مالی بورس ایران';
-    let lead = 'سامانه تحلیلی اختصاصی بازار سرمایه ایران (TSETMC، کدال و فرابورس) بدون داده‌سازی مصنوعی؛ ویژه مدیران مالی و تحلیل‌گران بنیادی و تکنیکال.';
+    let lead = 'سامانه تحلیلی اختصاصی بازار سرمایه ایران (TSETMC، کدال و فرابورس) بدون داده‌سازی مصنوعی؛ ویژه تحلیل‌گران بنیادی، تکنیکال و مدیران مالی.';
     let canonicalPath = route.canonicalPath;
     const breadcrumbs: Array<{ name: string; path: string }> = [{ name: 'صفحه اصلی', path: '/' }];
     let entityLd: Record<string, unknown> | null = null;
@@ -70272,7 +76407,7 @@ html.dark .ot-map-drawer .bg-rose-500\\/18 {
       title = 'صفحه یافت نشد (404) | بورس‌نگار';
       description = 'مسیر درخواستی در سامانه بورس‌نگار وجود ندارد.';
       h1 = 'صفحه مورد نظر یافت نشد';
-      lead = 'مسیر درخواستی معتبر نیست. می‌توانید از پیوندهای زیر به صفحه اصلی یا بخش اوراق اخزا بازگردید.';
+      lead = 'مسیر درخواستی معتبر نیست. می‌توانید از پیوندهای زیر به صفحه اصلی، پژوهش بنیادی یا بخش اوراق اخزا بازگردید.';
       canonicalPath = '';
     } else if (route.routeKey === 'market') {
       title = 'نقشه بازار بورس تهران و تحلیل صنایع | بورس‌نگار';
@@ -70280,6 +76415,19 @@ html.dark .ot-map-drawer .bg-rose-500\\/18 {
       h1 = 'نقشه بازار و صنایع بورس تهران';
       lead = 'مقایسه صنعت‌ها بر اساس تغییر قیمت، ارزش معاملات و ورود پول حقیقی.';
       breadcrumbs.push({ name: 'بازار و صنعت‌ها', path: '/market' });
+    } else if (route.routeKey === 'research') {
+      title = 'پژوهش بنیادی، ۱۰۶ شاخص مالی و ارزش‌گذاری سهام | بورس‌نگار';
+      description = 'استودیوی نمودار تعاملی، تطبیق صورت‌های مالی کدال، کیفیت سود (دوپونت، بنیش، پیوتروسکی)، رادار ۸‌بعدی و ارزش‌گذاری چندمدله بورس ایران.';
+      h1 = 'پژوهش بنیادی و استودیوی تحلیلی سهام بورس ایران';
+      lead = 'بررسی دقیق ۱۰۶ شاخص بنیادی، تطبیق حسابداری، مدل‌های نکول، نقشه حرارتی فاکتورها و ارزش‌گذاری Football Field بر مبنای داده‌های واقعی کدال و TSETMC.';
+      breadcrumbs.push({ name: 'پژوهش بنیادی', path: '/research' });
+      entityLd = {
+        '@type': 'Dataset',
+        name: 'مجموعه شاخص‌ها و مدل‌های پژوهش بنیادی بورس ایران',
+        description,
+        inLanguage: 'fa-IR',
+        creator: { '@type': 'Organization', name: 'بورس‌نگار' },
+      };
     } else if (route.routeKey === 'akhza') {
       title = 'تحلیل اوراق اخزا و نرخ بدون ریسک (YTM) | بورس‌نگار';
       description = 'رصد منحنی بازده اوراق خزانه اسلامی (اخزا) فرابورس ایران، محاسبه نرخ بازده تا سررسید (YTM) و کاربرد آن در مدل‌های ارزش‌گذاری DCF و حساسیت‌سنجی سه‌بعدی.';
@@ -70294,14 +76442,13 @@ html.dark .ot-map-drawer .bg-rose-500\\/18 {
       };
     } else if (route.routeKey === 'symbol' && symbolLabel) {
       const hasCached = hasCachedSymbolData(symbolLabel);
-      // Mark empty/offline symbol shells as noindex to avoid thin duplicate indexing when no snapshot exists
       noindex = !hasCached;
       title = subLabel
         ? `${symbolLabel} — ${subLabel} | بورس‌نگار`
         : `تحلیل نماد ${symbolLabel} — چارت تکنیکال و کدال | بورس‌نگار`;
       description = subLabel
         ? `${subLabel} نماد ${symbolLabel} در بورس ایران با اتصال مستقیم به داده‌های واقعی TSETMC و کدال در بورس‌نگار.`
-        : `نمودار تکنیکال، اردرفلو، صورت‌های مالی کدال، ارزش‌گذاری DCF، محاسبه NAV و تحلیل ریسک نماد ${symbolLabel} در بورس ایران.`;
+        : `نمودار تکنیکال، اردرفلو، صورت‌های مالی کدال، پژوهش بنیادی، ارزش‌گذاری DCF، محاسبه NAV و تحلیل ریسک نماد ${symbolLabel} در بورس ایران.`;
       h1 = subLabel ? `نماد ${symbolLabel}: ${subLabel}` : `تحلیل جامع نماد ${symbolLabel} در بورس ایران`;
       lead = hasCached
         ? `نمای تحلیلی نماد ${symbolLabel} بر اساس آخرین داده‌های واقعی دریافت‌شده از بازار و گزارش‌های کدال.`
@@ -70328,6 +76475,7 @@ html.dark .ot-map-drawer .bg-rose-500\\/18 {
         applicationCategory: 'FinanceApplication',
         operatingSystem: 'Web',
         inLanguage: 'fa-IR',
+        description,
         ...(siteUrl ? { url: `${siteUrl}/` } : {}),
       },
       {
@@ -70350,8 +76498,6 @@ html.dark .ot-map-drawer .bg-rose-500\\/18 {
     const headExtra = [
       robotsTag,
       '<meta name="theme-color" content="#05070B" />',
-      '<meta property="og:locale" content="fa_IR" />',
-      '<meta property="og:site_name" content="بورس‌نگار" />',
       `<link rel="preload" href="/style.css?v=${cssHash}" as="style" />`,
       canonicalTag,
       `<script type="application/ld+json">${jsonLd}</script>`,
@@ -70363,6 +76509,7 @@ html.dark .ot-map-drawer .bg-rose-500\\/18 {
       '<a class="ot-ssr-brand" href="/">بورس‌نگار (OpenTick)</a>',
       '<nav class="ot-ssr-nav" aria-label="ناوبری اصلی">',
       '<a href="/">داشبورد بازار</a>',
+      '<a href="/research">پژوهش بنیادی</a>',
       '<a href="/akhza">اوراق اخزا و YTM</a>',
       '</nav>',
       '</header>',
@@ -70372,9 +76519,9 @@ html.dark .ot-map-drawer .bg-rose-500\\/18 {
       `<p>${escapeHtml(lead)}</p>`,
       '<h2>امکانات کلیدی سامانه</h2>',
       '<div class="ot-ssr-grid">',
-      '<section class="ot-ssr-card"><h3>چارت تکنیکال و اردرفلو</h3><p>کندل‌های روزانه، هفتگی، ماهانه و درون‌روزی با Volume Profile (۶۸٪)، TPO، Footprint و ابزارهای ترسیم حرفه‌ای.</p></section>',
+      '<section class="ot-ssr-card"><h3>پژوهش بنیادی و ۱۰۶ شاخص</h3><p>استودیوی نمودار تعاملی، تطبیق حسابداری، دوپونت، بنیش، پیوتروسکی، رادار ۸‌بعدی و ارزش‌گذاری Football Field.</p></section>',
       '<section class="ot-ssr-card"><h3>صورت‌های مالی کدال</h3><p>پردازش فایل‌های اکسل و PDF کدال با تطبیق استاندارد حسابداری ایران و تفکیک واحدهای ریال/میلیون/میلیارد.</p></section>',
-      '<section class="ot-ssr-card"><h3>ارزش‌گذاری DCF و NAV</h3><p>مدل تنزیل جریان نقدی آزاد با نرخ اخزا، محاسبه NAV هلدینگ‌ها و شبیه‌سازی مونت‌کارلو سه‌موتوره.</p></section>',
+      '<section class="ot-ssr-card"><h3>ارزش‌گذاری DCF، NAV و آپشن</h3><p>مدل تنزیل جریان نقدی آزاد با نرخ اخزا، محاسبه NAV هلدینگ‌ها و داشبورد اختیار معامله.</p></section>',
       '</div>',
       '</article>',
       '</main>',
@@ -70389,6 +76536,8 @@ html.dark .ot-map-drawer .bg-rose-500\\/18 {
       .replace(/<meta name="description" content="[^"]*"\s*\/>/, `<meta name="description" content="${escapeHtml(description)}" />`)
       .replace(/<meta property="og:title" content="[^"]*"\s*\/>/, `<meta property="og:title" content="${escapeHtml(title)}" />`)
       .replace(/<meta property="og:description" content="[^"]*"\s*\/>/, `<meta property="og:description" content="${escapeHtml(description)}" />`)
+      .replace(/<meta name="twitter:title" content="[^"]*"\s*\/>/, `<meta name="twitter:title" content="${escapeHtml(title)}" />`)
+      .replace(/<meta name="twitter:description" content="[^"]*"\s*\/>/, `<meta name="twitter:description" content="${escapeHtml(description)}" />`)
       .replace('href="/style.css"', `href="/style.css?v=${cssHash}"`)
       .replace('src="/app.js"', `src="/app.js?v=${jsHash}"`)
       .replace('</head>', `${headExtra}</head>`)
@@ -70400,11 +76549,23 @@ html.dark .ot-map-drawer .bg-rose-500\\/18 {
   app.get('/favicon.ico', (_req, res) => {
     res.status(204).end();
   });
-  app.get('/robots.txt', (_req, res) => {
-    res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /api/\n');
+  app.get('/robots.txt', (req, res) => {
+    const base = (siteUrl || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${base}/sitemap.xml\n`);
   });
-  app.get('/sitemap.xml', (_req, res) => {
-    res.status(404).type('text/plain').send('Not found');
+  app.get('/sitemap.xml', (req, res) => {
+    const base = (siteUrl || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    const today = new Date().toISOString().slice(0, 10);
+    const urls = [
+      { loc: `${base}/`, priority: '1.0', changefreq: 'daily' },
+      { loc: `${base}/market`, priority: '0.9', changefreq: 'daily' },
+      { loc: `${base}/research`, priority: '0.9', changefreq: 'daily' },
+      { loc: `${base}/akhza`, priority: '0.8', changefreq: 'daily' },
+    ];
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
+      .map((u) => `  <url><loc>${escapeHtml(u.loc)}</loc><lastmod>${today}</lastmod><changefreq>${u.changefreq}</changefreq><priority>${u.priority}</priority></url>`)
+      .join('\n')}\n</urlset>\n`;
+    res.type('application/xml').send(xml);
   });
   app.get('*', (req, res) => {
     const out = renderRouteHtml(req.path);
