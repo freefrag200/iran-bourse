@@ -36,7 +36,7 @@ interface SymbolSyncMeta {
   updatedAt?: string;
 }
 
-type NavSection = 'overview' | 'codal' | 'strategies' | 'dcf' | 'nav' | 'ratios' | 'risk' | 'models3d' | 'quantlab' | 'advanced' | 'report';
+type NavSection = 'overview' | 'market' | 'codal' | 'strategies' | 'dcf' | 'nav' | 'ratios' | 'risk' | 'models3d' | 'quantlab' | 'advanced' | 'report';
 
 type QuantRangeKey = '6M' | '1Y' | '3Y' | '5Y' | 'ALL';
 
@@ -14066,6 +14066,12 @@ interface GlassTooltipContent {
 }
 
 const TAB_TOOLTIPS: Record<NavSection, GlassTooltipContent> = {
+  market: {
+    title: 'بازار و صنعت‌ها',
+    summary: 'نقشهٔ بازار، مقایسهٔ صنعت‌ها، غربال و امتیاز نمادها.',
+    usage: 'از نقشه یا جدول صنعت شروع کنید و با کلیک روی نماد، آن را بارگذاری کنید.',
+    example: 'مثال: در تب صنعت‌ها روی میلهٔ «فلزات اساسی» بزنید تا نمادهایش را ببینید.',
+  },
   overview: {
     title: 'نمای کلی و چارت زنده',
     summary: 'چارت تکنیکال پیشرفته، دفتر سفارش ۵ خطی (DOM)، قیمت زنده، نسبت‌های سریع و آمار کلیدی نماد در یک نگاه.',
@@ -14193,13 +14199,13 @@ const FINANCIAL_TOOLTIPS: Record<string, GlassTooltipContent> = {
     title: 'ارزش شرکت (Enterprise Value)',
     summary: 'ارزش کل کسب‌وکار شامل ارزش بازار حقوق صاحبان سهام به‌علاوه خالص بدهی.',
     usage: 'برای مقایسه شرکت‌هایی با اهرم بدهی متفاوت، نسبت EV/EBITDA دقیق‌تر از P/E است.',
-    formula: 'EV = ارزش بازار + کل بدهی − نقد',
+    formula: 'EV = ارزش بازار + بدهی بهره‌دار − وجه نقد',
     example: 'اگر ارزش بازار ۱۰۰ همت، کل تسهیلات ۲۰ همت و وجه نقد ۵ همت باشد، ارزش شرکت (EV) برابر ۱۱۵ همت است.',
   },
   equityValue: {
     title: 'ارزش حقوق صاحبان سهام',
     summary: 'ارزش برآوردی متعلق به سهامداران پس از کسر خالص بدهی از ارزش کل شرکت (EV).',
-    formula: 'EV − خالص بدهی',
+    formula: 'ارزش حقوق صاحبان سهام = EV − خالص بدهی بهره‌دار',
     example: 'اگر EV برابر ۱۱۵ همت، خالص بدهی ۱۵ همت و سرمایه‌گذاری بلندمدت ۱۰ همت باشد، ارزش حقوق مالکان ۱۱۰ همت است.',
   },
   terminalShare: {
@@ -14306,7 +14312,7 @@ const FINANCIAL_TOOLTIPS: Record<string, GlassTooltipContent> = {
   evEbit: {
     title: 'نسبت EV/EBIT',
     summary: 'ارزش شرکت تقسیم بر سود عملیاتی؛ مناسب برای مقایسه شرکت‌های با استهلاک و اهرم متفاوت.',
-    formula: '(ارزش بازار + کل بدهی − نقد) ÷ EBIT',
+    formula: 'EV ÷ EBIT',
     benchmark: 'مقایسه صرفاً با هم‌گروه‌های یک صنعت معنا دارد.',
     example: 'اگر EV برابر ۱۱۵ همت و سود عملیاتی (EBIT) برابر ۲۵ همت باشد، EV/EBIT برابر ۴.۶ است؛ مناسب مقایسه شرکت‌های با اهرم متفاوت.',
   },
@@ -14341,7 +14347,7 @@ const FINANCIAL_TOOLTIPS: Record<string, GlassTooltipContent> = {
   roce: {
     title: 'بازده سرمایه به کار رفته (ROCE)',
     summary: 'نسبت سود عملیاتی (EBIT) به مجموع دارایی منهای بدهی‌های جاری.',
-    formula: 'EBIT ÷ (کل دارایی − بدهی جاری)',
+    formula: 'EBIT ÷ (کل دارایی − بدهی جاری)  [سرمایه به‌کاررفته]',
     benchmark: 'باید بالاتر از میانگین هزینه سرمایه (WACC) باشد تا ارزش‌آفرینی رخ دهد.',
     example: 'اگر شرکت با ۵۰ همت سرمایه به‌کارگرفته ۲۵ همت EBIT بسازد، ROCE برابر ۵۰٪ است که اگر بالاتر از WACC باشد ارزش خلق می‌کند.',
   },
@@ -14368,7 +14374,7 @@ const FINANCIAL_TOOLTIPS: Record<string, GlassTooltipContent> = {
   netDebtEbitda: {
     title: 'خالص بدهی به EBITDA',
     summary: 'نشان می‌دهد شرکت با EBITDA فعلی چند سال زمان برای تسویه خالص بدهی مالی نیاز دارد.',
-    formula: '(کل بدهی − نقد) ÷ EBITDA',
+    formula: '(بدهی بهره‌دار − وجه نقد) ÷ EBITDA',
     benchmark: 'بالاتر از ۳ تا ۴ برابر نشان‌دهنده فشار اهرمی بالا است.',
     example: 'اگر خالص بدهی ۳۰ همت و EBITDA سالانه ۱۵ همت باشد، نسبت ۲ است؛ بالای ۳.۵ معمولاً ریسک اهرمی بالایی محسوب می‌شود.',
   },
@@ -14410,7 +14416,7 @@ const FINANCIAL_TOOLTIPS: Record<string, GlassTooltipContent> = {
     summary: 'مدل آماری پایش ریسک درماندگی مالی شرکت‌های تولیدی (Z) و بازارهای نوظهور (Z″) بر پایه سود انباشته واقعی کدال.',
     benchmark: 'تولیدی Z: امن (> ۲.۹۹) | خاکستری | پرخطر (< ۱.۸۱) • نوظهور Z″: امن (> ۵.۸۵) | خاکستری | پرخطر (< ۴.۱۵).',
     warning: 'در صورت نبود «سود انباشته» واقعی در ترازنامه، نمایش داده نمی‌شود. برای بانک‌ها، بیمه‌ها و هلدینگ‌ها معتبر نیست.',
-    example: 'در مدل بازار نوظهور، امتیاز بالای ۲.۶ منطقه امن، ۱.۱ تا ۲.۶ خاکستری و زیر ۱.۱ هشدار ریسک مالی/ورشکستگی است.',
+    example: 'اگر خالص بدهی ۳۰ همت و EBITDA سالانه ۱۵ همت باشد، نسبت برابر ۲ است.',
   },
   piotroskiF: {
     title: 'امتیاز پیوتروسکی (F-Score)',
@@ -14421,7 +14427,7 @@ const FINANCIAL_TOOLTIPS: Record<string, GlassTooltipContent> = {
   sharpeQuant: {
     title: 'نسبت شارپ / سورتینو',
     summary: 'بازده مازاد بر نرخ بدون ریسک به ازای هر واحد ریسک کل (شارپ) یا ریسک نزولی (سورتینو).',
-    formula: '(بازده سالانه − Rf) ÷ انحراف معیار',
+    formula: 'Sharpe = (Rp − Rf) ÷ σp  |  Sortino = (Rp − Rf) ÷ σd',
     benchmark: 'عدد بالاتر از ۱ عملکرد تعدیل‌شده با ریسک مناسب را نشان می‌دهد.',
     example: 'اگر بازده سالانه سهم ۵۵٪، اخزا ۳۵٪ و نوسان‌پذیری ۲۵٪ باشد، نسبت شارپ برابر (۵۵-۳۵)/۲۵ = ۰.۸ است.',
   },
@@ -15165,17 +15171,18 @@ interface HeaderProps {
 }
 
 const SECTION_TITLES: Record<NavSection, string> = {
-  overview: 'داشبورد بازار و قیمت',
-  codal: 'صورت‌های مالی کدال',
-  strategies: 'استراتژی‌های مالی ۵ ساله',
-  dcf: 'مدل ارزش‌گذاری DCF',
-  advanced: 'تحلیل پیشرفته',
-  report: 'گزارش تحلیلی و مدل‌ها',
-  nav: 'محاسبه NAV هلدینگ',
-  ratios: 'مقایسه و نسبت‌های بنیادی',
-  risk: 'ریسک، CAPM و شاخص‌های CFA',
-  models3d: 'مدل‌های سه‌بعدی و حساسیت‌سنجی سهام',
-  quantlab: 'آزمایشگاه کوانت زنده (M01–M10)',
+  overview: 'نمودار و قیمت',
+  market: 'نقشه بازار و صنایع',
+  codal: 'صورت‌های مالی',
+  strategies: 'روند ۵ ساله',
+  dcf: 'تنزیل جریان نقد (DCF)',
+  advanced: 'سناریو و مونت‌کارلو',
+  report: 'تحلیل و گزارش',
+  nav: 'ارزش خالص دارایی (NAV)',
+  ratios: 'نسبت‌های مالی',
+  risk: 'ریسک و CAPM',
+  models3d: 'حساسیت سه‌بعدی',
+  quantlab: 'آزمایشگاه کوانت',
 };
 
 function formatTimeShort(iso: string | null): string {
@@ -15630,50 +15637,54 @@ const NAV_ITEMS: Array<{
   label: string;
   shortcut: string;
   icon: React.ComponentType<{ className?: string }>;
-  group: 'market' | 'fundamentals' | 'valuation' | 'quant';
+  group: 'market' | 'fundamentals' | 'valuation' | 'quant' | 'models';
 }> = [
-  { id: 'overview', label: 'نمای کلی و چارت', shortcut: '1', icon: CandlestickChart, group: 'market' },
-  { id: 'codal', label: 'صورت‌های مالی کدال', shortcut: '2', icon: FileSpreadsheet, group: 'fundamentals' },
-  { id: 'ratios', label: 'گزارش جامع و نسبت‌ها', shortcut: '3', icon: Scale, group: 'fundamentals' },
-  { id: 'report', label: 'تحلیل افقی، عمودی و مدل‌ها', shortcut: 'R', icon: FileSearch, group: 'fundamentals' },
-  { id: 'strategies', label: 'استراتژی‌های ۵ ساله', shortcut: '4', icon: TrendingUp, group: 'fundamentals' },
-  { id: 'dcf', label: 'ارزش‌گذاری DCF (با اخزا)', shortcut: '5', icon: Calculator, group: 'valuation' },
-  { id: 'nav', label: 'محاسبه NAV هلدینگ', shortcut: '6', icon: Layers, group: 'valuation' },
-  { id: 'risk', label: 'ریسک، CAPM و CFA', shortcut: '7', icon: ShieldAlert, group: 'quant' },
-  { id: 'advanced', label: 'TTM، سناریو و مونت‌کارلو', shortcut: 'Q', icon: Activity, group: 'quant' },
-  { id: 'models3d', label: 'مدل‌های سه‌بعدی حساسیت', shortcut: '0', icon: Box, group: 'quant' },
-  { id: 'quantlab', label: 'آزمایشگاه کوانت (M01–M10)', shortcut: 'L', icon: Grid3x3, group: 'quant' },
+  { id: 'overview', label: 'نمودار و قیمت', shortcut: '1', icon: CandlestickChart, group: 'market' },
+  { id: 'market', label: 'نقشه بازار و صنایع', shortcut: 'M', icon: BarChart3, group: 'market' },
+  { id: 'codal', label: 'صورت‌های مالی', shortcut: '2', icon: FileSpreadsheet, group: 'fundamentals' },
+  { id: 'ratios', label: 'نسبت‌های مالی', shortcut: '3', icon: Scale, group: 'fundamentals' },
+  { id: 'report', label: 'تحلیل و گزارش', shortcut: 'R', icon: FileSearch, group: 'fundamentals' },
+  { id: 'strategies', label: 'روند ۵ ساله', shortcut: '4', icon: TrendingUp, group: 'fundamentals' },
+  { id: 'dcf', label: 'تنزیل جریان نقد (DCF)', shortcut: '5', icon: Calculator, group: 'valuation' },
+  { id: 'nav', label: 'ارزش خالص دارایی (NAV)', shortcut: '6', icon: Layers, group: 'valuation' },
+  { id: 'risk', label: 'ریسک و CAPM', shortcut: '7', icon: ShieldAlert, group: 'quant' },
+  { id: 'advanced', label: 'سناریو و مونت‌کارلو', shortcut: 'Q', icon: Activity, group: 'quant' },
+  { id: 'models3d', label: 'حساسیت سه‌بعدی', shortcut: '0', icon: Box, group: 'models' },
+  { id: 'quantlab', label: 'آزمایشگاه کوانت', shortcut: 'L', icon: Grid3x3, group: 'models' },
 ];
 
 const NAV_SHORT_LABELS: Record<NavSection, string> = {
-  overview: 'چارت',
-  codal: 'کدال',
+  overview: 'نمودار',
+  market: 'بازار',
+  codal: 'صورت مالی',
   ratios: 'نسبت‌ها',
-  report: 'افقی/عمودی',
+  report: 'گزارش',
   strategies: '۵ ساله',
   dcf: 'DCF',
   nav: 'NAV',
-  risk: 'ریسک/CFA',
-  advanced: 'مونت‌کارلو',
+  risk: 'ریسک',
+  advanced: 'سناریو',
   models3d: 'سه‌بعدی',
-  quantlab: 'کوانت M01–10',
+  quantlab: 'کوانت',
 };
 
 const NAV_GROUPS: Array<{
-  id: 'market' | 'fundamentals' | 'valuation' | 'quant';
+  id: 'market' | 'fundamentals' | 'valuation' | 'quant' | 'models';
   label: string;
   accent: string;
   icon: React.ComponentType<{ className?: string }>;
   items: NavSection[];
 }> = [
-  { id: 'market', label: 'بازار و چارت', accent: '#38bdf8', icon: CandlestickChart, items: ['overview'] },
-  { id: 'fundamentals', label: 'تحلیل بنیادی و کدال', accent: '#10b981', icon: FileSpreadsheet, items: ['codal', 'ratios', 'report', 'strategies'] },
+  { id: 'market', label: 'بازار', accent: '#38bdf8', icon: CandlestickChart, items: ['overview', 'market'] },
+  { id: 'fundamentals', label: 'بنیادی', accent: '#10b981', icon: FileSpreadsheet, items: ['codal', 'ratios', 'report', 'strategies'] },
   { id: 'valuation', label: 'ارزش‌گذاری', accent: '#f59e0b', icon: Calculator, items: ['dcf', 'nav'] },
-  { id: 'quant', label: 'ریسک و کوانت', accent: '#a78bfa', icon: Grid3x3, items: ['risk', 'advanced', 'models3d', 'quantlab'] },
+  { id: 'quant', label: 'ریسک و سناریو', accent: '#a78bfa', icon: ShieldAlert, items: ['risk', 'advanced', 'models3d'] },
+  { id: 'models', label: 'کوانت', accent: '#f472b6', icon: Grid3x3, items: ['quantlab'] },
 ];
 
 const NAV_ITEM_DESCRIPTIONS: Record<NavSection, string> = {
   overview: 'چارت تکنیکال، اردرفلو، قیمت زنده و آمار کلیدی نماد',
+  market: 'نقشهٔ بازار، صنعت‌ها، غربال، امتیاز نماد و کارنامه',
   codal: 'سود و زیان، ترازنامه، جریان نقد و فروش ماهانه کدال',
   ratios: '۸ دسته نسبت بنیادی CFA و مقایسه هم‌گروهی دیده‌بان',
   report: 'تحلیل افقی/عمودی، دوپونت، کیفیت سود و مدل‌های ورشکستگی',
@@ -15690,277 +15701,61 @@ const TopNavTabs: React.FC<{
   activeSection: NavSection;
   onSelectSection: (section: NavSection) => void;
 }> = ({ activeSection, onSelectSection }) => {
-  const [openGroupId, setOpenGroupId] = useState<string | null>(null);
-  const anchorRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const activeAnchorRef = useRef<HTMLElement | null>(null);
+  const group = NAV_GROUPS.find((g) => g.items.includes(activeSection)) ?? NAV_GROUPS[0];
+  const lastByGroup = useRef<Record<string, NavSection>>({});
+  const navRef = useRef<HTMLElement | null>(null);
 
-  const itemById = useMemo(() => {
-    const map = new Map<NavSection, (typeof NAV_ITEMS)[number]>();
-    for (const it of NAV_ITEMS) map.set(it.id, it);
-    return map;
-  }, []);
-
-  const openGroup = useMemo(
-    () => NAV_GROUPS.find((g) => g.id === openGroupId) ?? null,
-    [openGroupId],
-  );
-
-  const activeGroup = useMemo(
-    () => NAV_GROUPS.find((g) => g.items.includes(activeSection)) ?? NAV_GROUPS[0],
-    [activeSection],
-  );
-  const activeItem = itemById.get(activeSection) ?? NAV_ITEMS[0];
-
-  const handleGroupClick = (group: (typeof NAV_GROUPS)[number]) => {
-    if (group.items.length === 1) {
-      setOpenGroupId(null);
-      onSelectSection(group.items[0]);
-      return;
-    }
-    if (openGroupId === group.id) {
-      setOpenGroupId(null);
-    } else {
-      activeAnchorRef.current = anchorRefs.current[group.id] ?? null;
-      setOpenGroupId(group.id);
-    }
-  };
+  useEffect(() => {
+    lastByGroup.current[group.id] = activeSection;
+    navRef.current
+      ?.querySelectorAll<HTMLElement>('[data-active="true"]')
+      .forEach((el) => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+  }, [activeSection, group.id]);
 
   return (
-    <nav
-      aria-label="ناوبری جعبه‌ای ماژول‌های تحلیل مالی"
-      className="ot-tabs-bar px-2 sm:px-3 py-1.5 shrink-0"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div
-          className="flex gap-1.5 overflow-x-auto no-scrollbar min-w-0"
-          style={{ alignItems: 'stretch' }}
-        >
-          {NAV_GROUPS.map((group) => {
-            const GroupIcon = group.icon;
-            const isGroupActive = group.items.includes(activeSection);
-            const isOpen = openGroupId === group.id;
-            const activeItemId = isGroupActive ? activeSection : group.items[0];
-            const isSingle = group.items.length === 1;
+    <nav ref={navRef} aria-label="بخش‌های تحلیل" className="ot-nav shrink-0">
+      <div className="ot-nav-primary no-scrollbar">
+        {NAV_GROUPS.map((g) => {
+          const Icon = g.icon;
+          const on = g.id === group.id;
+          return (
+            <button
+              key={g.id}
+              type="button"
+              data-active={on}
+              aria-current={on ? 'true' : undefined}
+              className="ot-nav-main"
+              style={{ ['--ot-group' as string]: g.accent }}
+              onClick={() => onSelectSection(on ? activeSection : lastByGroup.current[g.id] ?? g.items[0])}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{g.label}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="ot-nav-secondary" style={{ ['--ot-group' as string]: group.accent }}>
+        <div className="ot-nav-pages no-scrollbar">
+          {group.items.map((id) => {
+            const item = NAV_ITEMS.find((it) => it.id === id)!;
+            const on = id === activeSection;
             return (
               <button
-                key={group.id}
-                ref={(el) => {
-                  anchorRefs.current[group.id] = el;
-                }}
+                key={id}
                 type="button"
-                onClick={() => handleGroupClick(group)}
-                aria-haspopup={isSingle ? undefined : 'menu'}
-                aria-expanded={isSingle ? undefined : isOpen}
-                aria-current={isGroupActive && isSingle ? 'page' : undefined}
-                className={`ot-nav-box ${isGroupActive ? 'ot-nav-box-active' : ''} ${isOpen ? 'ot-nav-box-open' : ''}`}
-                style={
-                  isGroupActive
-                    ? {
-                        borderColor: group.accent,
-                        backgroundColor: `${group.accent}18`,
-                        boxShadow: `inset 0 -2px 0 ${group.accent}`,
-                      }
-                    : isOpen
-                      ? {
-                          borderColor: group.accent,
-                          backgroundColor: 'var(--term-surface)',
-                        }
-                      : undefined
-                }
+                data-active={on}
+                aria-current={on ? 'page' : undefined}
+                title={`${NAV_ITEM_DESCRIPTIONS[id]} (Alt+${item.shortcut})`}
+                className="ot-nav-page"
+                onClick={() => onSelectSection(id)}
               >
-                <span
-                  aria-hidden="true"
-                  className="inline-flex items-center justify-center w-6 h-6 shrink-0"
-                  style={{
-                    borderRadius: 'var(--ot-radius-sm)',
-                    backgroundColor: isGroupActive || isOpen ? `${group.accent}24` : 'var(--term-panel)',
-                    border: `1px solid ${isGroupActive || isOpen ? `${group.accent}66` : 'var(--term-border)'}`,
-                    color: isGroupActive || isOpen ? group.accent : 'var(--term-muted)',
-                  }}
-                >
-                  <GroupIcon className="w-3.5 h-3.5 shrink-0" />
-                </span>
-                <span className="flex flex-col items-start min-w-0 leading-tight">
-                  <span
-                    className="font-bold whitespace-nowrap"
-                    style={{
-                      fontSize: '11.5px',
-                      color: isGroupActive
-                        ? 'var(--term-text)'
-                        : 'color-mix(in srgb, var(--term-text) 90%, var(--term-muted))',
-                    }}
-                  >
-                    {group.label}
-                  </span>
-                  {isSingle ? (
-                    <span
-                      className="text-[9.5px] whitespace-nowrap"
-                      style={{ color: isGroupActive ? group.accent : 'var(--term-muted)' }}
-                    >
-                      {isGroupActive ? 'بخش فعال' : 'تک‌کلیک'}
-                    </span>
-                  ) : (
-                    <span
-                      className="text-[9.5px] whitespace-nowrap truncate max-w-[140px]"
-                      style={{ color: isGroupActive ? group.accent : 'var(--term-muted)' }}
-                    >
-                      {isGroupActive ? `فعال: ${NAV_SHORT_LABELS[activeItemId]}` : `${group.items.length} ابزار تحلیلی`}
-                    </span>
-                  )}
-                </span>
-                {!isSingle && (
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`}
-                    style={{ color: isGroupActive || isOpen ? group.accent : 'var(--term-muted)' }}
-                  />
-                )}
+                {item.label}
               </button>
             );
           })}
         </div>
-
-        {/* Active module quick indicator + guide button (desktop) */}
-        <div
-          className="hidden lg:flex items-center gap-2 px-2.5 py-1 border shrink-0"
-          style={{
-            borderRadius: 'var(--ot-radius)',
-            backgroundColor: 'var(--term-elevated)',
-            borderColor: 'var(--term-border)',
-          }}
-        >
-          <span
-            className="w-2 h-2 rounded-full shrink-0"
-            style={{ backgroundColor: activeGroup.accent }}
-          />
-          <span className="text-[11px] font-semibold whitespace-nowrap" style={{ color: 'var(--term-text)' }}>
-            {activeItem.label}
-          </span>
-          <kbd
-            className="text-[9.5px] px-1.5 py-0.5 border font-numeric shrink-0"
-            style={{
-              borderRadius: 'var(--ot-radius-sm)',
-              borderColor: 'var(--term-border-strong)',
-              backgroundColor: 'var(--term-bg)',
-              color: 'var(--term-muted)',
-            }}
-          >
-            Alt+{activeItem.shortcut}
-          </kbd>
-          <HelpTipButton content={TAB_TOOLTIPS[activeItem.id]} label={activeItem.label} />
-        </div>
+        <HelpTipButton content={TAB_TOOLTIPS[activeSection]} label={NAV_SHORT_LABELS[activeSection]} />
       </div>
-
-      {openGroup && openGroup.items.length > 1 && (
-        <FloatingPortalMenu
-          open={Boolean(openGroup)}
-          anchorRef={activeAnchorRef}
-          onClose={() => setOpenGroupId(null)}
-          align="right"
-          side="bottom"
-          offset={6}
-          ariaLabel={`زیرمجموعه ${openGroup.label}`}
-          className="ot-portal-menu ot-nav-dropdown-menu"
-        >
-          <div
-            className="px-2.5 py-1.5 mb-1 border-b text-[10.5px] font-bold flex items-center justify-between gap-2"
-            style={{ borderColor: 'var(--term-border)', color: 'var(--term-text)' }}
-          >
-            <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-              <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: openGroup.accent }}
-              />
-              {openGroup.label}
-            </span>
-            <span className="font-numeric text-[9.5px] shrink-0" style={{ color: 'var(--term-muted)' }}>
-              {openGroup.items.length} ابزار
-            </span>
-          </div>
-          <div className="flex flex-col gap-1" role="menu">
-            {openGroup.items.map((id) => {
-              const item = itemById.get(id);
-              if (!item) return null;
-              const Icon = item.icon;
-              const active = activeSection === item.id;
-              return (
-                <div
-                  key={item.id}
-                  className={`ot-nav-dropdown-row ${active ? 'ot-nav-dropdown-row-active' : ''}`}
-                  style={
-                    active
-                      ? {
-                          borderColor: `${openGroup.accent}88`,
-                          backgroundColor: `${openGroup.accent}18`,
-                        }
-                      : undefined
-                  }
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      onSelectSection(item.id);
-                      setOpenGroupId(null);
-                    }}
-                    className="flex items-start gap-2.5 flex-1 min-w-0 text-right cursor-pointer py-2 px-2"
-                    style={{ background: 'transparent', border: 0, color: 'inherit' }}
-                  >
-                    <span
-                      className="inline-flex items-center justify-center w-6 h-6 shrink-0 mt-0.5"
-                      style={{
-                        borderRadius: 'var(--ot-radius-sm)',
-                        backgroundColor: active ? `${openGroup.accent}26` : 'var(--term-bg)',
-                        border: `1px solid ${active ? `${openGroup.accent}66` : 'var(--term-border)'}`,
-                        color: active ? openGroup.accent : 'var(--term-muted)',
-                      }}
-                    >
-                      <Icon className="w-3.5 h-3.5 shrink-0" />
-                    </span>
-                    <span className="flex-1 min-w-0">
-                      <span className="flex items-center justify-between gap-2">
-                        <span
-                          className="font-bold truncate"
-                          style={{
-                            fontSize: '11.5px',
-                            color: active
-                              ? 'var(--term-text)'
-                              : 'color-mix(in srgb, var(--term-text) 92%, var(--term-muted))',
-                          }}
-                        >
-                          {item.label}
-                        </span>
-                        <span className="inline-flex items-center gap-1 shrink-0">
-                          {active && <Check className="w-3 h-3" style={{ color: openGroup.accent }} />}
-                          <kbd
-                            className="text-[9.5px] px-1 py-0.5 border font-numeric"
-                            style={{
-                              borderRadius: 'var(--ot-radius-sm)',
-                              borderColor: 'var(--term-border-strong)',
-                              backgroundColor: 'var(--term-bg)',
-                              color: 'var(--term-muted)',
-                            }}
-                          >
-                            Alt+{item.shortcut}
-                          </kbd>
-                        </span>
-                      </span>
-                      <span
-                        className="block text-[10px] leading-snug mt-0.5"
-                        style={{ color: 'var(--term-muted)' }}
-                      >
-                        {NAV_ITEM_DESCRIPTIONS[item.id]}
-                      </span>
-                    </span>
-                  </button>
-                  <div className="shrink-0" style={{ paddingLeft: '6px', paddingTop: '10px' }}>
-                    <HelpTipButton content={TAB_TOOLTIPS[item.id]} label={NAV_SHORT_LABELS[item.id]} />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </FloatingPortalMenu>
-      )}
     </nav>
   );
 };
@@ -17055,10 +16850,10 @@ const MODAL_KEY_TO_TAB: Record<IndicatorModalKey, IndicatorTabKey> = {
 };
 
 const INDICATOR_TABS: Array<{ id: IndicatorTabKey; label: string; shortLabel: string }> = [
-  { id: 'ma', label: 'میانگین‌های متحرک (SMA / EMA)', shortLabel: 'میانگین‌ها' },
-  { id: 'bands', label: 'بولینگر و VWAP تجمعی', shortLabel: 'بولینگر / VWAP' },
-  { id: 'flow', label: 'حجم و جریان سفارش (Flow)', shortLabel: 'حجم و Flow' },
-  { id: 'osc', label: 'اسیلاتورها (RSI / MACD / ATR)', shortLabel: 'اسیلاتورها' },
+  { id: 'ma', label: 'میانگین متحرک (SMA / EMA)', shortLabel: 'میانگین‌ها' },
+  { id: 'bands', label: 'باند بولینگر و VWAP', shortLabel: 'بولینگر / VWAP' },
+  { id: 'flow', label: 'حجم و جریان سفارش', shortLabel: 'حجم' },
+  { id: 'osc', label: 'نوسان‌گرها (RSI / MACD / ATR)', shortLabel: 'اسیلاتورها' },
   { id: 'sina_vwap', label: 'sina — Anchored VWAP & StdDev', shortLabel: 'sina VWAP' },
   { id: 'sina_smc', label: 'sina — ساختار بازار SMC', shortLabel: 'sina SMC' },
   { id: 'sina_po3', label: 'sina — کندل‌های HTF PO3', shortLabel: 'sina PO3' },
@@ -26499,11 +26294,11 @@ const OrderFlowDrawer: React.FC<OrderFlowDrawerProps> = ({
       {/* Tabs (6 clean single-line tabs) */}
       <div className="flex items-center overflow-x-auto no-scrollbar border-b border-slate-200 dark:border-[#0f2e38] bg-white/70 dark:bg-[#020c10] shrink-0">
         {([
-          { id: 'dom', label: 'DOM' },
-          { id: 'tape', label: 'معاملات' },
-          { id: 'footprint', label: 'Footprint' },
-          { id: 'options', label: 'اختیار' },
+          { id: 'dom', label: 'عمق بازار' },
+          { id: 'tape', label: 'ریز معاملات' },
+          { id: 'footprint', label: 'فوت‌پرینت' },
           { id: 'shareholders', label: 'سهامداران' },
+          { id: 'options', label: 'اختیار معامله' },
           { id: 'codal', label: 'کدال' },
         ] as Array<{ id: FlowTab; label: string }>).map((t) => (
           <button
@@ -32322,9 +32117,12 @@ const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
   const [group, setGroup] = useState<'income' | 'balance' | 'cashflow'>('income');
   const [mode, setMode] = useState<'yoyPct' | 'index100' | 'yoyDelta'>('yoyPct');
 
+  const [q, setQ] = useState('');
+  const [minAbs, setMinAbs] = useState(0);
   const rows = useMemo(
-    () => analysis.horizontalRows.filter((r) => r.group === group),
-    [analysis.horizontalRows, group],
+    () => analysis.horizontalRows.filter((r) => r.group === group && r.label.includes(q.trim())
+      && (!minAbs || Math.abs(r.cells[r.cells.length - 1]?.yoyPct ?? 0) >= minAbs)),
+    [analysis.horizontalRows, group, q, minAbs],
   );
 
   const indexChartData = useMemo(() => {
@@ -32346,8 +32144,8 @@ const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
     const niRow = analysis.horizontalRows.find((r) => r.key === 'netIncome');
     return analysis.years.map((year, idx) => ({
       year,
-      'رشد فروش': revRow?.cells[idx]?.yoyPct !== null ? Number(revRow!.cells[idx].yoyPct!.toFixed(1)) : null,
-      'رشد سود خالص': niRow?.cells[idx]?.yoyPct !== null ? Number(niRow!.cells[idx].yoyPct!.toFixed(1)) : null,
+      'رشد فروش': revRow?.cells[idx]?.yoyPct != null ? Number(revRow!.cells[idx].yoyPct!.toFixed(1)) : null,
+      'رشد سود خالص': niRow?.cells[idx]?.yoyPct != null ? Number(niRow!.cells[idx].yoyPct!.toFixed(1)) : null,
     }));
   }, [analysis]);
 
@@ -32397,6 +32195,14 @@ const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
         </div>
       </div>
 
+      <div className="fw-chips ot-filterbar">
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجوی قلم مالی" aria-label="جستجوی قلم مالی" />
+        {[0, 20, 50].map((v) => (
+          <button key={v} type="button" aria-pressed={minAbs === v} data-tip="فقط اقلامی که رشد سال آخرشان (مثبت یا منفی) از این حد بیشتر است" onClick={() => setMinAbs(v)}>
+            {v ? `تغییر بالای ${v}٪` : 'همه اقلام'}
+          </button>
+        ))}
+      </div>
       {/* Horizontal Table */}
       <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
@@ -32498,10 +32304,10 @@ const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
                   contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }}
                 />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Line type="monotone" dataKey="فروش" stroke={c.amber} strokeWidth={2.2} dot={{ r: 3 }} />
-                <Line type="monotone" dataKey="EBIT" stroke={c.cyan} strokeWidth={2} dot={{ r: 3 }} />
-                <Line type="monotone" dataKey="سود خالص" stroke={c.green} strokeWidth={2.2} dot={{ r: 3 }} />
-                <Line type="monotone" dataKey="ح.ص.س" stroke={c.violet} strokeWidth={2} dot={{ r: 3 }} />
+                <Line connectNulls type="monotone" dataKey="فروش" stroke={c.amber} strokeWidth={2.2} dot={{ r: 3 }} />
+                <Line connectNulls type="monotone" dataKey="EBIT" stroke={c.cyan} strokeWidth={2} dot={{ r: 3 }} />
+                <Line connectNulls type="monotone" dataKey="سود خالص" stroke={c.green} strokeWidth={2.2} dot={{ r: 3 }} />
+                <Line connectNulls type="monotone" dataKey="ح.ص.س" stroke={c.violet} strokeWidth={2} dot={{ r: 3 }} />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -32555,10 +32361,12 @@ const VerticalAnalysisTab: React.FC<SharedChartProps> = ({
   const c = useThemeColors();
   const [group, setGroup] = useState<'income' | 'balance' | 'cashflow'>('income');
 
-  const rows = useMemo(
+  const [q, setQ] = useState('');
+  const allRows = useMemo(
     () => analysis.verticalRows.filter((r) => r.group === group),
     [analysis.verticalRows, group],
   );
+  const rows = allRows.filter((r) => r.label.includes(q.trim()));
 
   const incomeCompData = useMemo(
     () =>
@@ -32614,6 +32422,7 @@ const VerticalAnalysisTab: React.FC<SharedChartProps> = ({
         ))}
       </div>
 
+      <div className="fw-chips ot-filterbar"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجوی قلم مالی" aria-label="جستجوی قلم مالی" /></div>
       <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-xs border-collapse">
@@ -33471,7 +33280,7 @@ interface FinancialStrategiesViewProps {
   onOpenDebugMapping?: () => void;
 }
 
-type StrategyTab =
+type StrategyTab = 'common' |
   | 'overview'
   | 'horizontal'
   | 'vertical'
@@ -33480,14 +33289,129 @@ type StrategyTab =
   | 'working'
   | 'investment';
 
+const CommonSizeCompare: React.FC<{ stocks: StockProfile[]; activeSymbol: string }> = ({ stocks, activeSymbol }) => {
+  const usable = stocks.filter((x) => x.financials?.length);
+  const [picked, setPicked] = useState<string[]>(() => [activeSymbol]);
+  const [q, setQ] = useState('');
+  const [chartKey, setChartKey] = useState('');
+  const cols = usable.filter((x) => picked.includes(x.symbol)).map((x) => {
+    const y = [...x.financials].sort((a, b) => String(a.year).localeCompare(String(b.year))).pop()!;
+    return { symbol: x.symbol, sector: x.sector, year: y.year, y };
+  });
+  const rows = VERTICAL_SPEC.filter((r) => r.label.includes(q.trim())).map((r) => {
+    const values = cols.map(({ y }) => {
+      const base = Number(y[r.baseKey]), v = Number(y[r.key]);
+      return base > 0 && Number.isFinite(v) && v !== 0 ? (v / base) * 100 : null;
+    });
+    const known = values.filter((v): v is number => v !== null).sort((a, b) => a - b);
+    const median = known.length ? (known[Math.floor((known.length - 1) / 2)] + known[Math.ceil((known.length - 1) / 2)]) / 2 : null;
+    return { ...r, values, median };
+  });
+  const chart = rows.find((r) => String(r.key) === chartKey) ?? rows[0];
+  const pct = (v: number | null) => (v === null ? '—' : `${v.toLocaleString('fa-IR', { maximumFractionDigits: 1 })}٪`);
+  const mixed = new Set(cols.map((x) => x.sector)).size > 1 || new Set(cols.map((x) => String(x.year))).size > 1;
+  return (
+    <section className="fw">
+      <p>هر قلم سود و زیان و جریان نقد به درصدی از فروش، و هر قلم ترازنامه به درصدی از کل دارایی تبدیل می‌شود تا شرکت‌های کوچک و بزرگ قابل مقایسه شوند.</p>
+      <div className="fw-chips">
+        {usable.map((x) => (
+          <button key={x.symbol} type="button" aria-pressed={picked.includes(x.symbol)} onClick={() => setPicked((p) => (p.includes(x.symbol) ? p.filter((v) => v !== x.symbol) : [...p, x.symbol].slice(-6)))}>{x.symbol}</button>
+        ))}
+      </div>
+      {cols.length < 2 && <p>برای مقایسه حداقل دو شرکت انتخاب کنید (حداکثر ۶). فقط نمادهایی دیده می‌شوند که صورت مالی آن‌ها دریافت شده است.</p>}
+      {mixed && <p className="fw-error">شرکت‌ها از صنعت یا سال مالی متفاوت‌اند؛ در نتیجه‌گیری احتیاط کنید.</p>}
+      <div className="fw-chips"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجوی قلم مالی" aria-label="جستجوی قلم مالی" /></div>
+      <div className="fw-table overflow-x-auto">
+        <table>
+          <thead><tr><th>قلم مالی</th>{cols.map((x) => <th key={x.symbol}>{x.symbol} ({x.year})</th>)}<th data-tip="مقدار وسط شرکت‌های انتخاب‌شده؛ معیار مقایسه">میانه</th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={String(r.key)}>
+                <td><button type="button" data-tip={`${r.label} به‌صورت درصدی از ${r.baseLabel}. برای دیدن نمودار بزنید.`} onClick={() => setChartKey(String(r.key))}>{r.label}</button></td>
+                {r.values.map((v, i) => <td key={cols[i].symbol}>{pct(v)}{v !== null && r.median !== null && Math.abs(v - r.median) >= 5 ? (v > r.median ? ' ▲' : ' ▼') : ''}</td>)}
+                <td>{pct(r.median)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p>▲ و ▼ یعنی دست‌کم ۵ واحد درصد بالاتر یا پایین‌تر از میانه. بالاتر بودن در حاشیه سود خوب است، ولی در هزینه و بدهی خوب نیست.</p>
+      {chart && cols.length > 1 && (
+        <div dir="ltr" style={{ height: 300 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={cols.map((x, i) => ({ name: x.symbol, [chart.label]: chart.values[i] === null ? null : Number(chart.values[i]!.toFixed(1)) }))}>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--term-border)" />
+              <XAxis dataKey="name" tick={{ fill: 'var(--term-muted)', fontSize: 11 }} />
+              <YAxis unit="%" tick={{ fill: 'var(--term-muted)', fontSize: 11 }} />
+              <Tooltip contentStyle={{ background: 'var(--term-panel)', borderColor: 'var(--term-border)' }} />
+              <Legend />
+              <Bar dataKey={chart.label} fill="var(--term-accent)" />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </section>
+  );
+};
+
+// راهنمای سراسری برای کاربر تازه‌کار
+const BEGINNER_TIPS: Array<[RegExp, string]> = [
+  [/P\/E/i, 'قیمت سهم تقسیم بر سود هر سهم؛ کمتر بودن نسبت به صنعت می‌تواند نشانه ارزانی باشد.'],
+  [/P\/B/i, 'قیمت نسبت به ارزش دفتری هر سهم.'],
+  [/DCF|تنزیل/, 'ارزش امروزِ پول‌هایی که شرکت در آینده می‌سازد.'],
+  [/NAV/, 'ارزش روز دارایی‌ها منهای بدهی‌ها، به ازای هر سهم.'],
+  [/RSI/, 'سرعت رشد یا ریزش قیمت؛ بالای ۷۰ داغ و زیر ۳۰ سرد.'],
+  [/MACD/, 'مقایسه دو میانگین قیمت برای دیدن تغییر روند.'],
+  [/VWAP/, 'میانگین قیمت معاملات با وزن حجم.'],
+  [/CAGR/, 'نرخ رشد سالانه مرکب در کل دوره.'],
+  [/ROE/, 'سود خالص نسبت به سرمایه سهامداران.'],
+  [/ROA/, 'سود خالص نسبت به کل دارایی‌ها.'],
+  [/افقی/, 'تغییر هر قلم مالی در طول سال‌ها.'],
+  [/عمودی/, 'سهم هر قلم از فروش یا کل دارایی در همان سال.'],
+  [/کامان/, 'مقایسه درصدی چند شرکت با اندازه‌های متفاوت.'],
+  [/فیلتر/, 'شرط بنویسید تا فقط نمادهای مطابق نمایش داده شوند.'],
+  [/مونت/, 'هزاران مسیر تصادفی قیمت برای برآورد بازه احتمالی آینده؛ پیش‌بینی قطعی نیست.'],
+  [/CAPM|بتا/, 'بتا حساسیت سهم به بازار است و CAPM بازده مورد انتظار را از آن می‌سازد.'],
+  [/عمق بازار/, 'سفارش‌های خرید و فروش منتظر در صف.'],
+  [/سرمایه در گردش/, 'پول لازم برای چرخاندن کار روزمره شرکت.'],
+  [/ساختار سرمایه/, 'ترکیب بدهی و سرمایه سهامداران.'],
+];
+
+function GlobalTips() {
+  const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null);
+  useEffect(() => {
+    let timer = 0;
+    const show = (ev: Event) => {
+      window.clearTimeout(timer);
+      setTip(null);
+      const el = (ev.target as Element | null)?.closest?.('[data-tip],button,th,td:first-child,label') as HTMLElement | null;
+      if (!el || el.hasAttribute('title')) return;
+      const label = (el.getAttribute('aria-label') ?? el.textContent ?? '').trim();
+      const text = el.dataset.tip ?? (label.length < 60 ? BEGINNER_TIPS.find(([re]) => re.test(label))?.[1] : undefined);
+      if (!text) return;
+      timer = window.setTimeout(() => {
+        const r = el.getBoundingClientRect();
+        setTip({ text, x: Math.max(8, Math.min(r.left, window.innerWidth - 268)), y: r.bottom + 70 > window.innerHeight ? r.top - 66 : r.bottom + 6 });
+      }, 250);
+    };
+    const hide = () => { window.clearTimeout(timer); setTip(null); };
+    document.addEventListener('pointerover', show);
+    document.addEventListener('focusin', show);
+    window.addEventListener('scroll', hide, true);
+    return () => { hide(); document.removeEventListener('pointerover', show); document.removeEventListener('focusin', show); window.removeEventListener('scroll', hide, true); };
+  }, []);
+  return tip ? <div role="tooltip" dir="rtl" className="ot-tip" style={{ left: tip.x, top: tip.y }}>{tip.text}</div> : null;
+}
+
 const TABS: Array<{ id: StrategyTab; label: string }> = [
   { id: 'overview', label: 'خلاصه و هشدارها' },
   { id: 'horizontal', label: 'تحلیل افقی' },
   { id: 'vertical', label: 'تحلیل عمودی' },
-  { id: 'dividend', label: 'استراتژی تقسیم سود' },
+  { id: 'common', label: 'مقایسه کامان‌سایز' },
   { id: 'capital', label: 'ساختار سرمایه' },
   { id: 'working', label: 'سرمایه در گردش' },
-  { id: 'investment', label: 'استراتژی سرمایه‌گذاری' },
+  { id: 'dividend', label: 'سود تقسیمی' },
+  { id: 'investment', label: 'سرمایه‌گذاری' },
 ];
 
 const FinancialStrategiesView: React.FC<FinancialStrategiesViewProps> = ({
@@ -33746,7 +33670,7 @@ const FinancialStrategiesView: React.FC<FinancialStrategiesViewProps> = ({
 
         {/* Sub-Tabs */}
         <div
-          className="flex items-center gap-1 overflow-x-auto pb-0.5 border-t border-slate-100 dark:border-[#0d2933] pt-3"
+          className="ot-subtabs flex items-center gap-1 overflow-x-auto pb-0.5 border-t border-slate-100 dark:border-[#0d2933] pt-3"
           role="tablist"
           aria-label="تب‌های استراتژی مالی"
         >
@@ -33989,6 +33913,8 @@ const FinancialStrategiesView: React.FC<FinancialStrategiesViewProps> = ({
           digitLocale={digitLocale}
         />
       )}
+
+      {activeTab === 'common' && <CommonSizeCompare key={stock.symbol} stocks={allStocks} activeSymbol={stock.symbol} />}
 
       {activeTab === 'vertical' && (
         <VerticalAnalysisTab
@@ -40187,9 +40113,9 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
         {/* Tabs */}
         <div className="mt-4 ot-tabs-bar flex items-center gap-0.5 overflow-x-auto no-scrollbar">
           {([
-            { id: 'income', label: 'صورت سود و زیان', tip: FINANCIAL_TOOLTIPS.stmtIncome },
+            { id: 'income', label: 'سود و زیان', tip: FINANCIAL_TOOLTIPS.stmtIncome },
             { id: 'balance', label: 'ترازنامه', tip: FINANCIAL_TOOLTIPS.stmtBalance },
-            { id: 'cashflow', label: 'جریان وجوه نقد', tip: FINANCIAL_TOOLTIPS.stmtCashflow },
+            { id: 'cashflow', label: 'جریان نقد', tip: FINANCIAL_TOOLTIPS.stmtCashflow },
             { id: 'monthly', label: 'فروش ماهانه', tip: FINANCIAL_TOOLTIPS.stmtMonthly },
             { id: 'filings', label: 'اطلاعیه‌های کدال', tip: FINANCIAL_TOOLTIPS.stmtFilings },
           ] as Array<{ id: StatementTab; label: string; tip: GlassTooltipContent }>).map((t) => (
@@ -41827,6 +41753,666 @@ const RiskCapmView: React.FC<RiskCapmViewProps> = ({
   );
 };
 
+// ============ نوار تب مشترک (ماوس، لمس و کلیدهای جهت) ============
+function TabBar<T extends string>({ label, tabs, value, onChange }: { label: string; tabs: Array<[T, string, React.ComponentType<{ className?: string }>]>; value: T; onChange: (id: T) => void }) {
+  return (
+    <div role="tablist" aria-label={label} dir="rtl" className="flex gap-1 overflow-x-auto no-scrollbar p-1 rounded-xl border border-slate-500/25 bg-slate-500/5"
+      onKeyDown={(e) => {
+        // راست‌به‌چپ: جهت چپ یعنی تب بعدی
+        const step = e.key === 'ArrowLeft' ? 1 : e.key === 'ArrowRight' ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const i = (tabs.findIndex((t) => t[0] === value) + step + tabs.length) % tabs.length;
+        onChange(tabs[i][0]);
+        (e.currentTarget.children[i] as HTMLElement).focus();
+      }}>
+      {tabs.map(([id, text, Icon]) => (
+        <button key={id} type="button" role="tab" aria-selected={value === id} tabIndex={value === id ? 0 : -1} onClick={() => onChange(id)}
+          className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 ${value === id ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300' : 'opacity-65 hover:opacity-100 hover:bg-slate-500/10'}`}>
+          <Icon className="w-4 h-4" />
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// ============ نقشهٔ بازار، صنعت‌ها و دیده‌بان‌های نام‌دار ============
+interface MarketRow {
+  insCode: string; symbol: string; name: string; sector: string;
+  marketValue: number; tradeValue: number; price: number; changePct: number; pe: number | null;
+  buyVolI: number | null; sellVolI: number | null; buyCountI: number | null; sellCountI: number | null;
+}
+interface SectorRow { sector: string; count: number; marketValue: number; tradeValue: number; changePct: number; pe: number | null; netMoney: number | null; power: number | null }
+const NAMED_LISTS_KEY = 'boursnegar_named_watchlists_v1';
+
+function sectorSummaries(rows: MarketRow[]): SectorRow[] {
+  const groups = new Map<string, MarketRow[]>();
+  for (const r of rows) groups.set(r.sector, [...(groups.get(r.sector) ?? []), r]);
+  return [...groups].map(([sector, list]) => {
+    const sum = (f: (r: MarketRow) => number) => list.reduce((a, r) => a + f(r), 0);
+    const marketValue = sum((r) => r.marketValue);
+    const pes = list.map((r) => r.pe).filter((v): v is number => v !== null && v > 0).sort((a, b) => a - b);
+    const flows = list.filter((r) => r.buyVolI !== null && r.sellVolI !== null);
+    const counted = flows.filter((r) => r.buyCountI !== null && r.sellCountI !== null);
+    const total = (k: 'buyVolI' | 'sellVolI' | 'buyCountI' | 'sellCountI') => counted.reduce((a, r) => a + (r[k] ?? 0), 0);
+    const buyPer = total('buyCountI') > 0 ? total('buyVolI') / total('buyCountI') : 0;
+    const sellPer = total('sellCountI') > 0 ? total('sellVolI') / total('sellCountI') : 0;
+    return {
+      sector,
+      count: list.length,
+      marketValue,
+      tradeValue: sum((r) => r.tradeValue),
+      changePct: marketValue > 0 ? sum((r) => r.marketValue * r.changePct) / marketValue : 0,
+      pe: pes.length ? (pes[Math.floor((pes.length - 1) / 2)] + pes[Math.ceil((pes.length - 1) / 2)]) / 2 : null,
+      netMoney: flows.length ? flows.reduce((a, r) => a + ((r.buyVolI ?? 0) - (r.sellVolI ?? 0)) * r.price, 0) : null,
+      power: buyPer > 0 && sellPer > 0 ? buyPer / sellPer : null,
+    };
+  }).sort((a, b) => b.marketValue - a.marketValue);
+}
+
+const mapColor = (pct: number) => {
+  const alpha = (0.18 + Math.min(Math.abs(pct), 4) / 4 * 0.62).toFixed(2);
+  return pct > 0.05 ? `rgba(16,185,129,${alpha})` : pct < -0.05 ? `rgba(239,68,68,${alpha})` : 'rgba(148,163,184,.25)';
+};
+
+const MarketHubPanel: React.FC<{
+  stocks: StockProfile[]; activeSymbol: string; digitLocale: DigitLocale;
+  onOpen: (row: MarketRow) => void; tab: 'map' | 'sectors';
+}> = ({ stocks, activeSymbol, digitLocale, onOpen, tab }) => {
+  const [remote, setRemote] = useState<MarketRow[] | null>(null);
+  const [fetchedAt, setFetchedAt] = useState('');
+  const [note, setNote] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [sector, setSector] = useState('');
+  const [lists, setLists] = useState<Record<string, string[]>>(() => loadJson<Record<string, string[]>>(NAMED_LISTS_KEY, {}));
+  const [listName, setListName] = useState('');
+  const [newName, setNewName] = useState('');
+  const [query, setQuery] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await trackedFetch('/api/market/board', undefined, 'MARKET_BOARD');
+      const data = (await res.json()) as { ok?: boolean; rows?: MarketRow[]; fetchedAt?: string; error?: string };
+      if (data.ok && data.rows?.length) {
+        setRemote(data.rows);
+        setFetchedAt(data.fetchedAt ?? '');
+        setNote('');
+      } else setNote(data.error ?? 'داده‌ای از TSETMC نرسید.');
+    } catch {
+      setNote('ارتباط با TSETMC برقرار نشد.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => { if (isTehranMarketOpenClient()) void load(); }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const local = useMemo<MarketRow[]>(() => stocks.map((s) => ({
+    insCode: s.insCode, symbol: s.symbol, name: s.name, sector: s.sector || 'نامشخص',
+    marketValue: s.sharesOutstandingMillions * 1e6 * s.closePrice,
+    tradeValue: s.todayValueBillionRial * 1e9,
+    price: s.closePrice,
+    changePct: s.prevClosePrice > 0 ? (s.closePrice / s.prevClosePrice - 1) * 100 : 0,
+    pe: s.financials?.length && !s.isHolding ? computeKeyRatios(s).peTtm : null,
+    buyVolI: null, sellVolI: null, buyCountI: null, sellCountI: null,
+  })), [stocks]);
+  const all = remote ?? local;
+  const members = listName ? lists[listName] : undefined;
+  const rows = useMemo(() => {
+    const q = normalizeFaText(fixKeyboardLayout(query)).replace(/\s+/g, '');
+    return all.filter((r) => (!members || members.includes(canonicalSymbolKey(r.symbol)))
+      && (!q || normalizeFaText(`${r.symbol}${r.name}${r.sector}`).replace(/\s+/g, '').includes(q)));
+  }, [all, members, query]);
+  const up = rows.filter((r) => r.changePct > 0.05).length;
+  const down = rows.filter((r) => r.changePct < -0.05).length;
+  const sectors = useMemo(() => sectorSummaries(rows), [rows]);
+  const inSector = sector ? rows.filter((r) => r.sector === sector).sort((a, b) => b.marketValue - a.marketValue) : [];
+
+  const saveLists = (next: Record<string, string[]>) => {
+    setLists(next);
+    safeStorage.set(NAMED_LISTS_KEY, JSON.stringify(next));
+  };
+  const toggle = (symbol: string) => {
+    if (!listName) return;
+    const key = canonicalSymbolKey(symbol);
+    const cur = lists[listName] ?? [];
+    saveLists({ ...lists, [listName]: cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key] });
+  };
+  const inList = (symbol: string) => Boolean(members?.includes(canonicalSymbolKey(symbol)));
+  const num = (v: number | null, decimals = 0) => formatNumber(v, { decimals, locale: digitLocale });
+  const pct = (v: number) => formatPercent(v, { locale: digitLocale, signed: true });
+  const chip = (on: boolean): React.CSSProperties => ({ padding: '4px 10px', borderRadius: 8, border: '1px solid rgba(148,163,184,.35)', fontWeight: on ? 700 : 400 });
+
+  const toBars = (value: (s: SectorRow) => number | null) => sectors
+    .flatMap((s) => { const v = value(s); return v === null ? [] : [{ sector: s.sector, v: Math.round(v * 100) / 100 }]; })
+    .sort((a, b) => Math.abs(b.v) - Math.abs(a.v)).slice(0, 12).sort((a, b) => b.v - a.v);
+  const barChart = (title: string, data: Array<{ sector: string; v: number }>) => (
+    <div style={{ flex: '1 1 340px', minWidth: 0 }}>
+      <h4 style={{ fontWeight: 700, margin: '8px 0' }}>{title}</h4>
+      {data.length === 0 ? <div style={{ opacity: 0.65 }}>داده‌ای نیست.</div> : (
+        <div dir="ltr" style={{ height: 40 + data.length * 24 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={data} layout="vertical" margin={{ left: 8, right: 16 }}>
+              <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+              <XAxis type="number" tick={{ fontSize: 10 }} />
+              <YAxis type="category" dataKey="sector" width={120} tick={{ fontSize: 10 }} />
+              <Tooltip formatter={(v) => num(Number(v), 2)} />
+              <ReferenceLine x={0} stroke="#64748b" />
+              <Bar dataKey="v" name={title} onClick={(d: { sector?: string }) => setSector(d.sector ?? '')}>
+                {data.map((d) => <Cell key={d.sector} fill={d.v >= 0 ? '#10b981' : '#ef4444'} />)}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </div>
+  );
+
+  // اندازهٔ کاشی با ارزش بازار (ریشهٔ دوم تا کوچک‌ها هم دیده شوند)
+  const tiles = sector
+    ? inSector.map((r) => ({ key: r.insCode || r.symbol, title: r.symbol, value: r.marketValue, change: r.changePct, click: () => onOpen(r) }))
+    : sectors.map((s) => ({ key: s.sector, title: s.sector, value: s.marketValue, change: s.changePct, click: () => setSector(s.sector) }));
+
+  return (
+    <section dir="rtl" style={{ border: '1px solid rgba(148,163,184,.3)', borderRadius: 16, padding: 16, marginBottom: 16, fontSize: 13 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+        <select value={listName} onChange={(e) => { setListName(e.target.value); setSector(''); }} style={{ background: 'transparent', ...chip(false) }} aria-label="دیده‌بان">
+          <option value="">{remote ? 'کل بازار سهام' : 'نمادهای بارگذاری‌شده'}</option>
+          {Object.keys(lists).map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="نام دیده‌بان جدید" style={{ background: 'transparent', ...chip(false) }} />
+        <button type="button" style={chip(false)} onClick={() => {
+          const n = newName.trim();
+          if (!n) return;
+          saveLists({ ...lists, [n]: lists[n] ?? [] });
+          setListName(n); setNewName(''); setSector('');
+        }}>ساختن</button>
+        {listName && <button type="button" style={chip(false)} onClick={() => toggle(activeSymbol)}>{inList(activeSymbol) ? `حذف ${activeSymbol}` : `افزودن ${activeSymbol}`}</button>}
+        {listName && <button type="button" style={chip(false)} onClick={() => { const next = { ...lists }; delete next[listName]; saveLists(next); setListName(''); }}>حذف دیده‌بان</button>}
+        <button type="button" style={chip(false)} onClick={() => void load()} disabled={loading}>{loading ? '…' : 'تازه‌سازی'}</button>
+      </div>
+      <div style={{ opacity: 0.65, margin: '8px 0' }}>
+        {remote ? `منبع: TSETMC · دریافت: ${formatFaDateTime(fetchedAt)}` : 'منبع: فقط نمادهای بارگذاری‌شده'}
+        {note && ` · ${note}`}
+      </div>
+      <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setSector(''); }} aria-label="جست‌وجوی نماد یا صنعت" placeholder="جست‌وجوی نماد، شرکت یا صنعت"
+        className="w-full rounded-lg border border-slate-500/30 bg-transparent px-3 py-2 mb-2 text-xs" />
+      {rows.length > 0 && (
+        <div className="mb-2">
+          <div className="flex justify-between text-xs mb-1">
+            <span className="text-emerald-600 dark:text-emerald-400">مثبت {num(up)}</span>
+            <span className="opacity-60">بدون تغییر {num(rows.length - up - down)}</span>
+            <span className="text-red-600 dark:text-red-400">منفی {num(down)}</span>
+          </div>
+          <div className="flex h-2 overflow-hidden rounded-full bg-slate-500/25" aria-hidden="true">
+            <div className="bg-emerald-500" style={{ width: `${(up / rows.length) * 100}%` }} />
+            <div className="flex-1" />
+            <div className="bg-red-500" style={{ width: `${(down / rows.length) * 100}%` }} />
+          </div>
+        </div>
+      )}
+      {sector && <button type="button" style={chip(false)} onClick={() => setSector('')}>بازگشت از «{sector}»</button>}
+      {rows.length === 0 && <div style={{ padding: 12 }}>نمادی پیدا نشد. جست‌وجو را پاک کنید یا دیده‌بان دیگری انتخاب کنید.</div>}
+      {tab === 'map' ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, marginTop: 8, maxHeight: 420, overflow: 'auto' }}>
+          {tiles.map((t) => {
+            const size = Math.sqrt(Math.max(t.value, 0) / Math.max(...tiles.map((x) => x.value), 1));
+            return (
+              <button key={t.key} type="button" onClick={t.click} title={`${t.title} ${pct(t.change)}`}
+                style={{ flex: `${Math.max(size, 0.05)} 1 ${Math.round(64 + size * 150)}px`, height: Math.round(48 + size * 60), background: mapColor(t.change), borderRadius: 6, overflow: 'hidden', padding: 4 }}>
+                <div style={{ fontWeight: 700 }}>{t.title}</div>
+                <div dir="ltr">{pct(t.change)}</div>
+              </button>
+            );
+          })}
+        </div>
+      ) : !sector ? (
+        <>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
+          {barChart('ورود پول حقیقی (میلیارد تومان)', toBars((s) => (s.netMoney === null ? null : s.netMoney / 1e10)))}
+          {barChart('تغییر وزنی صنعت (درصد)', toBars((s) => s.changePct))}
+        </div>
+        <div style={{ overflow: 'auto', maxHeight: 420, marginTop: 8 }}>
+          <table style={{ width: '100%', textAlign: 'right', whiteSpace: 'nowrap' }}>
+            <thead><tr><th>صنعت</th><th>نماد</th><th>تغییر</th><th>ارزش بازار (همت)</th><th>معاملات (میلیارد تومان)</th><th>P/E میانه</th><th>ورود پول حقیقی (میلیارد تومان)</th><th>قدرت خریدار</th></tr></thead>
+            <tbody>
+              {sectors.map((s) => (
+                <tr key={s.sector}>
+                  <td><button type="button" onClick={() => setSector(s.sector)}>{s.sector}</button></td>
+                  <td>{num(s.count)}</td><td dir="ltr">{pct(s.changePct)}</td><td>{num(s.marketValue / 1e13, 1)}</td>
+                  <td>{num(s.tradeValue / 1e10)}</td><td>{num(s.pe, 1)}</td>
+                  <td dir="ltr">{num(s.netMoney === null ? null : s.netMoney / 1e10)}</td><td>{num(s.power, 2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        </>
+      ) : null}
+      {sector && (
+        <div style={{ overflow: 'auto', maxHeight: 300, marginTop: 8 }}>
+          <table style={{ width: '100%', textAlign: 'right' }}>
+            <thead><tr><th>نماد</th><th>قیمت پایانی (ریال)</th><th>تغییر</th><th>P/E</th><th>دیده‌بان</th></tr></thead>
+            <tbody>
+              {inSector.map((r) => (
+                <tr key={r.insCode || r.symbol}>
+                  <td><button type="button" onClick={() => onOpen(r)}>{r.symbol}</button></td>
+                  <td>{num(r.price)}</td><td dir="ltr">{pct(r.changePct)}</td><td>{num(r.pe, 1)}</td>
+                  <td>{listName ? <button type="button" onClick={() => toggle(r.symbol)}>{inList(r.symbol) ? '★' : '☆'}</button> : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+};
+
+// ============ ایده‌گرفته از V4Invest (پیاده‌سازی مستقل): دو سؤال ساده، غربال و کارنامه ============
+type V4Answer = { score: number | null; label: 'بله' | 'تا حدی' | 'خیر' | 'نامشخص' };
+interface V4Row { symbol: string; price: number; day: string; live: boolean; cheap: V4Answer; growth: V4Answer; missing: string[] }
+type V4Snapshot = { day: string; rows: Record<string, { price: number; cheap: number | null; growth: number | null }> };
+const V4_TRACK_KEY = 'boursnegar_v4_track_v1';
+const V4_MIN_DAYS = 5;
+
+// رتبهٔ درصدی ۰ تا ۱۰۰ (بالاتر = مقدار بزرگ‌تر)؛ با کمتر از ۳ همتا نامعلوم است
+function v4Percentile(v: number | null, peers: number[]): number | null {
+  if (v === null || peers.length < 3) return null;
+  const below = peers.filter((p) => p < v).length;
+  const same = peers.filter((p) => p === v).length;
+  return ((below + Math.max(0, same - 1) / 2) / (peers.length - 1)) * 100;
+}
+function v4Answer(score: number | null): V4Answer {
+  return { score, label: score === null ? 'نامشخص' : score >= 60 ? 'بله' : score >= 40 ? 'تا حدی' : 'خیر' };
+}
+function v4Rows(stocks: StockProfile[]): V4Row[] {
+  const base = stocks.map((s) => {
+    const r = s.financials?.length ? computeKeyRatios(s) : null;
+    const h = [...(s.history ?? [])].sort((a, b) => a.gregorian.localeCompare(b.gregorian));
+    const from = h.length >= 21 ? h[Math.max(0, h.length - 64)].close : 0;
+    const last = h.length ? h[h.length - 1] : null;
+    return {
+      s,
+      // هلدینگ‌ها با P/E و P/S ارزش‌گذاری نمی‌شوند
+      pe: !s.isHolding && r?.peTtm ? r.peTtm : null,
+      ps: !s.isHolding && r?.ps ? r.ps : null,
+      pb: r?.pb ?? null,
+      mom: from > 0 && last ? last.close / from - 1 : null,
+      flow: s.buyerPowerRatio > 0 ? s.buyerPowerRatio : null,
+      day: last?.gregorian.slice(0, 10) ?? '',
+    };
+  });
+  type Key = 'pe' | 'ps' | 'pb' | 'mom' | 'flow';
+  const values = (list: typeof base, k: Key) => list.map((x) => x[k]).filter((v): v is number => v !== null && Number.isFinite(v));
+  return base.map((x) => {
+    const sector = base.filter((y) => y.s.sector === x.s.sector);
+    const rank = (k: Key, list: typeof base) => v4Percentile(x[k], values(list, k));
+    const cheapParts = (['pe', 'ps', 'pb'] as const)
+      .map((k) => rank(k, values(sector, k).length >= 3 ? sector : base))
+      .filter((v): v is number => v !== null)
+      .map((v) => 100 - v);
+    const mom = rank('mom', base);
+    const flow = rank('flow', base);
+    const missing: string[] = [];
+    if (!x.s.financials?.length) missing.push('صورت مالی');
+    if (x.mom === null) missing.push('تاریخچهٔ قیمت');
+    if (x.flow === null) missing.push('قدرت خریدار');
+    return {
+      symbol: x.s.symbol,
+      price: x.s.closePrice,
+      day: x.day,
+      live: Boolean(x.s.lastLiveFetchedAt),
+      cheap: v4Answer(cheapParts.length ? cheapParts.reduce((a, b) => a + b, 0) / cheapParts.length : null),
+      growth: v4Answer(mom !== null && flow !== null ? 0.6 * mom + 0.4 * flow : null),
+      missing,
+    };
+  });
+}
+
+const V4InsightPanel: React.FC<{ view: 'symbol' | 'filter' | 'screener' | 'track'; stocks: StockProfile[]; activeSymbol: string; digitLocale: DigitLocale; onSelect: (symbol: string) => void }> = ({ view, stocks, activeSymbol, digitLocale, onSelect }) => {
+  const rows = useMemo(() => v4Rows(stocks), [stocks]);
+  const [sortBy, setSortBy] = useState<'cheap' | 'growth'>('cheap');
+  const [track, setTrack] = useState<V4Snapshot[]>(() => loadJson<V4Snapshot[]>(V4_TRACK_KEY, []));
+  const active = rows.find((r) => r.symbol === activeSymbol);
+  const sorted = [...rows].sort((a, b) => (b[sortBy].score ?? -1) - (a[sortBy].score ?? -1));
+  const liveRows = rows.filter((r) => r.live && r.day && r.price > 0);
+  const day = liveRows.reduce((d, r) => (r.day > d ? r.day : d), '');
+  const frozen = track.some((t) => t.day >= day);
+  const freeze = () => {
+    const snap: V4Snapshot = { day, rows: {} };
+    for (const r of liveRows) if (r.day === day) snap.rows[r.symbol] = { price: r.price, cheap: r.cheap.score, growth: r.growth.score };
+    const next = [...track, snap].slice(-120);
+    setTrack(next);
+    safeStorage.set(V4_TRACK_KEY, JSON.stringify(next));
+  };
+  // بازده هر روزِ ثبت‌شده نسبت به اولین ثبت، برای نمادهایی که روز اول «بله» گرفتند
+  const curve = track.map((snap) => {
+    const avg = (key: 'cheap' | 'growth' | null) => {
+      const returns = Object.entries(track[0].rows).flatMap(([symbol, old]) => {
+        const now = snap.rows[symbol];
+        return now && (key === null || (old[key] ?? -1) >= 60) ? [(now.price / old.price - 1) * 100] : [];
+      });
+      return returns.length ? Math.round((returns.reduce((a, b) => a + b, 0) / returns.length) * 100) / 100 : null;
+    };
+    return { day: snap.day, cheap: avg('cheap'), growth: avg('growth'), all: avg(null) };
+  });
+  const points = rows.flatMap((r) => (r.cheap.score === null || r.growth.score === null ? [] : [{ symbol: r.symbol, x: Math.round(r.cheap.score), y: Math.round(r.growth.score) }]));
+  const meter = (title: string, a: V4Answer) => (
+    <div style={{ margin: '10px 0' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{title}</span><b>{cell(a)}</b></div>
+      <div style={{ height: 8, borderRadius: 4, background: 'rgba(148,163,184,.25)' }}>
+        <div style={{ height: 8, borderRadius: 4, width: `${a.score ?? 0}%`, background: (a.score ?? 0) >= 60 ? '#10b981' : (a.score ?? 0) >= 40 ? '#f59e0b' : '#ef4444' }} />
+      </div>
+    </div>
+  );
+  const cell = (a: V4Answer) => `${a.label}${a.score === null ? '' : ` · ${formatNumber(a.score, { locale: digitLocale })}`}`;
+
+  return (
+    <section dir="rtl" style={{ border: '1px solid rgba(148,163,184,.3)', borderRadius: 16, padding: 16, fontSize: 13 }}>
+      {view === 'symbol' && active && (
+        <>
+          <h3 style={{ fontWeight: 700 }}>دو سؤال دربارهٔ {activeSymbol}</h3>
+          {meter('ارزان است؟', active.cheap)}
+          {meter('رو به رشد است؟', active.growth)}
+          {active.missing.length > 0 && <div style={{ opacity: 0.7 }}>دادهٔ ناموجود: {active.missing.join('، ')}</div>}
+          {!active.live && <div style={{ opacity: 0.7 }}>دادهٔ این نماد زنده نیست.</div>}
+        </>
+      )}
+      {view === 'screener' && (
+        <>
+          <div>محور افقی «ارزانی» و محور عمودی «رشد» است؛ گوشهٔ بالا سمت راست هر دو را دارد.</div>
+          {points.length === 0 ? <div style={{ padding: 12, opacity: 0.7 }}>برای نمودار، دادهٔ مالی و تاریخچهٔ حداقل ۳ نماد لازم است.</div> : (
+            <div dir="ltr" style={{ height: 300 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <ScatterChart margin={{ top: 12, right: 12, bottom: 4, left: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+                  <XAxis type="number" dataKey="x" name="ارزانی" domain={[0, 100]} tick={{ fontSize: 10 }} />
+                  <YAxis type="number" dataKey="y" name="رشد" domain={[0, 100]} tick={{ fontSize: 10 }} />
+                  <ReferenceLine x={60} stroke="#64748b" strokeDasharray="4 4" />
+                  <ReferenceLine y={60} stroke="#64748b" strokeDasharray="4 4" />
+                  <Tooltip content={({ payload }) => {
+                    const d = payload?.[0]?.payload as { symbol: string; x: number; y: number } | undefined;
+                    return d ? <div dir="rtl" style={{ background: '#0f172a', color: '#fff', padding: 8, borderRadius: 8 }}>{d.symbol} · ارزانی {formatNumber(d.x, { locale: digitLocale })} · رشد {formatNumber(d.y, { locale: digitLocale })}</div> : null;
+                  }} />
+                  <Scatter data={points} fill="#38bdf8" onClick={(d: { symbol?: string }) => d.symbol && onSelect(d.symbol)} />
+                </ScatterChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 12, margin: '8px 0' }}>
+            <button type="button" onClick={() => setSortBy('cheap')} style={{ fontWeight: sortBy === 'cheap' ? 700 : 400 }}>مرتب بر ارزانی</button>
+            <button type="button" onClick={() => setSortBy('growth')} style={{ fontWeight: sortBy === 'growth' ? 700 : 400 }}>مرتب بر رشد</button>
+          </div>
+          <div style={{ maxHeight: 320, overflow: 'auto' }}>
+            <table style={{ width: '100%', textAlign: 'right' }}>
+              <thead><tr><th>نماد</th><th>ارزان؟</th><th>رشد؟</th></tr></thead>
+              <tbody>
+                {sorted.map((r) => (
+                  <tr key={r.symbol}>
+                    <td><button type="button" onClick={() => onSelect(r.symbol)}>{r.symbol}</button></td>
+                    <td>{cell(r.cheap)}</td>
+                    <td>{cell(r.growth)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {view === 'track' && (
+        <>
+          <div>{formatNumber(track.length, { locale: digitLocale })} روز ثبت شده است.</div>
+          <button type="button" onClick={freeze} disabled={!day || frozen} style={{ margin: '8px 0', fontWeight: 700, opacity: !day || frozen ? 0.5 : 1 }}>ثبت امتیازهای آخرین روز معاملاتی</button>
+          {!day && <div>برای ثبت، اول دادهٔ زنده بگیرید.</div>}
+          {track.length < V4_MIN_DAYS ? (
+            <div>تا {formatNumber(V4_MIN_DAYS, { locale: digitLocale })} روز ثبت نشود، نموداری نمایش داده نمی‌شود.</div>
+          ) : (
+            <>
+              <div dir="ltr" style={{ height: 300 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={curve}>
+                    <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+                    <XAxis dataKey="day" tick={{ fontSize: 10 }} />
+                    <YAxis unit="%" tick={{ fontSize: 10 }} />
+                    <Tooltip />
+                    <Legend />
+                    <Line dataKey="cheap" name="ارزان‌ها" stroke="#10b981" dot={false} />
+                    <Line dataKey="growth" name="رو به رشدها" stroke="#38bdf8" dot={false} />
+                    <Line dataKey="all" name="همه" stroke="#94a3b8" dot={false} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+              <div style={{ opacity: 0.7 }}>قیمت‌ها تعدیل‌نشده‌اند؛ افزایش سرمایه و سود نقدی نتیجه را جابه‌جا می‌کند.</div>
+            </>
+          )}
+        </>
+      )}
+      <div style={{ opacity: 0.6, marginTop: 8 }}>امتیازها فقط بین نمادهای بارگذاری‌شده مقایسه می‌شوند. وزن‌ها آزمون‌نشده‌اند و توصیهٔ خرید یا فروش نیست.</div>
+    </section>
+  );
+};
+
+// ============ صفحهٔ «بازار و صنعت‌ها» با تب‌های جدا ============
+type MarketTab = 'map' | 'sectors' | 'symbol' | 'screener' | 'track';
+const MARKET_TABS: Array<[MarketTab, string, React.ComponentType<{ className?: string }>]> = [
+  ['map', 'نقشهٔ بازار', Grid3x3], ['sectors', 'صنعت‌ها', BarChart3], ['filter', 'فیلترنویسی', SlidersHorizontal], ['screener', 'غربال سهام', SearchCheck], ['symbol', 'امتیاز نماد', Star], ['track', 'کارنامه', Clock],
+];
+const MARKET_TAB_HELP: Record<MarketTab, string> = {
+  map: 'اندازهٔ هر کاشی ارزش بازار و رنگ آن تغییر قیمت است. روی صنعت بزنید تا سهم‌هایش باز شود.',
+  sectors: 'پول حقیقی و تغییر قیمت را بین صنعت‌ها مقایسه کنید.',
+  filter: 'شرط دلخواه بنویسید و کل بازار را فیلتر کنید.',
+  screener: 'سهم‌های بارگذاری‌شده را بر اساس ارزانی و رشد مقایسه کنید.',
+  symbol: 'خلاصهٔ وضعیت نماد انتخاب‌شده در دو سؤال.',
+  track: 'امتیازها را روزانه ثبت کنید تا معلوم شود در عمل چقدر درست بوده‌اند.',
+};
+// ============ فیلترنویسی ============
+type FVal = number | null;
+type FEnv = Record<string, FVal>;
+const FILTER_VARS: Array<[string, string]> = [
+  ['price', 'قیمت پایانی (ریال)'], ['last', 'آخرین قیمت'], ['first', 'اولین قیمت'], ['high', 'بیشترین'], ['low', 'کمترین'],
+  ['chg', 'تغییر پایانی ٪'], ['lastchg', 'تغییر آخرین ٪'], ['volume', 'حجم'], ['basevol', 'حجم مبنا'], ['trades', 'تعداد معاملات'],
+  ['value', 'ارزش معاملات (میلیارد تومان)'], ['mcap', 'ارزش بازار (میلیارد تومان)'], ['pe', 'P/E'], ['sectorpe', 'میانه P/E صنعت'],
+  ['power', 'قدرت خریدار حقیقی'], ['buypc', 'سرانه خرید (میلیون تومان)'], ['sellpc', 'سرانه فروش (میلیون تومان)'], ['netflow', 'ورود پول حقیقی (میلیارد تومان)'],
+  ['tmax', 'سقف مجاز'], ['tmin', 'کف مجاز'],
+];
+const FILTER_PRESETS: Array<[string, string]> = [
+  ['ورود پول هوشمند', 'power >= 2 and buypc >= 50 and chg > 0'],
+  ['حجم مشکوک', 'volume > 3 * basevol and last > price'],
+  ['ارزنده نسبت به صنعت', 'pe > 0 and pe < 0.7 * sectorpe and value > 5'],
+  ['صف خرید', 'last >= tmax and tmax > 0'],
+  ['برگشت از کف', 'low <= tmin * 1.005 and last > first and lastchg > chg'],
+];
+
+/** مفسر امن عبارت (بدون eval): + - * / ، مقایسه‌ها، and / or / not و پرانتز */
+function compileFilter(src: string): (env: FEnv) => FVal {
+  const text = src
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/&&/g, ' and ').replace(/\|\|/g, ' or ').toLowerCase();
+  const re = /\s*(>=|<=|==|!=|[-+*/()<>!]|\d+(?:\.\d+)?|[a-z_]+|\S)/gy;
+  const tok: string[] = [];
+  for (let m = re.exec(text); m; m = re.exec(text)) tok.push(m[1]);
+  let i = 0;
+  const LEVELS = [['or'], ['and'], ['>', '<', '>=', '<=', '==', '!='], ['+', '-'], ['*', '/']];
+  const apply = (op: string, a: FVal, b: FVal): FVal => {
+    if (op === 'or') return a || b ? 1 : 0;
+    if (a === null || b === null) return null;
+    switch (op) {
+      case 'and': return a && b ? 1 : 0;
+      case '>': return +(a > b); case '<': return +(a < b);
+      case '>=': return +(a >= b); case '<=': return +(a <= b);
+      case '==': return +(a === b); case '!=': return +(a !== b);
+      case '+': return a + b; case '-': return a - b; case '*': return a * b;
+      default: return b === 0 ? null : a / b;
+    }
+  };
+  const atom = (): ((e: FEnv) => FVal) => {
+    const t = tok[i++];
+    if (t === undefined) throw new Error('عبارت ناتمام است.');
+    if (t === '(') {
+      const inner = level(0);
+      if (tok[i++] !== ')') throw new Error('پرانتز بسته نشده است.');
+      return inner;
+    }
+    if (t === '-' || t === 'not' || t === '!') {
+      const x = atom();
+      return (e) => { const v = x(e); return v === null ? null : t === '-' ? -v : +!v; };
+    }
+    if (/^\d/.test(t)) return () => Number(t);
+    if (FILTER_VARS.some(([k]) => k === t)) return (e) => e[t] ?? null;
+    throw new Error(`متغیر یا نماد ناشناخته: ${t}`);
+  };
+  const level = (n: number): ((e: FEnv) => FVal) => {
+    if (n === LEVELS.length) return atom();
+    let left = level(n + 1);
+    while (LEVELS[n].includes(tok[i])) {
+      const op = tok[i++], l = left, r = level(n + 1);
+      left = (e) => apply(op, l(e), r(e));
+    }
+    return left;
+  };
+  const root = level(0);
+  if (i < tok.length) throw new Error(`بخش اضافه در عبارت: ${tok[i]}`);
+  return root;
+}
+
+const FILTER_KEY = 'boursnegar_filters_v1';
+const FILTER_COLS = ['price', 'chg', 'value', 'pe', 'power', 'netflow'];
+
+const FilterWriter: React.FC<{ onOpen: (row: MarketRow) => void }> = ({ onOpen }) => {
+  const [rows, setRows] = useState<Array<{ row: MarketRow; env: FEnv }>>([]);
+  const [note, setNote] = useState('در حال دریافت دیده‌بان…');
+  const [code, setCode] = useState(FILTER_PRESETS[0][1]);
+  const [saved, setSaved] = useState<Record<string, string>>(() => loadJson<Record<string, string>>(FILTER_KEY, {}));
+  const [name, setName] = useState('');
+  const [sort, setSort] = useState<{ key: string; dir: number }>({ key: 'value', dir: -1 });
+
+  const load = useCallback(async () => {
+    try {
+      const res = await trackedFetch('/api/market/board', undefined, 'MARKET_BOARD');
+      const data = (await res.json()) as { ok?: boolean; rows?: Array<MarketRow & Record<string, number>>; error?: string };
+      if (!data.ok || !data.rows?.length) return setNote(data.error ?? 'داده‌ای نرسید.');
+      const sectors = new Map(sectorSummaries(data.rows).map((x) => [x.sector, x.pe]));
+      setRows(data.rows.map((r) => {
+        const per = (vol: number | null, count: number | null) => (vol !== null && count ? (vol / count) * r.price / 1e7 : null);
+        const buypc = per(r.buyVolI, r.buyCountI), sellpc = per(r.sellVolI, r.sellCountI);
+        const env: FEnv = {
+          price: r.price, last: r.last ?? null, first: r.first ?? null, high: r.high ?? null, low: r.low ?? null,
+          chg: r.changePct, lastchg: r.last ? (r.last / (r.price / (1 + r.changePct / 100)) - 1) * 100 : null,
+          volume: r.volume ?? null, basevol: r.baseVol ?? null, trades: r.trades ?? null,
+          value: r.tradeValue / 1e10, mcap: r.marketValue / 1e10, pe: r.pe, sectorpe: sectors.get(r.sector) ?? null,
+          buypc, sellpc, power: buypc !== null && sellpc ? buypc / sellpc : null,
+          netflow: r.buyVolI !== null && r.sellVolI !== null ? (r.buyVolI - r.sellVolI) * r.price / 1e10 : null,
+          tmax: r.tmax ?? null, tmin: r.tmin ?? null,
+        };
+        return { row: r, env };
+      }));
+      setNote('');
+    } catch {
+      setNote('ارتباط با TSETMC برقرار نشد.');
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const result = useMemo(() => {
+    try {
+      const test = compileFilter(code);
+      const list = rows.filter((x) => test(x.env)).sort((a, b) => ((a.env[sort.key] ?? -Infinity) > (b.env[sort.key] ?? -Infinity) ? 1 : -1) * sort.dir);
+      return { list, error: '' };
+    } catch (e) {
+      return { list: [] as typeof rows, error: (e as Error).message };
+    }
+  }, [rows, code, sort]);
+
+  const persist = (next: Record<string, string>) => { setSaved(next); safeStorage.set(FILTER_KEY, JSON.stringify(next)); };
+  const label = (k: string) => FILTER_VARS.find((v) => v[0] === k)?.[1] ?? k;
+  const fmt = (v: FVal) => (v === null ? '—' : v.toLocaleString('fa-IR', { maximumFractionDigits: 2 }));
+  const exportXlsx = () => {
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(result.list.map((x) => ({ symbol: x.row.symbol, sector: x.row.sector, ...x.env }))), 'filter');
+    XLSX.writeFile(book, 'filter.xlsx');
+  };
+
+  return (
+    <section className="fw">
+      <div className="fw-chips">
+        {[...FILTER_PRESETS, ...Object.entries(saved)].map(([title, src]) => (
+          <button key={title} type="button" aria-pressed={code === src} onClick={() => { setCode(src); setName(saved[title] ? title : ''); }}>{title}</button>
+        ))}
+      </div>
+      <textarea dir="ltr" spellCheck={false} aria-label="عبارت فیلتر" rows={3} value={code} onChange={(e) => setCode(e.target.value)} />
+      {result.error && <p role="alert" className="fw-error">{result.error}</p>}
+      <div className="fw-chips">
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="نام فیلتر" />
+        <button type="button" disabled={!name.trim() || Boolean(result.error)} onClick={() => persist({ ...saved, [name.trim()]: code })}>ذخیره فیلتر</button>
+        {saved[name] && <button type="button" onClick={() => { const next = { ...saved }; delete next[name]; persist(next); setName(''); }}>حذف فیلتر</button>}
+        <button type="button" onClick={() => void load()}>تازه‌سازی داده</button>
+        <button type="button" disabled={!result.list.length} onClick={exportXlsx}>خروجی اکسل</button>
+      </div>
+      <details>
+        <summary>راهنمای متغیرها (برای افزودن بزنید)</summary>
+        <div className="fw-chips">
+          {FILTER_VARS.map(([k, t]) => (
+            <button key={k} type="button" onClick={() => setCode((c) => `${c} ${k}`.trim())}><code>{k}</code> {t}</button>
+          ))}
+        </div>
+      </details>
+      <p aria-live="polite">{note || `${fmt(result.list.length)} نماد از ${fmt(rows.length)}`}</p>
+      <div className="fw-table overflow-x-auto">
+        <table>
+          <thead>
+            <tr>
+              <th>نماد</th>
+              {FILTER_COLS.map((k) => (
+                <th key={k} aria-sort={sort.key === k ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}>
+                  <button type="button" onClick={() => setSort({ key: k, dir: sort.key === k ? -sort.dir : -1 })}>{label(k)}</button>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {result.list.slice(0, 200).map(({ row, env }) => (
+              <tr key={row.insCode}>
+                <td><button type="button" title={row.name} onClick={() => onOpen(row)}>{row.symbol}</button></td>
+                {FILTER_COLS.map((k) => <td key={k} dir="ltr">{fmt(env[k])}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+};
+
+const MarketCenter: React.FC<{
+  stocks: StockProfile[]; activeSymbol: string; digitLocale: DigitLocale;
+  onOpen: (row: MarketRow) => void; onSelect: (symbol: string) => void;
+}> = ({ stocks, activeSymbol, digitLocale, onOpen, onSelect }) => {
+  const [tab, setTab] = useState<MarketTab>(() => MARKET_TABS.find((t) => t[0] === safeStorage.get('boursnegar_market_tab_v1'))?.[0] ?? 'map');
+  const choose = (id: MarketTab) => { setTab(id); safeStorage.set('boursnegar_market_tab_v1', id); };
+  return (
+    <div dir="rtl" className="space-y-3">
+      <header>
+        <h2 className="text-lg font-black">بازار و صنعت‌های بورس تهران</h2>
+        <p className="text-xs opacity-70 mt-1">{MARKET_TAB_HELP[tab]}</p>
+      </header>
+      <TabBar label="بخش‌های بازار" tabs={MARKET_TABS} value={tab} onChange={choose} />
+      {tab === 'map' || tab === 'sectors' ? (
+        <MarketHubPanel tab={tab} stocks={stocks} activeSymbol={activeSymbol} digitLocale={digitLocale} onOpen={onOpen} />
+      ) : tab === 'filter' ? (
+        <FilterWriter onOpen={onOpen} />
+      ) : (
+        <V4InsightPanel view={tab} stocks={stocks} activeSymbol={activeSymbol} digitLocale={digitLocale} onSelect={onSelect} />
+      )}
+    </div>
+  );
+};
+
 // ============ src/components/MarketOverviewView.tsx ============
 interface MarketOverviewViewProps {
   stock: StockProfile;
@@ -41889,6 +42475,7 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
   onFetchClientHistory,
   onFetchMonthlySales,
 }) => {
+  const [pageTab, setPageTab] = useState<'chart' | 'flow' | 'risk' | 'value'>('chart');
   type ClientFlowViewMode = 'share' | 'net_money' | 'per_capita';
   const [flowMode, setFlowMode] = useState<ClientFlowViewMode>('share');
   type MultiLayoutMode = '1' | '2V' | '2H' | '4' | 'WB';
@@ -42265,6 +42852,10 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
         </div>
       </section>
 
+      <TabBar label="بخش‌های نماد" value={pageTab} onChange={setPageTab}
+        tabs={[['chart', 'چارت', CandlestickChart], ['flow', 'جریان پول و فروش', Activity], ['risk', 'ریسک', ShieldAlert], ['value', 'ارزش‌گذاری', Calculator]]} />
+
+      <div className="space-y-6" hidden={pageTab !== 'chart'}>
       {/* Native Real-Data Hideable Ticker Tape + Multi-Chart Layout Toolbar */}
       <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-[var(--term-panel)] overflow-hidden">
         <div className="px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] border-b border-slate-200 dark:border-white/10">
@@ -42615,7 +43206,10 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
         </section>
       )}
 
+      </div>
+
       {/* Compact Quantitative Risk, CAPM & CFA Summary Strip */}
+      {pageTab === 'risk' && (
       <section className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-100 dark:border-[#0d2933] flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -42714,7 +43308,9 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
         </div>
       </section>
 
+      )}
       {/* Secondary Analytics Grid: Client Flow + Monthly Sales */}
+      {pageTab === 'flow' && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-5">
           <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
@@ -42917,7 +43513,9 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
         </section>
       </div>
 
+      )}
       {/* Valuation Bridge Callouts to DCF & NAV */}
+      {pageTab === 'value' && (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <button
           type="button"
@@ -42983,6 +43581,7 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
           </span>
         </button>
       </div>
+      )}
     </div>
   );
 };
@@ -47321,8 +47920,29 @@ function formatFaDateTime(iso: string | null | undefined): string {
 
 type SymbolHit = { insCode: string; symbol: string; name: string; market: string; inWatchlist?: boolean };
 
-function scoreSymbolSimilarity(rawQuery: string, symbol: string, name: string): number {
-  const q = normalizeFaText(rawQuery).replace(/\s+/g, '');
+// چیدمان اشتباه کیبورد: متن تایپ‌شده با کیبورد انگلیسی → فارسی
+const EN_TO_FA_KEYS: Record<string, string> = { q: 'ض', w: 'ص', e: 'ث', r: 'ق', t: 'ف', y: 'غ', u: 'ع', i: 'ه', o: 'خ', p: 'ح', '[': 'ج', ']': 'چ', a: 'ش', s: 'س', d: 'ی', f: 'ب', g: 'ل', h: 'ا', j: 'ت', k: 'ن', l: 'م', ';': 'ک', "'": 'گ', z: 'ظ', x: 'ط', c: 'ز', v: 'ر', b: 'ذ', n: 'د', m: 'پ', ',': 'و', '\\': 'پ' };
+function fixKeyboardLayout(q: string): string {
+  const t = q.trim();
+  // ISIN دست‌نخورده می‌ماند
+  if (/^IR[A-Z0-9]{3,10}$/i.test(t) && /\d/.test(t)) return t;
+  return /^[a-z\[\];',\\\s]+$/i.test(t) ? t.toLowerCase().replace(/./g, (c) => EN_TO_FA_KEYS[c] ?? c) : t;
+}
+// یک غلط تایپی: جا افتادن، اضافه، جایگزینی یا جابه‌جایی دو حرف
+function isOneTypoAway(a: string, b: string): boolean {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length === b.length) {
+    return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+  }
+  return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+}
+
+function scoreSymbolSimilarity(rawQuery: string, symbol: string, name: string, isin = ''): number {
+  const typed = rawQuery.trim().toUpperCase();
+  if (typed.length >= 5 && isin.toUpperCase().startsWith(typed)) return 900;
+  const q = normalizeFaText(fixKeyboardLayout(rawQuery)).replace(/\s+/g, '');
   if (!q) return 0;
   const s = normalizeFaText(symbol).replace(/\s+/g, '');
   const n = normalizeFaText(name).replace(/\s+/g, '');
@@ -47332,6 +47952,7 @@ function scoreSymbolSimilarity(rawQuery: string, symbol: string, name: string): 
   if (n === q) return 520;
   if (n.startsWith(q)) return 380 - Math.min(n.length - q.length, 60);
   if (n.includes(q)) return 240 - Math.min(n.indexOf(q) * 2, 80);
+  if (q.length >= 3 && isOneTypoAway(q, s)) return 180;
   return 0;
 }
 
@@ -47400,7 +48021,7 @@ function SmartSearch({
           market: s.market || 'دیده‌بان',
           inWatchlist: true,
         },
-        score: scoreSymbolSimilarity(trimmed, s.symbol, s.name),
+        score: scoreSymbolSimilarity(trimmed, s.symbol, s.name, s.isin),
       }))
       .filter((x) => x.score > 0);
 
@@ -47445,7 +48066,7 @@ function SmartSearch({
     setLoading(true);
     const timer = window.setTimeout(async () => {
       try {
-        const res = await trackedFetch(`/api/tsetmc/search?q=${encodeURIComponent(trimmed)}`, { signal: ctl.signal }, 'SEARCH');
+        const res = await trackedFetch(`/api/tsetmc/search?q=${encodeURIComponent(fixKeyboardLayout(trimmed))}`, { signal: ctl.signal }, 'SEARCH');
         const data = (await res.json()) as { ok?: boolean; items?: SymbolHit[]; error?: string };
         const remoteList = Array.isArray(data.items) ? data.items : [];
         memo.current.set(trimmed, remoteList.slice(0, 12));
@@ -47719,7 +48340,7 @@ function applyTick(item: StockProfile, t: LiveTick): StockProfile {
 // ============ Shared Clean URL Route Parser (Browser History API + Server SSR/SEO) ============
 interface ParsedAppRoute {
   valid: boolean;
-  routeKey: 'home' | 'akhza' | 'symbol' | 'invalid';
+  routeKey: 'market' | 'home' | 'akhza' | 'symbol' | 'invalid';
   symbol: string;
   section: NavSection;
   subtab: string;
@@ -47762,6 +48383,9 @@ function parseAppRoute(rawPathname: string): ParsedAppRoute {
   if (normalized === '/') {
     return { valid: true, routeKey: 'home', symbol: '', section: 'overview', subtab: '', canonicalPath: '/' };
   }
+  if (normalized === '/market') {
+    return { valid: true, routeKey: 'market', symbol: '', section: 'market', subtab: '', canonicalPath: '/market' };
+  }
   if (normalized === '/akhza') {
     return { valid: true, routeKey: 'akhza', symbol: '', section: 'dcf', subtab: 'akhza', canonicalPath: '/akhza' };
   }
@@ -47799,6 +48423,7 @@ function parseAppRoute(rawPathname: string): ParsedAppRoute {
 }
 
 function buildAppPath(symbol: string, section: NavSection): string {
+  if (section === 'market') return '/market';
   const sym = sanitizeRouteSymbol(symbol);
   if (!sym) return section === 'dcf' ? '/akhza' : '/';
   const sub = SECTION_TO_SYMBOL_SUBTAB[section];
@@ -51123,10 +51748,10 @@ function App() {
       const keyMap: Record<string, () => void> = {
         '1': () => setActiveSection('overview'),
         '2': () => setActiveSection('codal'),
-        '3': () => setActiveSection('strategies'),
-        '4': () => setActiveSection('dcf'),
-        '5': () => setActiveSection('nav'),
-        '6': () => setActiveSection('ratios'),
+        '3': () => setActiveSection('ratios'),
+        '4': () => setActiveSection('strategies'),
+        '5': () => setActiveSection('dcf'),
+        '6': () => setActiveSection('nav'),
         '7': () => setActiveSection('risk'),
         '8': () => setThemeModalOpen((v) => !v),
         '9': () => setDebugOpen((v) => !v),
@@ -51134,14 +51759,15 @@ function App() {
         l: () => setActiveSection('quantlab'),
         r: () => setActiveSection('report'),
         q: () => setActiveSection('advanced'),
+        m: () => setActiveSection('market'),
       };
       const codeMap: Record<string, () => void> = {
         Digit1: () => setActiveSection('overview'),
         Digit2: () => setActiveSection('codal'),
-        Digit3: () => setActiveSection('strategies'),
-        Digit4: () => setActiveSection('dcf'),
-        Digit5: () => setActiveSection('nav'),
-        Digit6: () => setActiveSection('ratios'),
+        Digit3: () => setActiveSection('ratios'),
+        Digit4: () => setActiveSection('strategies'),
+        Digit5: () => setActiveSection('dcf'),
+        Digit6: () => setActiveSection('nav'),
         Digit7: () => setActiveSection('risk'),
         Digit8: () => setThemeModalOpen((v) => !v),
         Digit9: () => setDebugOpen((v) => !v),
@@ -51149,6 +51775,7 @@ function App() {
         KeyL: () => setActiveSection('quantlab'),
         KeyR: () => setActiveSection('report'),
         KeyQ: () => setActiveSection('advanced'),
+        KeyM: () => setActiveSection('market'),
       };
       const handler = keyMap[key] ?? codeMap[e.code];
       if (handler) {
@@ -52528,6 +53155,7 @@ function App() {
           onOpenThemeCustomizer={() => setThemeModalOpen(true)}
         />
         <TopNavTabs activeSection={activeSection} onSelectSection={setActiveSection} />
+        <GlobalTips />
         <LiveBar
           codes={[...new Set([activeStock?.insCode, ...stocks.map((x) => x.insCode)].filter(Boolean))].slice(0, 20).join(',')}
           activeCode={activeStock?.insCode}
@@ -52619,6 +53247,20 @@ function App() {
             />
           ) : (
             <>
+              {activeSection === 'market' && activeStock && (
+                <MarketCenter
+                  stocks={mergedStocks}
+                  activeSymbol={activeStock.symbol}
+                  digitLocale={digitLocale}
+                  onSelect={setSelectedSymbol}
+                  onOpen={(row) => {
+                    const known = mergedStocks.find((x) => canonicalSymbolKey(x.symbol) === canonicalSymbolKey(row.symbol));
+                    if (known) setSelectedSymbol(known.symbol);
+                    else if (row.insCode) void handleAddToWatchlist({ insCode: row.insCode, symbol: row.symbol, name: row.name, market: row.sector }, { select: true });
+                  }}
+                />
+              )}
+
               {activeSection === 'overview' && ratios && dcfResult && navResult && (
                 <MarketOverviewView
                   stock={activeStock}
@@ -54737,7 +55379,7 @@ async function runTickLoop(insCode: string) {
       send(`event: stale\ndata: ${JSON.stringify({ insCode, marketOpen: isTehranMarketOpen() })}\n\n`);
     }
     const focused = [...entry.subs.values()].some(Boolean);
-    const base = !isTehranMarketOpen() ? 15_000 : focused ? 800 : 2500;
+    const base = !isTehranMarketOpen() ? 60_000 : focused ? 3_000 : 15_000;
     const wait = Math.min(base * 2 ** Math.min(entry.fails, 4), 30_000) * (0.9 + Math.random() * 0.2);
     await new Promise((done) => setTimeout(done, wait));
   }
@@ -54750,7 +55392,7 @@ function subscribeTicks(codes: string[], client: SseClient): () => void {
     if (!entry) { entry = { subs: new Map(), print: '', fails: 0 }; liveHub.set(code, entry); }
     entry.subs.set(client, i === 0);
     if (entry.last) client.write(`event: tick\ndata: ${JSON.stringify(entry.last)}\n\n`);
-    if (fresh) void runTickLoop(code);
+    if (fresh) setTimeout(() => void runTickLoop(code), i * 700);
   });
   return () => codes.forEach((code) => liveHub.get(code)?.subs.delete(client));
 }
@@ -55447,6 +56089,84 @@ async function createServer() {
       return;
     }
     next(err);
+  });
+
+  // ============ مرکز بازار: دریافت مستقیم دیده‌بان TSETMC و محاسبه در خود برنامه ============
+  const TSE_SECTORS: Record<string, string> = {
+    '01': 'زراعت', '10': 'زغال سنگ', '11': 'استخراج نفت و گاز', '13': 'کانه‌های فلزی', '14': 'سایر معادن', '17': 'منسوجات', '19': 'چرم', '20': 'چوب', '21': 'کاغذ', '22': 'انتشار و چاپ', '23': 'فرآورده‌های نفتی', '25': 'لاستیک و پلاستیک', '27': 'فلزات اساسی', '28': 'محصولات فلزی', '29': 'ماشین‌آلات', '31': 'دستگاه‌های برقی', '32': 'وسایل ارتباطی', '33': 'ابزار پزشکی', '34': 'خودرو', '35': 'سایر حمل‌ونقل', '36': 'مبلمان', '38': 'قند و شکر', '39': 'چندرشته‌ای صنعتی', '40': 'برق و گاز', '42': 'غذایی', '43': 'دارویی', '44': 'شیمیایی', '45': 'پیمانکاری صنعتی', '46': 'عمده‌فروشی', '47': 'خرده‌فروشی', '49': 'کاشی و سرامیک', '53': 'سیمان', '54': 'کانی غیرفلزی', '55': 'هتل و رستوران', '56': 'سرمایه‌گذاری', '57': 'بانک', '58': 'سایر واسطه‌گری مالی', '60': 'حمل‌ونقل', '61': 'حمل‌ونقل آبی', '64': 'مخابرات', '65': 'واسطه‌گری مالی', '66': 'بیمه', '67': 'فعالیت‌های کمکی مالی', '70': 'انبوه‌سازی', '72': 'رایانه', '73': 'اطلاعات و ارتباطات', '74': 'خدمات فنی و مهندسی', '90': 'هنر و سرگرمی',
+  };
+  app.get('/api/market/board', async (_req, res) => {
+    const cached = getCached('market_board_v2');
+    if (cached && cached.data && typeof cached.data === 'object') return void res.json(cached.data);
+    const read = async (url: string) => {
+      const r = await fetchAllowlistedBuffer(url, 'https://old.tsetmc.com/', { maxRetries: 1 });
+      return new TextDecoder('utf-8').decode(r.buffer);
+    };
+    const [watch, clients] = await Promise.allSettled([
+      read('https://old.tsetmc.com/tsev2/data/MarketWatchInit.aspx?h=0&r=0'),
+      read('https://old.tsetmc.com/tsev2/data/ClientTypeAll.aspx'),
+    ]);
+    if (watch.status === 'rejected') {
+      try {
+        const q = [1, 2, 4].map((t, i) => `paperTypes%5B${i}%5D=${t}`).join('&');
+        const j = JSON.parse(await read(`https://cdn.tsetmc.com/api/ClosingPrice/GetMarketWatch?market=0&industrialGroup=&${q}&showTraded=false&withBestLimits=false`)) as { marketwatch?: Array<Record<string, unknown>> };
+        const n = (v: unknown) => Number(v) || 0;
+        const alt = (j.marketwatch ?? []).flatMap((m) => {
+          const price = n(m.pcl), prev = n(m.py), eps = n(m.eps);
+          if (!(price > 0 && prev > 0)) return [];
+          const insCode = String(m.insCode ?? '');
+          const f = flows.get(insCode);
+          return [{
+            insCode, symbol: normalizeBourseText(String(m.lva ?? '')), name: normalizeBourseText(String(m.lvc ?? '')), sector: 'نامشخص',
+            marketValue: n(m.ztd) * price, tradeValue: n(m.qtc), price, changePct: (price / prev - 1) * 100, pe: eps > 0 ? price / eps : null,
+            last: n(m.pdv) || undefined, first: n(m.pf) || undefined, high: n(m.pmx) || undefined, low: n(m.pmn) || undefined,
+            volume: n(m.qtj), trades: n(m.ztt), baseVol: n(m.bv) || undefined,
+            buyCountI: f ? Number(f[1]) : null, buyVolI: f ? Number(f[3]) : null, sellCountI: f ? Number(f[5]) : null, sellVolI: f ? Number(f[7]) : null,
+          }];
+        });
+        if (alt.length) return void res.json({ ok: true, rows: alt, fetchedAt: new Date().toISOString() });
+      } catch { /* پیام خطای زیر */ }
+      return void res.status(502).json({ ok: false, error: 'دیده‌بان TSETMC در دسترس نیست. اتصال اینترنت، فایروال و VPN را بررسی کنید.' });
+    }
+    const flows = new Map<string, string[]>();
+    if (clients.status === 'fulfilled') {
+      for (const line of clients.value.split(';')) {
+        const c = line.split(',');
+        if (c.length >= 9) flows.set(c[0].trim(), c);
+      }
+    }
+    const rows = (watch.value.split('@')[2] ?? '').split(';').flatMap((line) => {
+      const c = line.split(',');
+      // فقط سهام: بورس، فرابورس و بازار پایه
+      if (c.length < 23 || !['300', '303', '309', '313'].includes(c[22].trim())) return [];
+      const price = Number(c[6]);
+      const prev = Number(c[13]);
+      const eps = Number(c[14]);
+      if (!(price > 0 && prev > 0)) return [];
+      const f = flows.get(c[0].trim());
+      const code = c[18].trim().padStart(2, '0');
+      return [{
+        insCode: c[0].trim(),
+        symbol: normalizeBourseText(c[2]),
+        name: normalizeBourseText(c[3]),
+        sector: TSE_SECTORS[code] ?? `گروه ${code}`,
+        marketValue: Number(c[21]) * price || 0,
+        tradeValue: Number(c[10]) || 0,
+        price,
+        changePct: (price / prev - 1) * 100,
+        pe: eps > 0 ? price / eps : null,
+        first: Number(c[5]) || 0, last: Number(c[7]) || 0, trades: Number(c[8]) || 0, volume: Number(c[9]) || 0,
+        low: Number(c[11]) || 0, high: Number(c[12]) || 0, baseVol: Number(c[15]) || 0, tmax: Number(c[19]) || 0, tmin: Number(c[20]) || 0,
+        buyCountI: f ? Number(f[1]) : null,
+        buyVolI: f ? Number(f[3]) : null,
+        sellCountI: f ? Number(f[5]) : null,
+        sellVolI: f ? Number(f[7]) : null,
+      }];
+    });
+    if (!rows.length) return void res.status(502).json({ ok: false, error: 'پاسخ TSETMC سهمی نداشت.' });
+    const body = { ok: true, rows, fetchedAt: new Date().toISOString() };
+    setCached('market_board_v2', body, 'old.tsetmc.com', 60_000);
+    res.json(body);
   });
 
   app.get('/api/market/status', (_req, res) => {
@@ -59543,6 +60263,51 @@ button:focus-visible,input:focus-visible,select:focus-visible,:focus-visible{out
 @media (pointer:coarse){button,select{min-height:30px}}
 @supports (height:100dvh){.h-screen{height:100dvh}.min-h-screen{min-height:100dvh}}
 
+/* UX layer: two-level navigation, tabs, modals, mobile */
+.ot-nav{background:var(--term-panel);border-bottom:1px solid var(--term-border)}
+.ot-nav-primary,.ot-nav-pages{display:flex;overflow-x:auto;min-width:0}
+.ot-nav-primary{gap:4px;padding:0 8px;border-bottom:1px solid var(--term-border)}
+.ot-nav-main{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 14px;flex-shrink:0;font-size:12.5px;font-weight:600;color:var(--term-muted);background:none;border:0;border-bottom:2px solid transparent;cursor:pointer}
+.ot-nav-main:hover{color:var(--term-text);background:var(--term-elevated)}
+.ot-nav-main[data-active="true"]{color:var(--term-text);border-bottom-color:var(--ot-group)}
+.ot-nav-main[data-active="true"] svg{color:var(--ot-group)}
+.ot-nav-secondary{display:flex;align-items:center;gap:8px;padding:5px 8px}
+.ot-nav-pages{gap:4px;flex:1}
+.ot-nav-page{min-height:30px;padding:0 12px;flex-shrink:0;white-space:nowrap;font-size:11.5px;color:var(--term-muted);background:none;border:1px solid transparent;border-radius:var(--ot-radius);cursor:pointer}
+.ot-nav-page:hover{color:var(--term-text);background:var(--term-elevated)}
+.ot-nav-page[data-active="true"]{color:var(--term-text);font-weight:700;border-color:var(--ot-group);background:var(--term-elevated)}
+.ot-subtabs button{min-height:32px}
+.ot-subtabs,.ot-nav-primary,.ot-nav-pages{scroll-padding-inline:12px;overscroll-behavior-x:contain}
+.fixed.inset-0.flex.justify-center>:not(.overflow-hidden){max-height:calc(100dvh - 24px);overflow-y:auto}
+.recharts-responsive-container{min-width:0}
+@media (max-width:767px){
+  .ot-nav-primary{padding:0 4px}
+  .ot-nav-main{min-height:42px;padding:0 11px;font-size:12px}
+  .ot-nav-page{min-height:34px}
+  .fixed.inset-0.items-center.justify-center{padding:8px;align-items:flex-end}
+  .overflow-x-auto>table th:first-child,.overflow-x-auto>table td:first-child{position:sticky;right:0;z-index:1;background:var(--term-panel)}
+}
+
+.fw{display:flex;flex-direction:column;gap:10px}
+.fw p{font-size:12px;margin:0}
+.fw textarea,.fw input{background:var(--term-elevated);color:var(--term-text);border:1px solid var(--term-border-strong);border-radius:var(--ot-radius);padding:8px 10px;font-size:13px}
+.fw textarea{font-family:'IBM Plex Mono',monospace;width:100%;resize:vertical}
+.fw-chips{display:flex;flex-wrap:wrap;gap:6px;padding-block:2px}
+.fw-chips button{min-height:30px;padding:0 10px;font-size:11.5px;border:1px solid var(--term-border-strong);border-radius:var(--ot-radius);background:var(--term-panel);cursor:pointer}
+.fw-chips button[aria-pressed="true"]{border-color:var(--term-accent);background:var(--term-accent-soft);font-weight:700}
+.fw button:disabled{opacity:.45;cursor:default}
+.fw summary{font-size:12px;cursor:pointer}
+.fw .fw-error{color:#ef4444}
+.fw-table{max-height:60vh;overflow:auto;border:1px solid var(--term-border)}
+.fw table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}
+.fw th,.fw td{padding:6px 10px;text-align:right;border-bottom:1px solid var(--term-border)}
+.fw thead th{position:sticky;top:0;z-index:2;background:var(--term-elevated)}
+.fw td button,.fw th button{background:none;border:0;color:inherit;cursor:pointer;font-weight:700}
+
+.ot-tip{position:fixed;z-index:10000;max-width:260px;padding:8px 10px;font-size:12px;line-height:1.7;background:var(--term-elevated);color:var(--term-text);border:1px solid var(--term-accent);border-radius:var(--ot-radius);pointer-events:none}
+.ot-filterbar input{background:var(--term-elevated);color:var(--term-text);border:1px solid var(--term-border-strong);border-radius:var(--ot-radius);padding:4px 10px;font-size:12px}
+[class*="h-[260px]"]{height:clamp(260px,40vh,400px)}
+
 /* Supplemental Utilities (SSR & Chrome) */
 .no-scrollbar{scrollbar-width:none;-ms-overflow-style:none}
 .no-scrollbar::-webkit-scrollbar{display:none}
@@ -59693,6 +60458,12 @@ html.dark .dark\\:hover\\:bg-\\[var\\(--term-accent\\)\\]\\/10:hover{background-
       h1 = 'صفحه مورد نظر یافت نشد';
       lead = 'مسیر درخواستی معتبر نیست. می‌توانید از پیوندهای زیر به صفحه اصلی یا بخش اوراق اخزا بازگردید.';
       canonicalPath = '';
+    } else if (route.routeKey === 'market') {
+      title = 'نقشه بازار بورس تهران و تحلیل صنایع | بورس‌نگار';
+      description = 'نقشه بازار بورس و فرابورس، ورود پول حقیقی به صنایع، P/E صنعت و غربال سهام با داده دیده‌بان TSETMC.';
+      h1 = 'نقشه بازار و صنایع بورس تهران';
+      lead = 'مقایسه صنعت‌ها بر اساس تغییر قیمت، ارزش معاملات و ورود پول حقیقی.';
+      breadcrumbs.push({ name: 'بازار و صنعت‌ها', path: '/market' });
     } else if (route.routeKey === 'akhza') {
       title = 'تحلیل اوراق اخزا و نرخ بدون ریسک (YTM) | بورس‌نگار';
       description = 'رصد منحنی بازده اوراق خزانه اسلامی (اخزا) فرابورس ایران، محاسبه نرخ بازده تا سررسید (YTM) و کاربرد آن در مدل‌های ارزش‌گذاری DCF و حساسیت‌سنجی سه‌بعدی.';
@@ -59820,7 +60591,7 @@ html.dark .dark\\:hover\\:bg-\\[var\\(--term-accent\\)\\]\\/10:hover{background-
   });
   app.get('/sitemap.xml', (_req, res) => {
     if (!siteUrl) return void res.status(404).type('text/plain').send('APP_URL is not configured');
-    const urls = [`${siteUrl}/`, `${siteUrl}/akhza`];
+    const urls = [`${siteUrl}/`, `${siteUrl}/market`, `${siteUrl}/akhza`];
     const body = urls
       .map((u) => `<url><loc>${escapeHtml(u)}</loc><changefreq>daily</changefreq></url>`)
       .join('');
