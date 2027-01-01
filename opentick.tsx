@@ -7,7 +7,7 @@ import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayo
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import * as XLSX from 'xlsx';
-import { Activity, AlertTriangle, ArrowLeft, ArrowUpDown, ArrowUpRight, BarChart3, Bell, Bookmark, Box, Briefcase, Bug, Calculator, Camera, CandlestickChart, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsRight, Clock, Copy, Download, Edit3, ExternalLink, Eye, EyeOff, FileSearch, FileSpreadsheet, FolderOpen, GitCompare, Grid3x3, GripHorizontal, Info, Layers, Magnet, Maximize2, Menu, Minimize2, MoreHorizontal, MousePointer2, Palette, PanelRightClose, PanelRightOpen, Pause, Play, Plus, RefreshCw, Rewind, RotateCcw, Ruler, Scale, Search, SearchCheck, Server, Settings, ShieldAlert, SkipBack, SkipForward, SlidersHorizontal, Square, Star, Trash2, TrendingUp, Undo2, Upload, WifiOff, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowLeft, ArrowUpDown, ArrowUpRight, BarChart3, Bell, Bookmark, Box, Briefcase, Bug, Calculator, Camera, CandlestickChart, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsRight, Clock, Copy, Database, Download, Edit3, ExternalLink, Eye, EyeOff, FileSearch, FileSpreadsheet, FolderOpen, GitCompare, Grid3x3, GripHorizontal, HelpCircle, Info, Layers, Magnet, Maximize2, Menu, Minimize2, MoreHorizontal, MousePointer2, Palette, PanelRightClose, PanelRightOpen, Pause, Play, Plus, RefreshCw, Rewind, RotateCcw, Ruler, Scale, Search, SearchCheck, Server, Settings, ShieldAlert, SkipBack, SkipForward, SlidersHorizontal, Square, Star, Trash2, TrendingUp, Undo2, Upload, WifiOff, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, LineChart, Pie, PieChart, PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, Treemap, XAxis, YAxis, ZAxis } from 'recharts';
 import express from 'express';
 import path from 'node:path';
@@ -15,7 +15,6 @@ import fs from 'node:fs';
 import net from 'node:net';
 import dns from 'node:dns';
 import { fileURLToPath } from 'node:url';
-import * as esbuild from 'esbuild';
 import nodeCrypto from 'node:crypto';
 import { gzip as gzipCallback, gzipSync } from 'node:zlib';
 const gzipAsync = (input: Buffer, options?: { level?: number }): Promise<Buffer> =>
@@ -36,7 +35,7 @@ interface SymbolSyncMeta {
   updatedAt?: string;
 }
 
-type NavSection = 'overview' | 'market' | 'codal' | 'strategies' | 'dcf' | 'nav' | 'ratios' | 'risk' | 'models3d' | 'quantlab' | 'advanced' | 'report';
+type NavSection = 'overview' | 'market' | 'codal' | 'strategies' | 'dcf' | 'nav' | 'ratios' | 'risk' | 'models3d' | 'quantlab' | 'advanced' | 'report' | 'research';
 
 type QuantRangeKey = '6M' | '1Y' | '3Y' | '5Y' | 'ALL';
 
@@ -2114,10 +2113,36 @@ function formatPercent(
 }
 
 /**
+ * Parse localized numeric input (Persian ۰-۹, Arabic ٠-٩, Unicode minus, thousands separators).
+ */
+function parseLocalizedNumber(raw: string): number | null {
+  const normalized = raw
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[−–—]/g, '-')
+    .replace(/[٬,\s\u200c\u00a0]/g, '')
+    .trim();
+  if (!normalized || normalized === '-' || normalized === '.' || normalized === '-.') {
+    return null;
+  }
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
  * Convert a share price stored in Rials to the active display currency.
+ * Rial -> Rial (×1); Toman / Hemat -> Toman (÷10).
  */
 function convertPrice(priceRial: number, unit: CurrencyUnit): number {
   return unit === 'rial' ? priceRial : priceRial / 10;
+}
+
+/**
+ * Symmetric inverse of convertPrice: convert user-entered share price back to canonical Rials.
+ * Rial -> Rial (×1); Toman / Hemat -> Rial (×10).
+ */
+function toInternalRial(displayPrice: number, unit: CurrencyUnit): number {
+  return unit === 'rial' ? displayPrice : displayPrice * 10;
 }
 
 /**
@@ -2127,6 +2152,73 @@ function convertPrice(priceRial: number, unit: CurrencyUnit): number {
 function convertBillionRial(valueBillionRial: number, unit: CurrencyUnit): number {
   if (unit === 'hemat') return valueBillionRial / 10_000;
   return unit === 'toman' ? valueBillionRial / 10 : valueBillionRial;
+}
+
+/**
+ * Symmetric inverse of convertBillionRial: convert user-entered statement value back to canonical Billion Rials.
+ * Rial -> Billion Rial (×1); Toman -> Billion Rial (×10); Hemat -> Billion Rial (×10,000).
+ */
+function toInternalBillionRial(displayValue: number, unit: CurrencyUnit): number {
+  if (unit === 'hemat') return displayValue * 10_000;
+  return unit === 'toman' ? displayValue * 10 : displayValue;
+}
+
+function statementDisplayDecimals(unit: CurrencyUnit, valueBillionRial?: number): number {
+  if (unit === 'hemat') {
+    if (valueBillionRial !== undefined) {
+      const absHemat = Math.abs(valueBillionRial / 10_000);
+      if (absHemat > 0 && absHemat < 0.01) return 4;
+      if (absHemat > 0 && absHemat < 1) return 3;
+    }
+    return 2;
+  }
+  return 0;
+}
+
+function formatStatementInputValue(valueBillionRial: number, unit: CurrencyUnit): string {
+  const disp = convertBillionRial(valueBillionRial, unit);
+  if (!Number.isFinite(disp)) return '';
+  if (unit === 'hemat') return String(Number(disp.toFixed(4)));
+  if (unit === 'toman') return String(Number(disp.toFixed(1)));
+  return String(Math.round(disp));
+}
+
+function formatPriceInputValue(priceRial: number, unit: CurrencyUnit): string {
+  const disp = convertPrice(priceRial, unit);
+  if (!Number.isFinite(disp)) return '';
+  return unit === 'rial' ? String(Math.round(disp)) : String(Number(disp.toFixed(1)));
+}
+
+function roundForChart(valueBillionRial: number, unit: CurrencyUnit): number {
+  const disp = convertBillionRial(valueBillionRial, unit);
+  if (!Number.isFinite(disp)) return 0;
+  return unit === 'hemat' ? Number(disp.toFixed(3)) : Math.round(disp);
+}
+
+function formatUnitCrossCheck(
+  valueBillionRial: number,
+  activeUnit: CurrencyUnit,
+  locale: DigitLocale = 'fa',
+): string {
+  if (!Number.isFinite(valueBillionRial)) return '—';
+  if (activeUnit === 'hemat') {
+    return `${formatNumber(valueBillionRial, { decimals: 0, locale })} میلیارد ریال · ${formatNumber(valueBillionRial / 10, { decimals: 0, locale })} میلیارد تومان`;
+  }
+  if (activeUnit === 'toman') {
+    return `${formatNumber(valueBillionRial, { decimals: 0, locale })} میلیارد ریال · ${formatNumber(valueBillionRial / 10_000, { decimals: 4, locale })} همت`;
+  }
+  return `${formatNumber(valueBillionRial / 10, { decimals: 0, locale })} میلیارد تومان · ${formatNumber(valueBillionRial / 10_000, { decimals: 4, locale })} همت`;
+}
+
+function formatPriceCrossCheck(
+  priceRial: number,
+  activeUnit: CurrencyUnit,
+  locale: DigitLocale = 'fa',
+): string {
+  if (!Number.isFinite(priceRial)) return '—';
+  return activeUnit === 'rial'
+    ? `${formatNumber(priceRial / 10, { decimals: 1, locale })} تومان`
+    : `${formatNumber(priceRial, { decimals: 0, locale })} ریال`;
 }
 
 function formatPrice(
@@ -4913,9 +5005,162 @@ function pickSafeHeaders(headers: Headers): Record<string, string> {
   return out;
 }
 
+// ============ Permanent Client Cache (IndexedDB + Memory Mirror + In-Flight Dedupe) ============
+type OtCacheScope = 'tsetmc' | 'codal' | 'indices' | 'market' | 'macro';
+const OT_CACHE_DB_NAME = 'boursnegar_permanent_cache_v1';
+const OT_CACHE_STORE = 'responses';
+const otMemCache = new Map<string, { scope: OtCacheScope; body: string; status: number; contentType: string; bytes: number; savedAt: number }>();
+const otInflightGet = new Map<string, Promise<{ body: string; status: number; contentType: string; headers: Array<[string, string]> }>>();
+let otIdbPromise: Promise<IDBDatabase | null> | null = null;
+
+function otOpenCacheDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (otIdbPromise) return otIdbPromise;
+  otIdbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(OT_CACHE_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(OT_CACHE_STORE)) {
+          const store = db.createObjectStore(OT_CACHE_STORE, { keyPath: 'key' });
+          store.createIndex('scope', 'scope', { unique: false });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return otIdbPromise;
+}
+
+function otInferCacheScope(url: string): OtCacheScope | null {
+  if (url.includes('/api/cache/') || url.includes('/api/market/probe') || url.includes('/api/market/status') || url.includes('/api/market/stream')) {
+    return null;
+  }
+  if (url.includes('/api/codal/')) return 'codal';
+  if (url.includes('/api/tsetmc/indices') || url.includes('/api/market/benchmark')) return 'indices';
+  if (url.includes('/api/market/board')) return 'market';
+  if (url.includes('/api/macro/') || url.includes('/api/market/akhza')) return 'macro';
+  if (url.includes('/api/market/') || url.includes('/api/tsetmc/')) return 'tsetmc';
+  return null;
+}
+
+async function otIdbGet(key: string): Promise<{ scope: OtCacheScope; body: string; status: number; contentType: string; bytes: number; savedAt: number } | null> {
+  const mem = otMemCache.get(key);
+  if (mem) return mem;
+  const db = await otOpenCacheDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(OT_CACHE_STORE, 'readonly');
+      const req = tx.objectStore(OT_CACHE_STORE).get(key);
+      req.onsuccess = () => {
+        const val = req.result as { key: string; scope: OtCacheScope; body: string; status: number; contentType: string; bytes: number; savedAt: number } | undefined;
+        if (val && typeof val.body === 'string') {
+          otMemCache.set(key, val);
+          resolve(val);
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function otIdbSet(key: string, entry: { scope: OtCacheScope; body: string; status: number; contentType: string; bytes: number; savedAt: number }): Promise<void> {
+  otMemCache.set(key, entry);
+  if (otMemCache.size > 320) {
+    const first = otMemCache.keys().next().value;
+    if (first) otMemCache.delete(first);
+  }
+  const db = await otOpenCacheDb();
+  if (!db) return;
+  try {
+    const tx = db.transaction(OT_CACHE_STORE, 'readwrite');
+    tx.objectStore(OT_CACHE_STORE).put({ key, ...entry });
+  } catch {
+    /* ignore quota errors */
+  }
+}
+
+async function otGetClientCacheStats(): Promise<Record<string, { count: number; bytes: number }>> {
+  const out: Record<string, { count: number; bytes: number }> = {
+    tsetmc: { count: 0, bytes: 0 },
+    codal: { count: 0, bytes: 0 },
+    indices: { count: 0, bytes: 0 },
+    market: { count: 0, bytes: 0 },
+    macro: { count: 0, bytes: 0 },
+  };
+  const db = await otOpenCacheDb();
+  if (!db) {
+    for (const v of otMemCache.values()) {
+      const slot = out[v.scope];
+      if (slot) { slot.count += 1; slot.bytes += v.bytes; }
+    }
+    return out;
+  }
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(OT_CACHE_STORE, 'readonly');
+      const req = tx.objectStore(OT_CACHE_STORE).getAll();
+      req.onsuccess = () => {
+        const rows = Array.isArray(req.result) ? req.result as Array<{ scope?: string; bytes?: number }> : [];
+        for (const r of rows) {
+          const slot = r.scope ? out[r.scope] : undefined;
+          if (slot) { slot.count += 1; slot.bytes += Number(r.bytes ?? 0); }
+        }
+        resolve(out);
+      };
+      req.onerror = () => resolve(out);
+    } catch {
+      resolve(out);
+    }
+  });
+}
+
+async function otClearClientCacheScope(scope: OtCacheScope | 'all'): Promise<void> {
+  if (scope === 'all') {
+    otMemCache.clear();
+  } else {
+    for (const [k, v] of otMemCache.entries()) {
+      if (v.scope === scope) otMemCache.delete(k);
+    }
+  }
+  const db = await otOpenCacheDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(OT_CACHE_STORE, 'readwrite');
+      const store = tx.objectStore(OT_CACHE_STORE);
+      if (scope === 'all') {
+        store.clear();
+      } else {
+        const idx = store.index('scope');
+        const req = idx.openCursor(IDBKeyRange.only(scope));
+        req.onsuccess = () => {
+          const cur = req.result;
+          if (cur) {
+            cur.delete();
+            cur.continue();
+          }
+        };
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 /**
- * Wraps fetch() and records URL, method, HTTP status, latency, safe headers,
- * and truncated request/response body previews to the live Debug Console.
+ * Wraps fetch() with permanent IndexedDB caching + in-flight GET deduplication,
+ * bypassing cache automatically whenever force=1 or resetCache is requested.
  */
 async function trackedFetch(
   input: string,
@@ -4925,8 +5170,98 @@ async function trackedFetch(
   const started = performance.now();
   const method = (init?.method ?? 'GET').toUpperCase();
   const requestBodyPreview = safeFormatBodyPreview(init?.body);
+  const scope = typeof window !== 'undefined' && method === 'GET' ? otInferCacheScope(input) : null;
+  const bypassCache = /[?&](force|refresh|nocache)=1(?:&|$)/i.test(input);
+  const cacheKey = scope ? `${method}:${input}` : null;
+
+  if (cacheKey && scope && !bypassCache) {
+    const cached = await otIdbGet(cacheKey);
+    if (cached) {
+      return new Response(cached.body, {
+        status: cached.status,
+        headers: {
+          'Content-Type': cached.contentType || 'application/json; charset=utf-8',
+          'X-OpenTick-Cache': 'HIT-IDB',
+        },
+      });
+    }
+    const existing = otInflightGet.get(cacheKey);
+    if (existing) {
+      const shared = await existing;
+      return new Response(shared.body, {
+        status: shared.status,
+        headers: {
+          'Content-Type': shared.contentType || 'application/json; charset=utf-8',
+          'X-OpenTick-Cache': 'DEDUPE',
+        },
+      });
+    }
+  }
+
   try {
+    if (cacheKey && scope && !bypassCache) {
+      const task = (async () => {
+        const res = await fetch(input, init);
+        const body = await res.text();
+        const contentType = res.headers.get('content-type') || 'application/json; charset=utf-8';
+        const headers: Array<[string, string]> = [];
+        res.headers.forEach((v, k) => headers.push([k, v]));
+        if (res.ok && contentType.toLowerCase().includes('json') && body.length > 2) {
+          try {
+            const parsed = JSON.parse(body) as { ok?: boolean };
+            if (parsed && parsed.ok !== false) {
+              void otIdbSet(cacheKey, {
+                scope,
+                body,
+                status: res.status,
+                contentType,
+                bytes: body.length,
+                savedAt: Date.now(),
+              });
+            }
+          } catch {
+            /* skip caching invalid JSON */
+          }
+        }
+        return { body, status: res.status, contentType, headers };
+      })();
+      otInflightGet.set(cacheKey, task);
+      try {
+        const result = await task;
+        return new Response(result.body, {
+          status: result.status,
+          headers: {
+            'Content-Type': result.contentType,
+            'X-OpenTick-Cache': 'MISS',
+          },
+        });
+      } finally {
+        otInflightGet.delete(cacheKey);
+      }
+    }
+
     const res = await fetch(input, init);
+    if (scope && bypassCache && res.ok) {
+      const cType = (res.headers.get('content-type') ?? '').toLowerCase();
+      if (cType.includes('json')) {
+        const normKey = `${method}:${input.replace(/([?&])(force|refresh|nocache)=1(&|$)/i, '$1').replace(/[?&]$/, '')}`;
+        res.clone().text().then((body) => {
+          try {
+            const parsed = JSON.parse(body) as { ok?: boolean };
+            if (parsed && parsed.ok !== false) {
+              void otIdbSet(normKey, {
+                scope,
+                body,
+                status: res.status,
+                contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
+                bytes: body.length,
+                savedAt: Date.now(),
+              });
+            }
+          } catch { /* ignore */ }
+        }).catch(() => undefined);
+      }
+    }
     const latencyMs = Math.round(performance.now() - started);
     const responseHeaders = pickSafeHeaders(res.headers);
 
@@ -7634,7 +7969,7 @@ function parseFaNumber(raw: unknown): number | null {
     .replace(/[−–]/g, '-')
     .replace(/[\u200c\u200e\u200f]/g, '')
     .trim();
-  if (s === 'صفر') return 0;
+  if (s === 'صفر' || s === '•' || s === '·' || s === '▪' || s === '.') return 0;
   if (!s || s === '-' || s === '--' || s === '—' || s === 'ندارد' || s === 'N/A' || s === 'n/a') {
     return null;
   }
@@ -7756,6 +8091,8 @@ interface DetectedUnit {
  */
 function detectUnitForSheet(sheetMatrix: unknown[][]): DetectedUnit {
   const parseUnitPhrase = (norm: string): DetectedUnit | null => {
+    if (norm.includes('هزار میلیارد تومان') || /(?:^|[\s(:：\/\-])همت(?:$|[\s):：\/\-])/.test(norm)) return { factor: 10000, label: 'همت' };
+    if (norm.includes('هزار میلیارد ریال') || norm.includes('تریلیون ریال')) return { factor: 1000, label: 'هزار میلیارد ریال' };
     if (norm.includes('میلیارد ریال')) return { factor: 1, label: 'میلیارد ریال' };
     if (norm.includes('میلیون ریال')) return { factor: 0.001, label: 'میلیون ریال' };
     if (norm.includes('هزار ریال')) return { factor: 0.000001, label: 'هزار ریال' };
@@ -7763,7 +8100,7 @@ function detectUnitForSheet(sheetMatrix: unknown[][]): DetectedUnit {
     if (norm.includes('میلیون تومان')) return { factor: 0.01, label: 'میلیون تومان' };
     if (norm.includes('هزار تومان')) return { factor: 0.00001, label: 'هزار تومان' };
     if (
-      /(?:واحد|مبالغ|ارقام|بر\s*حسب)\s*[:：]?\s*(?:به\s*)?ریال\b/.test(norm) ||
+      /(?:واحد|مبالغ|ارقام|بر\s*حسب)\s*[:：]?\s*(?:به\s*)?ریال(?:$|[\s):：\/\-])/.test(norm) ||
       /^\(\s*ریال\s*\)$/.test(norm) ||
       /^ریال$/.test(norm)
     ) {
@@ -7815,7 +8152,7 @@ function detectUnitForSheet(sheetMatrix: unknown[][]): DetectedUnit {
     for (const cell of row ?? []) {
       const norm = normalizeFaText(cell);
       if (!norm || norm.length > 36 || ignoredCell(norm)) continue;
-      if (/^\(?\s*(?:به\s*)?(?:میلیارد|میلیون|هزار)?\s*(?:ریال|تومان)\s*\)?$/.test(norm)) {
+      if (/^\(?\s*(?:به\s*)?(?:همت|(?:هزار\s*میلیارد|میلیارد|میلیون|هزار|تریلیون)?\s*(?:ریال|تومان))\s*\)?$/.test(norm)) {
         const hit = parseUnitPhrase(norm);
         if (hit) return { ...hit, isAssumed: false, confidence: 'high' };
       }
@@ -8152,6 +8489,15 @@ function extractYearColsFromRow(
       continue;
     }
 
+    // Reject forecast / budget / estimate columns (e.g. "برآورد دوره 12 ماهه منتهی به 1401/12/29")
+    const isForecastCol = /(?:^|[\s(])(برآورد|براورد|پیش\s*بینی|پیشبینی|بودجه|forecast|budget|estimate)/i.test(
+      `${headerSlice.join(' ')} ${current}`,
+    );
+    if (isForecastCol) {
+      rowRejected.push(`برآورد:${current.slice(0, 26)}`);
+      continue;
+    }
+
     const isInterim = isInterimPeriodText(`${headerSlice.join(' ')} ${current} ${below1}`);
     const isSemiAnnualCol = /6\s*ماهه|شش\s*ماهه|نیم\s*ساله/.test(combined);
     const isNineMonthCol = /9\s*ماهه|نه\s*ماهه/.test(combined);
@@ -8168,6 +8514,13 @@ function extractYearColsFromRow(
 
     const colMonth = fullDateMatch ? Number(fullDateMatch[2]) : 0;
     const colDay = fullDateMatch ? Number(fullDateMatch[3]) : 0;
+
+    // Reject opening-balance comparative columns (e.g. IFRS restated "1399/01/01" alongside "1399/12/30")
+    if (fullDateMatch && colMonth === 1 && colDay === 1) {
+      rowRejected.push(`ابتدای‌دوره:${current.slice(0, 26)}`);
+      continue;
+    }
+
     const isEndOfEsfand = colMonth === 12;
     // Standard Iranian non-Esfand fiscal year-ends (e.g. 03/31, 06/31, 07/30, 08/30, 09/30, 10/30, 11/30)
     const isNonEsfandFiscalEnd =
@@ -8205,7 +8558,19 @@ function extractYearColsFromRow(
 
     const existingIdx = candidateCols.findIndex((p) => p.year === year);
     if (existingIdx >= 0) {
-      if (isRestated && !candidateCols[existingIdx].isRestated) {
+      const prev = candidateCols[existingIdx];
+      const prevIsEsfand = Boolean(prev.fiscalPeriodEnd && /\/12\//.test(prev.fiscalPeriodEnd));
+      const curRank =
+        (isEndOfEsfand ? 100 : 0) +
+        (isFiscalYearEnd ? 40 : 0) +
+        (isAnnualExplicit ? 20 : 0) +
+        (isRestated ? 10 : 0);
+      const prevRank =
+        (prevIsEsfand ? 100 : 0) +
+        (prev.periodMonths === 12 ? 40 : 0) +
+        (prev.isAnnualExplicit ? 20 : 0) +
+        (prev.isRestated ? 10 : 0);
+      if (curRank > prevRank) {
         candidateCols[existingIdx] = {
           col: c,
           year,
@@ -8449,17 +8814,18 @@ const STATEMENT_RULES: StatementRule[] = [
     patterns: [
       'سایر درامدها و هزینه های عملیاتی',
       'سایر درامدهای عملیاتی',
+      'سایر درامدها',
     ],
-    exclude: ['غیرعملیاتی', 'جمع درامدهای عملیاتی', 'فروش', 'بهای تمام'],
+    exclude: ['غیرعملیاتی', 'جمع درامدهای عملیاتی', 'فروش', 'بهای تمام', 'سایر هزینه ها', 'سرمایه گذاری'],
   },
   {
     field: 'otherIncome',
     sheet: 'income',
     patterns: [
-      'سایر درامدها و هزینه های غیرعملیاتی',
       'جمع سایر درامدها و هزینه های غیرعملیاتی',
+      'سایر درامدها و هزینه های غیرعملیاتی درامد سرمایه گذاری ها',
+      'سایر درامدها و هزینه های غیرعملیاتی',
       'سایر درامدهای غیرعملیاتی',
-      'سایر درامدها',
     ],
     exclude: ['عملیاتی', 'عملیاتی و غیرعملیاتی', 'فروش', 'خالص', 'سایر هزینه ها'],
   },
@@ -8647,8 +9013,9 @@ const STATEMENT_RULES: StatementRule[] = [
       'تسهیلات دریافتی کوتاه مدت',
       'تسهیلات دریافتی جاری',
       'تسهیلات دریافتی',
+      'تسهیلات مالی',
     ],
-    exclude: ['بلندمدت', 'غیرجاری', 'پرداخت', 'دریافت نقدی', 'تغییر', 'سود'],
+    exclude: ['بلندمدت', 'غیرجاری', 'پرداخت', 'دریافت نقدی', 'تغییر', 'سود', 'جمع تسهیلات', 'اصل تسهیلات'],
   },
   {
     field: 'currentLiabilities',
@@ -8755,6 +9122,8 @@ const STATEMENT_RULES: StatementRule[] = [
     sheet: 'cashflow',
     patterns: [
       'پرداخت نقدی بابت تحصیل دارایی های ثابت مشهود',
+      'پرداخت های نقدی برای خرید دارایی های ثابت مشهود',
+      'پرداخت نقدی برای خرید دارایی های ثابت مشهود',
       'تحصیل دارایی های ثابت مشهود',
       'خرید دارایی های ثابت مشهود',
       'پرداخت بابت خرید دارایی ثابت',
@@ -8777,15 +9146,35 @@ const STATEMENT_RULES: StatementRule[] = [
   {
     field: 'dividendPaid',
     sheet: 'cashflow',
-    patterns: ['سود سهام پرداختی', 'سود سهام پرداخت شده', 'پرداخت سود سهام', 'سود نقدی پرداختی'],
-    exclude: ['دریافتی', 'دریافت شده', 'بابت سرمایه گذاری', 'تعدیلات'],
+    patterns: [
+      'پرداخت های نقدی بابت سود سهام به مالکان شرکت اصلی',
+      'پرداخت نقدی بابت سود سهام به مالکان شرکت اصلی',
+      'پرداخت های نقدی بابت سود سهام',
+      'پرداخت نقدی بابت سود سهام',
+      'پرداخت نقدی سود سهام',
+      'سود سهام پرداختی',
+      'سود سهام پرداخت شده',
+      'پرداخت سود سهام',
+      'سود نقدی پرداختی',
+    ],
+    exclude: ['دریافتی', 'دریافت شده', 'بابت سرمایه گذاری', 'تعدیلات', 'فاقد حق کنترل', 'غیرکنترلی'],
     absValue: true,
   },
   {
     field: 'cashDividendPaid',
     sheet: 'cashflow',
-    patterns: ['سود سهام پرداختی', 'سود سهام پرداخت شده', 'پرداخت سود سهام', 'سود نقدی پرداختی'],
-    exclude: ['دریافتی', 'دریافت شده', 'بابت سرمایه گذاری', 'تعدیلات'],
+    patterns: [
+      'پرداخت های نقدی بابت سود سهام به مالکان شرکت اصلی',
+      'پرداخت نقدی بابت سود سهام به مالکان شرکت اصلی',
+      'پرداخت های نقدی بابت سود سهام',
+      'پرداخت نقدی بابت سود سهام',
+      'پرداخت نقدی سود سهام',
+      'سود سهام پرداختی',
+      'سود سهام پرداخت شده',
+      'پرداخت سود سهام',
+      'سود نقدی پرداختی',
+    ],
+    exclude: ['دریافتی', 'دریافت شده', 'بابت سرمایه گذاری', 'تعدیلات', 'فاقد حق کنترل', 'غیرکنترلی'],
     absValue: true,
   },
   {
@@ -9428,10 +9817,11 @@ function parseCodalWorkbookBuffer(
   // If HTML contains embedded `var datasource = {...}`, prefer the structured JSON parser!
   if (htmlText && /var\s+datasource\s*=/.test(htmlText)) {
     const dsRes = parseCodalHtmlDatasource(htmlText, sourceLabel, options);
-    if (dsRes.financials.length > 0) {
+    const dsMonthly = extractMonthlySalesFromCodalHtml(htmlText);
+    if (dsRes.financials.length > 0 || dsMonthly.length > 0) {
       return {
         financials: dsRes.financials,
-        monthlySales: [],
+        monthlySales: dsMonthly,
         navHoldings: [],
         detectedSheets: dsRes.diagnostics.sheets.map((s) => s.sheetName),
         unitNote: dsRes.financials[0]?.unitNote
@@ -10032,6 +10422,8 @@ function parseCodalWorkbookBuffer(
                 const rawCell = row[yc.col];
                 const rawNum = parseFaNumber(rawCell);
                 if (rawNum === null) continue;
+                const pTaxKey = `${yc.year}:tax`;
+                if (fieldScopeMap.get(pTaxKey) === 'main' && sheetScope === 'consolidated') continue;
                 anyValueInRow = true;
                 const existing = byYear.get(yc.year) ?? emptyYear(yc.year);
                 const taxKey = `${yc.year}:${sheetName}:${activeCategory}`;
@@ -10042,8 +10434,8 @@ function parseCodalWorkbookBuffer(
                 } else {
                   existing.tax += subVal;
                 }
-                matchPriority.set(`${yc.year}:tax`, 0);
-                fieldScopeMap.set(`${yc.year}:tax`, sheetScope);
+                matchPriority.set(pTaxKey, 0);
+                fieldScopeMap.set(pTaxKey, sheetScope);
                 existing.hasPrimaryIncome = true;
                 existing.periodMonths = yc.periodMonths ?? (existing.periodMonths === 6 ? 6 : 12);
                 existing.unitNote = unit.label;
@@ -10158,6 +10550,16 @@ function parseCodalWorkbookBuffer(
 
     sheetDiagnostics.push(diag);
   }
+
+  // Extract supplementary depreciation (overhead + admin/selling) and declared dividend when missing
+  applySupplementaryCodalTables(
+    sheetsMatrices.map((s) => ({ name: s.sheetName, rows: s.matrix })),
+    byYear,
+    primaryUnitSummary ? detectUnitForSheet([[primaryUnitSummary]]) : detectUnitForSheet([[]]),
+    issuerProfile,
+    sourceLabel,
+    mappings,
+  );
 
   const financials = Array.from(byYear.values())
     .sort((a, b) => a.year.localeCompare(b.year))
@@ -10610,44 +11012,47 @@ function parseCodalHtmlDatasource(
                 lKey.includes(stripFaSpaces('تعدیل سنواتی مالیات')) ||
                 lKey.includes(stripFaSpaces('سنوات قبل')) ||
                 lKey.includes(stripFaSpaces('دوره جاری'));
-              if (isTaxSubRow && hasAnyNumOnRow) {
-                for (const yc of accepted) {
-                  const rawCell = row[yc.col];
-                  const num = parseFaNumber(rawCell);
-                  if (num === null) continue;
-                  const existing = byYear.get(yc.year) ?? emptyYear(yc.year);
-                  const taxKey = `${yc.year}:${tableTitle}`;
-                  const subVal = num * unit.factor;
-                  if (!taxSubStartedKeys.has(taxKey)) {
-                    existing.tax = subVal;
-                    taxSubStartedKeys.add(taxKey);
-                  } else {
-                    existing.tax += subVal;
+                if (isTaxSubRow && hasAnyNumOnRow) {
+                  for (const yc of accepted) {
+                    const rawCell = row[yc.col];
+                    const num = parseFaNumber(rawCell);
+                    if (num === null) continue;
+                    const existing = byYear.get(yc.year) ?? emptyYear(yc.year);
+                    if (existing.statementScope === 'main' && tableScope === 'consolidated' && matchPriority.has(`${yc.year}:tax`)) {
+                      continue;
+                    }
+                    const taxKey = `${yc.year}:${tableTitle}`;
+                    const subVal = num * unit.factor;
+                    if (!taxSubStartedKeys.has(taxKey)) {
+                      existing.tax = subVal;
+                      taxSubStartedKeys.add(taxKey);
+                    } else {
+                      existing.tax += subVal;
+                    }
+                    matchPriority.set(`${yc.year}:tax`, 0);
+                    existing.hasPrimaryIncome = true;
+                    existing.periodMonths = yc.periodMonths ?? (existing.periodMonths === 6 ? 6 : 12);
+                    existing.unitNote = unit.label;
+                    existing.issuerProfile = issuerProfile;
+                    if (sourceLabel) existing.sourceLabel = sourceLabel;
+                    byYear.set(yc.year, existing);
+                    emptyDiag.mappings.push({
+                      year: yc.year,
+                      field: 'tax',
+                      sheetName: diag.sheetName,
+                      sheetCategory: category,
+                      matchedLabel: `مالیات - ${rawLabel}`.slice(0, 72),
+                      rawCell: String(rawCell ?? '').slice(0, 28),
+                      unitLabel: unit.label,
+                      unitFactor: unit.factor,
+                      valueBillionRial: Number(existing.tax.toFixed(3)),
+                      priorityTier: 0,
+                      status: 'matched',
+                    });
+                    diag.rowsMatched++;
                   }
-                  matchPriority.set(`${yc.year}:tax`, 0);
-                  existing.hasPrimaryIncome = true;
-                  existing.periodMonths = yc.periodMonths ?? (existing.periodMonths === 6 ? 6 : 12);
-                  existing.unitNote = unit.label;
-                  existing.issuerProfile = issuerProfile;
-                  if (sourceLabel) existing.sourceLabel = sourceLabel;
-                  byYear.set(yc.year, existing);
-                  emptyDiag.mappings.push({
-                    year: yc.year,
-                    field: 'tax',
-                    sheetName: diag.sheetName,
-                    sheetCategory: category,
-                    matchedLabel: `مالیات - ${rawLabel}`.slice(0, 72),
-                    rawCell: String(rawCell ?? '').slice(0, 28),
-                    unitLabel: unit.label,
-                    unitFactor: unit.factor,
-                    valueBillionRial: Number(existing.tax.toFixed(3)),
-                    priorityTier: 0,
-                    status: 'matched',
-                  });
-                  diag.rowsMatched++;
+                  continue;
                 }
-                continue;
-              }
               if (hasAnyNumOnRow) inTaxSection = false;
             }
           }
@@ -10720,6 +11125,42 @@ function parseCodalHtmlDatasource(
     }
   }
 
+  const allDsTables: Array<{ name: string; rows: unknown[][] }> = [];
+  for (const sheet of sheets) {
+    const tables = Array.isArray(sheet.tables) ? (sheet.tables as Array<Record<string, unknown>>) : [];
+    for (const table of tables) {
+      const cells = Array.isArray(table.cells) ? (table.cells as Array<Record<string, unknown>>) : [];
+      if (!cells.length) continue;
+      const byRow = new Map<number, Map<number, string>>();
+      let maxCol = 0;
+      for (const cell of cells) {
+        const r = Number(cell.rowSequence ?? -1);
+        const c = Number(cell.columnSequence ?? -1);
+        if (r < 0 || c < 0) continue;
+        maxCol = Math.max(maxCol, c);
+        if (!byRow.has(r)) byRow.set(r, new Map());
+        byRow.get(r)!.set(c, String(cell.value ?? ''));
+      }
+      const rows = Array.from(byRow.keys())
+        .sort((a, b) => a - b)
+        .map((rk) => {
+          const cols = byRow.get(rk)!;
+          const arr = new Array<string>(maxCol + 1).fill('');
+          for (const [ck, v] of cols.entries()) arr[ck] = v;
+          return arr;
+        });
+      allDsTables.push({ name: String(table.title_Fa ?? sheet.title_Fa ?? 'HTML Table'), rows });
+    }
+  }
+  applySupplementaryCodalTables(
+    allDsTables,
+    byYear,
+    detectUnitForSheet([[]]),
+    issuerProfile,
+    sourceLabel,
+    emptyDiag.mappings,
+  );
+
   const financials = mergeFinancialYears([Array.from(byYear.values())]);
   const accountingSummary: Record<string, CodalAccountingCheck[]> = {};
   for (const row of financials) {
@@ -10736,6 +11177,336 @@ function parseCodalHtmlDatasource(
     financials,
     diagnostics: emptyDiag,
   };
+}
+
+/**
+ * Shared HTML `var datasource` monthly sales extractor (used in both browser uploads and server routes).
+ */
+function extractMonthlySalesFromCodalHtml(html: string): MonthlySalePoint[] {
+  const jsonStr = extractCodalDatasourceJson(html);
+  if (!jsonStr) return [];
+  let ds: Record<string, unknown>;
+  try {
+    ds = JSON.parse(jsonStr) as Record<string, unknown>;
+  } catch {
+    return [];
+  }
+  const sheets = Array.isArray(ds.sheets) ? (ds.sheets as Array<Record<string, unknown>>) : [];
+  const byMonth = new Map<string, { prevValue: number; curValue: number; prevYear?: string; curYear?: string }>();
+  for (const s of sheets) {
+    const sheetTitle = normalizeFaText(String(s.title_Fa ?? s.name ?? ''));
+    const tables = Array.isArray(s.tables) ? (s.tables as Array<Record<string, unknown>>) : [];
+    for (const tb of tables) {
+      const tbTitle = normalizeFaText(String(tb.title_Fa ?? ''));
+      const cells = Array.isArray(tb.cells) ? (tb.cells as Array<Record<string, unknown>>) : [];
+      if (cells.length === 0) continue;
+      const grid = new Map<number, Map<number, string>>();
+      let maxCol = 0;
+      for (const c of cells) {
+        const r = Number(c.rowSequence ?? -1);
+        const col = Number(c.columnSequence ?? -1);
+        if (r < 0 || col < 0) continue;
+        if (!grid.has(r)) grid.set(r, new Map());
+        grid.get(r)!.set(col, String(c.value ?? '').trim());
+        if (col > maxCol) maxCol = col;
+      }
+      const rows = Array.from(grid.entries()).sort((a, b) => a[0] - b[0]);
+      if (rows.length < 2) continue;
+      const unitInfo = detectUnitForSheet([
+        [sheetTitle],
+        [tbTitle],
+        ...rows.slice(0, 4).map(([, m]) => Array.from(m.values())),
+      ]);
+      const headerCorpus = rows
+        .slice(0, 5)
+        .flatMap(([, m]) => Array.from(m.values()))
+        .map((v) => normalizeFaText(v))
+        .filter((v) => !/(برآورد|براورد|پیش\s*بینی|بودجه|01\/01)/.test(v))
+        .join(' ');
+      const years = Array.from(new Set((headerCorpus.match(/139\d|14[0-2]\d/g) ?? []))).sort();
+      const prevYear = years.length >= 2 ? years[years.length - 2] : undefined;
+      const curYear = years.length >= 1 ? years[years.length - 1] : undefined;
+
+      let descCol = 0;
+      let bestHits = 0;
+      for (let col = 0; col <= Math.min(4, maxCol); col++) {
+        let hits = 0;
+        for (const [, rowMap] of rows) {
+          const label = normalizeFaText(rowMap.get(col) ?? '');
+          if (label && JALALI_MONTHS.some((m) => label.includes(normalizeFaText(m)))) hits++;
+        }
+        if (hits > bestHits) {
+          bestHits = hits;
+          descCol = col;
+        }
+      }
+
+      const salesCols: number[] = [];
+      for (let hr = 0; hr < Math.min(6, rows.length); hr++) {
+        const rowMap = rows[hr][1];
+        for (const [col, raw] of rowMap.entries()) {
+          if (col <= descCol) continue;
+          const norm = normalizeFaText(raw);
+          if (!norm) continue;
+          const isExcluded = ['تولید', 'مقدار', 'تعداد', 'حجم', 'نرخ', 'درصد', 'تغییر', 'انحراف', 'تجمعی', 'از ابتدای سال', 'انباشته', 'اصلاحات', 'تعدیل', 'برآورد'].some((ex) =>
+            norm.includes(normalizeFaText(ex)),
+          );
+          const isVal = ['مبلغ فروش', 'درامد فروش', 'جمع فروش', 'فروش ریالی'].some((kw) =>
+            norm.includes(normalizeFaText(kw)),
+          );
+          if (isVal && !isExcluded && !salesCols.includes(col)) salesCols.push(col);
+        }
+      }
+      salesCols.sort((a, b) => a - b);
+
+      const observedOrder: string[] = [];
+      for (const [, rowMap] of rows) {
+        const label = normalizeFaText(rowMap.get(descCol) ?? '');
+        if (!label || label.includes('جمع') || label.includes('اصلاحات')) continue;
+        const matchedMonth = JALALI_MONTHS.find((m) => label.includes(normalizeFaText(m)));
+        if (!matchedMonth) continue;
+        if (salesCols.length === 0) continue;
+        const nums: number[] = [];
+        for (const c of salesCols) {
+          const n = parseFaNumber(rowMap.get(c));
+          if (n !== null && n >= 0) nums.push(n);
+        }
+        if (nums.length > 0) {
+          if (!byMonth.has(matchedMonth)) observedOrder.push(matchedMonth);
+          byMonth.set(matchedMonth, {
+            prevValue: nums.length >= 2 ? nums[0] * unitInfo.factor : 0,
+            curValue: (nums.length >= 2 ? nums[1] : nums[0]) * unitInfo.factor,
+            prevYear,
+            curYear,
+          });
+        }
+      }
+      if (observedOrder.length >= 2 && observedOrder[0] !== 'فروردین') {
+        return observedOrder.filter((m) => byMonth.has(m)).map((month) => ({ month, ...byMonth.get(month)! }));
+      }
+    }
+  }
+  return JALALI_MONTHS.filter((m) => byMonth.has(m)).map((month) => {
+    const entry = byMonth.get(month)!;
+    return { month, ...entry };
+  });
+}
+
+/**
+ * Extracts verified document-level currency unit across multi-page Codal PDFs/workbooks
+ * when primary statement pages omit the unit banner at the top of the table.
+ */
+function detectDocumentDefaultUnit(tables: Array<{ rows: unknown[][] }>): DetectedUnit | null {
+  const counts = new Map<string, { unit: DetectedUnit; count: number }>();
+  const bump = (u: DetectedUnit) => {
+    const prev = counts.get(u.label);
+    if (prev) prev.count++;
+    else counts.set(u.label, { unit: u, count: 1 });
+  };
+  for (const t of tables) {
+    for (const row of t.rows) {
+      const joined = normalizeFaText((Array.isArray(row) ? row : []).join(' '));
+      if (!joined || joined.length > 180) continue;
+      if (/(?:کلیه|تمامی)\s*مبالغ|(?:مبالغ|ارقام)\s*(?:درج\s*شده\s*)?(?:به|بر\s*حسب)|واحد\s*[:：]/.test(joined)) {
+        const cleaned = joined.replace(/(?:به\s*جز|بجز|به\s*استثنا[یئ]|غیر\s*از)\s+[\s\S]*$/, '');
+        if (cleaned.includes('میلیارد ریال')) bump({ factor: 1, label: 'میلیارد ریال', isAssumed: false, confidence: 'high' });
+        else if (cleaned.includes('میلیون ریال')) bump({ factor: 0.001, label: 'میلیون ریال', isAssumed: false, confidence: 'high' });
+        else if (cleaned.includes('هزار ریال')) bump({ factor: 0.000001, label: 'هزار ریال', isAssumed: false, confidence: 'high' });
+        else if (cleaned.includes('میلیارد تومان')) bump({ factor: 10, label: 'میلیارد تومان', isAssumed: false, confidence: 'high' });
+        else if (cleaned.includes('میلیون تومان')) bump({ factor: 0.01, label: 'میلیون تومان', isAssumed: false, confidence: 'high' });
+        else if (/(?:به|واحد\s*[:：])\s*ریال\b/.test(cleaned)) bump({ factor: 0.000000001, label: 'ریال', isAssumed: false, confidence: 'high' });
+      }
+    }
+  }
+  let best: { unit: DetectedUnit; count: number } | null = null;
+  for (const entry of counts.values()) {
+    if (!best || entry.count > best.count) best = entry;
+  }
+  return best ? best.unit : null;
+}
+
+/**
+ * Extracts supplementary real Codal disclosures ONLY when missing from primary statements:
+ * 1) Total depreciation (`هزینه استهلاک` summed across overhead + G&A/selling non-forecast columns)
+ * 2) Approved prior-year dividend (`برنامه شرکت در خصوص تقسیم سود`, matched strictly by netIncome identity)
+ */
+function applySupplementaryCodalTables(
+  tables: Array<{ name: string; rows: unknown[][] }>,
+  byYear: Map<string, FinancialYearData>,
+  defaultUnit: DetectedUnit,
+  issuerProfile: CodalIssuerProfile,
+  sourceLabel: string | undefined,
+  mappings: CodalMappingAuditEntry[],
+): void {
+  if (byYear.size === 0) return;
+
+  for (const tbl of tables) {
+    const matrix = tbl.rows;
+    if (!matrix.length) continue;
+    const localUnit = detectUnitForSheet(matrix);
+    const unit = localUnit.isAssumed ? defaultUnit : localUnit;
+
+    // 1) Overhead + G&A/Selling table depreciation (standard direct-method Codal N-10 disclosure)
+    for (let r = 0; r < matrix.length; r++) {
+      const row = matrix[r] ?? [];
+      const label = normalizeFaText(row[0] ?? '');
+      const lKey = stripFaSpaces(label);
+      if (!lKey.includes(stripFaSpaces('هزینه استهلاک')) || lKey.includes(stripFaSpaces('انباشته'))) continue;
+      // Only treat rows with numeric cells in multiple columns
+      const numVals = row.slice(1).map(parseFaNumber);
+      if (!numVals.some((n) => n !== null && n > 0)) continue;
+
+      // Scan up to 8 rows above for the column year headers (excluding forecast columns!)
+      const depByYear = new Map<string, number>();
+      let sawActualYearCol = false;
+      const colCount = row.length;
+      const scanTop = Math.max(0, r - 8);
+      for (let c = 1; c < colCount; c++) {
+        const val = parseFaNumber(row[c]);
+        if (val === null) continue;
+        const headerParts: string[] = [];
+        for (let rr = scanTop; rr < r; rr++) {
+          const hr = matrix[rr] ?? [];
+          if (!hr.length) continue;
+          let hrIdx = -1;
+          if (hr.length === colCount) {
+            hrIdx = c;
+          } else if (hr.length < colCount && hr.length >= colCount - 2) {
+            const firstCell = normalizeFaText(hr[0] ?? '');
+            const looksLikeLabelCol = /^(شرح|عنوان|نام\s*(?:کالا|شرح)?)$/.test(firstCell.trim());
+            hrIdx = looksLikeLabelCol ? -1 : c - (colCount - hr.length);
+          }
+          if (hrIdx >= 0 && hrIdx < hr.length) {
+            const cellTxt = String(hr[hrIdx] ?? '').trim();
+            if (cellTxt) headerParts.push(cellTxt);
+          }
+        }
+        const headerText = normalizeFaText(headerParts.join(' '));
+        if (/(برآورد|براورد|پیش\s*بینی|بودجه|01\/01)/.test(headerText)) continue;
+        const dateMatch = headerText.match(/(13[89]\d|14[0-2]\d)\/(1[0-2]|0?[1-9])\/(3[01]|[12]\d|0?[1-9])/);
+        if (!dateMatch) continue;
+        if (Number(dateMatch[2]) === 1 && Number(dateMatch[3]) === 1) continue;
+        const yr = dateMatch[1];
+        if (!byYear.has(yr)) continue;
+        sawActualYearCol = true;
+        depByYear.set(yr, (depByYear.get(yr) ?? 0) + Math.abs(val) * unit.factor);
+      }
+
+      if (sawActualYearCol) {
+        // Check unit banner just above this table if present
+        let tableUnit = unit;
+        for (let ur = Math.max(0, r - 12); ur < r; ur++) {
+          const uTxt = normalizeFaText((matrix[ur] ?? []).join(' '));
+          if (/(?:کلیه|تمامی)?\s*مبالغ|واحد\s*[:：]/.test(uTxt)) {
+            if (uTxt.includes('میلیارد ریال')) tableUnit = { factor: 1, label: 'میلیارد ریال', isAssumed: false, confidence: 'high' };
+            else if (uTxt.includes('میلیون ریال')) tableUnit = { factor: 0.001, label: 'میلیون ریال', isAssumed: false, confidence: 'high' };
+            else if (uTxt.includes('هزار ریال')) tableUnit = { factor: 0.000001, label: 'هزار ریال', isAssumed: false, confidence: 'high' };
+          }
+        }
+        const unitRatio = unit.factor > 0 ? tableUnit.factor / unit.factor : 1;
+        for (const [yr, sumDep] of depByYear.entries()) {
+          const existing = byYear.get(yr);
+          if (!existing || existing.depreciation > 0) continue;
+          const depScaled = sumDep * unitRatio;
+          if (depScaled <= 0) continue;
+          // Sanity check: annual D&A shouldn't exceed revenue * 0.8 (protects against mismatched units)
+          if (existing.revenue > 0 && depScaled > existing.revenue * 0.8) continue;
+          existing.depreciation = depScaled;
+          if (existing.ebit !== 0) existing.ebitda = existing.ebit + depScaled;
+          existing.issuerProfile = existing.issuerProfile ?? issuerProfile;
+          if (sourceLabel && !existing.sourceLabel) existing.sourceLabel = sourceLabel;
+          byYear.set(yr, existing);
+          mappings.push({
+            year: yr,
+            field: 'depreciation',
+            sheetName: tbl.name,
+            sheetCategory: 'income',
+            matchedLabel: `استهلاک (سربار + اداری/فروش) - ${label}`.slice(0, 72),
+            rawCell: String(depScaled.toFixed(3)),
+            unitLabel: tableUnit.label,
+            unitFactor: tableUnit.factor,
+            valueBillionRial: Number(depScaled.toFixed(3)),
+            priorityTier: 2,
+            status: 'matched',
+          });
+        }
+      }
+    }
+
+    // 2) Approved prior-year dividend (`برنامه شرکت در خصوص تقسیم سود`)
+    for (let r = 0; r < matrix.length - 1; r++) {
+      const rowA = (matrix[r] ?? []).map((c) => normalizeFaText(c));
+      if (rowA.length < 2) continue;
+      // Merge wrapped 2-row Codal PDF headers when row r+1 has the same column count and is non-numeric
+      const rowB = (matrix[r + 1] ?? []).map((c) => normalizeFaText(c));
+      const rowBIsTextContinuation =
+        rowB.length === rowA.length &&
+        rowB.some((txt) => txt.length > 0 && parseFaNumber(txt) === null);
+      const headerRow = rowBIsTextContinuation
+        ? rowA.map((txt, idx) => `${txt} ${rowB[idx] ?? ''}`.trim())
+        : rowA;
+
+      const approvedCol = headerRow.findIndex(
+        (h) => stripFaSpaces(h).includes(stripFaSpaces('سود سهام مصوب')) && stripFaSpaces(h).includes(stripFaSpaces('گذشته')),
+      );
+      const prevNiCol = headerRow.findIndex(
+        (h) => stripFaSpaces(h).includes(stripFaSpaces('سود خالص سال')) && stripFaSpaces(h).includes(stripFaSpaces('گذشته')),
+      );
+      if (approvedCol < 0 || prevNiCol < 0) continue;
+
+      const dataStart = rowBIsTextContinuation ? r + 2 : r + 1;
+      let dataRow: unknown[] | null = null;
+      let approvedRaw: number | null = null;
+      let prevNiRaw: number | null = null;
+      for (let dr = dataStart; dr < Math.min(matrix.length, dataStart + 3); dr++) {
+        const cand = matrix[dr] ?? [];
+        const aVal = parseFaNumber(cand[approvedCol]);
+        const pVal = parseFaNumber(cand[prevNiCol]);
+        if (aVal !== null && aVal > 0 && pVal !== null && pVal > 0) {
+          dataRow = cand;
+          approvedRaw = aVal;
+          prevNiRaw = pVal;
+          break;
+        }
+      }
+      if (!dataRow || approvedRaw === null || prevNiRaw === null) continue;
+
+      let tableUnit = unit;
+      for (let ur = Math.max(0, r - 4); ur < r; ur++) {
+        const uTxt = normalizeFaText((matrix[ur] ?? []).join(' '));
+        if (/(?:کلیه|تمامی)?\s*مبالغ|واحد\s*[:：]/.test(uTxt)) {
+          if (uTxt.includes('میلیارد ریال')) tableUnit = { factor: 1, label: 'میلیارد ریال', isAssumed: false, confidence: 'high' };
+          else if (uTxt.includes('میلیون ریال')) tableUnit = { factor: 0.001, label: 'میلیون ریال', isAssumed: false, confidence: 'high' };
+          else if (uTxt.includes('هزار ریال')) tableUnit = { factor: 0.000001, label: 'هزار ریال', isAssumed: false, confidence: 'high' };
+        }
+      }
+      const prevNiScaled = prevNiRaw * tableUnit.factor;
+      const approvedScaled = approvedRaw * tableUnit.factor;
+      for (const [yr, existing] of byYear.entries()) {
+        if ((existing.declaredDividend ?? 0) > 0) continue;
+        if (existing.netIncome <= 0) continue;
+        const diffPct = Math.abs(existing.netIncome - prevNiScaled) / Math.max(Math.abs(existing.netIncome), 1);
+        if (diffPct <= 0.01) {
+          existing.declaredDividend = approvedScaled;
+          byYear.set(yr, existing);
+          mappings.push({
+            year: yr,
+            field: 'declaredDividend',
+            sheetName: tbl.name,
+            sheetCategory: 'income',
+            matchedLabel: 'سود سهام مصوب مجمع سال مالی گذشته',
+            rawCell: String(dataRow[approvedCol] ?? '').slice(0, 28),
+            unitLabel: tableUnit.label,
+            unitFactor: tableUnit.factor,
+            valueBillionRial: Number(approvedScaled.toFixed(3)),
+            priorityTier: 2,
+            status: 'matched',
+          });
+          break;
+        }
+      }
+    }
+  }
 }
 
 // ============ Multi-Page Codal PDF Statement Parser (Clean X-Y Geometry) ============
@@ -10841,10 +11612,11 @@ function parseCodalPdfPagesToFinancials(
   const byYear = new Map<string, FinancialYearData>();
   const matchPriority = new Map<string, number>();
   const mainFields = new Set<string>();
+  const docDefaultUnit = detectDocumentDefaultUnit(pages.map((p) => ({ rows: p.rows })));
 
   // Remember latest active statement context so continuation pages without repeated headers stay parsed
   let lastCategory: CodalSheetCategory | null = null;
-  let lastUnit: DetectedUnit | null = null;
+  let lastUnit: DetectedUnit | null = docDefaultUnit;
   let lastAccepted: ReturnType<typeof detectAnnualColumns>['accepted'] = [];
   let lastScope: 'main' | 'consolidated' = 'main';
   let lastDescCol = 0;
@@ -10874,7 +11646,9 @@ function parseCodalPdfPagesToFinancials(
     const hasExplicitUnit = /میلیارد\s*ریال|میلیون\s*ریال|هزار\s*ریال|واحد\s*[:：]?\s*ریال|به\s*ریال/.test(
       normalizeFaText(topLines),
     );
-    const unit: DetectedUnit = hasExplicitUnit ? detectedUnit : (lastUnit ?? detectedUnit);
+    const unit: DetectedUnit = hasExplicitUnit
+      ? detectedUnit
+      : (lastUnit ?? docDefaultUnit ?? detectedUnit);
     const descCol = findDescriptionCol(matrix, 0);
     const { headerRowIdx, accepted: pageAccepted, rejectedInterim } = detectAnnualColumns(
       matrix,
@@ -10972,8 +11746,10 @@ function parseCodalPdfPagesToFinancials(
                 const rawCell = row[yc.col];
                 const num = parseFaNumber(rawCell);
                 if (num === null) continue;
+                const pTaxKey = `${yc.year}:tax`;
+                if (mainFields.has(pTaxKey) && tableScope === 'consolidated') continue;
                 const existing = byYear.get(yc.year) ?? emptyYear(yc.year);
-                const taxKey = `${yc.year}:pdf:${page.pageNumber}`;
+                const taxKey = `${yc.year}:pdf:${page.pageNumber}:${tableScope}`;
                 const subVal = num * unit.factor;
                 if (!taxSubStartedKeys.has(taxKey)) {
                   existing.tax = subVal;
@@ -10981,7 +11757,8 @@ function parseCodalPdfPagesToFinancials(
                 } else {
                   existing.tax += subVal;
                 }
-                matchPriority.set(`${yc.year}:tax`, 0);
+                matchPriority.set(pTaxKey, 0);
+                if (tableScope === 'main') mainFields.add(pTaxKey);
                 existing.hasPrimaryIncome = true;
                 existing.periodMonths = yc.periodMonths ?? (existing.periodMonths === 6 ? 6 : 12);
                 existing.unitNote = unit.label;
@@ -11077,6 +11854,16 @@ function parseCodalPdfPagesToFinancials(
     }
     emptyDiag.sheets.push(diag);
   }
+
+  // Extract supplementary depreciation (overhead + admin/selling) and declared dividend from raw PDF pages
+  applySupplementaryCodalTables(
+    pages.map((p) => ({ name: `PDF صفحه ${p.pageNumber}`, rows: p.rows })),
+    byYear,
+    docDefaultUnit ?? detectUnitForSheet([[]]),
+    issuerProfile,
+    sourceLabel,
+    emptyDiag.mappings,
+  );
 
   const financials = mergeFinancialYears([Array.from(byYear.values())]);
   const accountingSummary: Record<string, CodalAccountingCheck[]> = {};
@@ -11181,12 +11968,22 @@ function splitPdfStatementSegments(pages: ParsedPdfPageInput[]) {
     let seg: Seg | null = null;
     for (const row of page.rows) {
       const t = normalizeFaText(row.join(' '));
-      const isTitle = t.startsWith('اطلاعات این فرم') || (row.length === 1 && t.length < 60 && /^(صورت (سود|وضعیت|تغییرات|جریان)|ترازنامه)/.test(t));
+      const isStopSection =
+        t.startsWith('اطلاعات این فرم') ||
+        (row.length === 1 &&
+          t.length < 80 &&
+          /^(درآمدهای عملیاتی و بهای تمام شده|درامدهای عملیاتی و بهای تمام شده|روند فروش و بهای تمام شده|هزینه های سربار و هزینه های عمومی|برنامه شرکت در خصوص تقسیم سود|وضعیت شرکت های سرمایه پذیر|منابع تامین مالی)/.test(
+            t,
+          ));
+      const isTitle =
+        isStopSection ||
+        (row.length === 1 && t.length < 60 && /^(صورت (سود|وضعیت|تغییرات|جریان)|ترازنامه)/.test(t));
       if (isTitle) {
         found = true;
-        const cat: CodalSheetCategory | null = /جامع|تغییرات|اطلاعات/.test(t)
-          ? null
-          : /جریان/.test(t) ? 'cashflow' : /وضعیت|ترازنامه/.test(t) ? 'balance' : 'income';
+        const cat: CodalSheetCategory | null =
+          isStopSection || /جامع|تغییرات|اطلاعات/.test(t)
+            ? null
+            : /جریان/.test(t) ? 'cashflow' : /وضعیت|ترازنامه/.test(t) ? 'balance' : 'income';
         cur = cat ? { cat, scope: /تلفیقی/.test(t) ? 'consolidated' : 'main' } : null;
         seg = null;
       }
@@ -11197,9 +11994,9 @@ function splitPdfStatementSegments(pages: ParsedPdfPageInput[]) {
       }
       // سرستون دوخطی: تاریخ‌ها را به عنوان ناتمام «... منتهی به» در سطر قبل بچسبان
       const prev = seg.rows[seg.rows.length - 1];
-      if (prev && row.every((c) => /^\s*[\d۰-۹٠-٩]{4}\/[\d۰-۹٠-٩]{2}\/[\d۰-۹٠-٩]{2}\s*$/.test(c))) {
+      if (prev && row.every((c) => /^\s*[\d۰-۹٠-٩]{4}[\/\-][\d۰-۹٠-٩]{2}[\/\-][\d۰-۹٠-٩]{2}\s*$/.test(c))) {
         let k = 0;
-        const merged = prev.map((c) => (/به\s*$/.test(c) && k < row.length ? `${c} ${row[k++]}` : c));
+        const merged = prev.map((c) => (/به\s*$/.test(normalizeFaText(c)) && k < row.length ? `${c} ${row[k++]}` : c));
         if (k === row.length) { seg.rows[seg.rows.length - 1] = merged; continue; }
       }
       seg.rows.push(row);
@@ -11210,7 +12007,9 @@ function splitPdfStatementSegments(pages: ParsedPdfPageInput[]) {
 
 // Server-side multi-page PDF reader using pdfjs-dist legacy build (stubbed out in browser bundle)
 async function extractPdfTableRows(buffer: Buffer | ArrayBuffer): Promise<ParsedPdfPageInput[]> {
-  const bytes = buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  const bytes = buffer instanceof ArrayBuffer
+    ? new Uint8Array(buffer).slice()
+    : new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength).slice();
   const pdfjsMod = (await import('pdfjs-dist/legacy/build/pdf.mjs')) as unknown as {
     OPS: Record<string, number>;
     getDocument: (params: {
@@ -14054,6 +14853,2209 @@ function computeQuantRiskReport(input: QuantComputationInput): QuantRiskReport {
   };
 }
 
+// ============================================================================
+// === FE_ENGINE_START — Institutional Fundamental Equity Research Engine ===
+// Pure Strict TypeScript | Zero Extra Runtime | Zero Fabricated Data
+// ============================================================================
+
+// ------------ FE-1: Core Numerical Kernel & Statistical Distributions ------------
+const feFinite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const feDiv = (num: number | null | undefined, den: number | null | undefined, allowNegDen = false): number | null => {
+  if (!feFinite(num) || !feFinite(den) || den === 0) return null;
+  if (!allowNegDen && den < 0) return null;
+  const r = num / den;
+  return Number.isFinite(r) ? r : null;
+};
+const feClamp = (x: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, x));
+const feSum = (xs: number[]): number => { let s = 0; for (let i = 0; i < xs.length; i++) s += xs[i]; return s; };
+const feMean = (xs: number[]): number | null => (xs.length > 0 ? feSum(xs) / xs.length : null);
+const feVariance = (xs: number[], sample = true): number | null => {
+  const n = xs.length;
+  if (n < (sample ? 2 : 1)) return null;
+  const m = feMean(xs)!;
+  let ss = 0;
+  for (let i = 0; i < n; i++) { const d = xs[i] - m; ss += d * d; }
+  return ss / (sample ? n - 1 : n);
+};
+const feStd = (xs: number[], sample = true): number | null => {
+  const v = feVariance(xs, sample);
+  return v !== null && v >= 0 ? Math.sqrt(v) : null;
+};
+const feMedian = (xs: number[]): number | null => {
+  const f = xs.filter(feFinite).sort((a, b) => a - b);
+  if (f.length === 0) return null;
+  const mid = f.length >> 1;
+  return f.length % 2 === 1 ? f[mid] : (f[mid - 1] + f[mid]) / 2;
+};
+const feMad = (xs: number[]): number | null => {
+  const med = feMedian(xs);
+  if (med === null) return null;
+  return feMedian(xs.filter(feFinite).map((x) => Math.abs(x - med)));
+};
+const feRobustZ = (x: number, xs: number[]): number | null => {
+  const med = feMedian(xs);
+  const mad = feMad(xs);
+  if (!feFinite(x) || med === null || mad === null || mad === 0) return null;
+  return (x - med) / (1.4826 * mad);
+};
+const fePercentile = (xs: number[], p: number): number | null => {
+  const f = xs.filter(feFinite).sort((a, b) => a - b);
+  if (f.length === 0) return null;
+  const idx = feClamp(p, 0, 1) * (f.length - 1);
+  const lo = Math.floor(idx), hi = Math.ceil(idx);
+  return lo === hi ? f[lo] : f[lo] + (f[hi] - f[lo]) * (idx - lo);
+};
+const feWinsorize = (xs: number[], loPct = 0.025, hiPct = 0.975): number[] => {
+  const lo = fePercentile(xs, loPct);
+  const hi = fePercentile(xs, hiPct);
+  if (lo === null || hi === null) return [...xs];
+  return xs.map((x) => (feFinite(x) ? feClamp(x, lo, hi) : x));
+};
+const feCorr = (xs: number[], ys: number[]): number | null => {
+  const n = Math.min(xs.length, ys.length);
+  if (n < 3) return null;
+  let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, c = 0;
+  for (let i = 0; i < n; i++) {
+    if (!feFinite(xs[i]) || !feFinite(ys[i])) continue;
+    sx += xs[i]; sy += ys[i]; c++;
+  }
+  if (c < 3) return null;
+  const mx = sx / c, my = sy / c;
+  for (let i = 0; i < n; i++) {
+    if (!feFinite(xs[i]) || !feFinite(ys[i])) continue;
+    const dx = xs[i] - mx, dy = ys[i] - my;
+    sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
+  }
+  const den = Math.sqrt(sxx * syy);
+  return den > 0 ? sxy / den : null;
+};
+
+/** Deterministic Mulberry32 PRNG for reproducible Monte Carlo, LHS, and Bootstrap runs. */
+function feSeededRng(seed = 13991404): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function feNormPdf(x: number): number {
+  return Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
+}
+/** Abramowitz & Stegun 26.2.17 standard normal CDF (max error < 7.5e-8). */
+function feNormCdf(x: number): number {
+  if (!Number.isFinite(x)) return x > 0 ? 1 : 0;
+  const t = 1 / (1 + 0.2316419 * Math.abs(x));
+  const d = 0.3989422804014327 * Math.exp((-x * x) / 2);
+  const p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return x >= 0 ? 1 - p : p;
+}
+/** Acklam rational approximation for inverse standard normal CDF. */
+function feNormInv(p: number): number {
+  const pp = feClamp(p, 1e-12, 1 - 1e-12);
+  const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239];
+  const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572];
+  const c = [-0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783];
+  const d = [0.007784695709041462, 0.3224671290700398, 2.445134137142996, 3.754408661907416];
+  const plow = 0.02425, phigh = 1 - plow;
+  if (pp < plow) {
+    const q = Math.sqrt(-2 * Math.log(pp));
+    return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  }
+  if (pp <= phigh) {
+    const q = pp - 0.5, r = q * q;
+    return ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q) / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+  }
+  const q = Math.sqrt(-2 * Math.log(1 - pp));
+  return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+}
+function feLogGamma(z: number): number {
+  const cof = [76.18009172947146, -86.50532032941677, 24.01409824083091, -1.231739572450155, 0.001208650973866179, -5.395239384953e-6];
+  let x = z, y = z, tmp = x + 5.5;
+  tmp -= (x + 0.5) * Math.log(tmp);
+  let ser = 1.000000000190015;
+  for (let j = 0; j < 6; j++) ser += cof[j] / ++y;
+  return -tmp + Math.log((2.5066282746310005 * ser) / x);
+}
+function feBetaCf(x: number, a: number, b: number): number {
+  const qab = a + b, qap = a + 1, qam = a - 1;
+  let c = 1, d = 1 - (qab * x) / qap;
+  if (Math.abs(d) < 1e-30) d = 1e-30;
+  d = 1 / d;
+  let h = d;
+  for (let m = 1; m <= 120; m++) {
+    const m2 = 2 * m;
+    let aa = (m * (b - m) * x) / ((qam + m2) * (a + m2));
+    d = 1 + aa * d; if (Math.abs(d) < 1e-30) d = 1e-30;
+    c = 1 + aa / c; if (Math.abs(c) < 1e-30) c = 1e-30;
+    d = 1 / d; h *= d * c;
+    aa = (-(a + m) * (qab + m) * x) / ((a + m2) * (qap + m2));
+    d = 1 + aa * d; if (Math.abs(d) < 1e-30) d = 1e-30;
+    c = 1 + aa / c; if (Math.abs(c) < 1e-30) c = 1e-30;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < 1e-10) break;
+  }
+  return h;
+}
+function feRegIncBeta(x: number, a: number, b: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const bt = Math.exp(feLogGamma(a + b) - feLogGamma(a) - feLogGamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+  return x < (a + 1) / (a + b + 2) ? (bt * feBetaCf(x, a, b)) / a : 1 - (bt * feBetaCf(1 - x, b, a)) / b;
+}
+function feRegIncGammaP(a: number, x: number): number {
+  if (x <= 0) return 0;
+  if (x < a + 1) {
+    let ap = a, sum = 1 / a, del = sum;
+    for (let n = 1; n <= 120; n++) {
+      ap += 1; del *= x / ap; sum += del;
+      if (Math.abs(del) < Math.abs(sum) * 1e-10) break;
+    }
+    return feClamp(sum * Math.exp(-x + a * Math.log(x) - feLogGamma(a)), 0, 1);
+  }
+  let b = x + 1 - a, c = 1e30, d = 1 / b, h = d;
+  for (let i = 1; i <= 120; i++) {
+    const an = -i * (i - a);
+    b += 2;
+    d = an * d + b; if (Math.abs(d) < 1e-30) d = 1e-30;
+    c = b + an / c; if (Math.abs(c) < 1e-30) c = 1e-30;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < 1e-10) break;
+  }
+  return feClamp(1 - Math.exp(-x + a * Math.log(x) - feLogGamma(a)) * h, 0, 1);
+}
+const feStudentTPValue = (t: number, df: number): number => {
+  if (!Number.isFinite(t) || !Number.isFinite(df) || df <= 0) return 1;
+  return feClamp(feRegIncBeta(df / (df + t * t), df / 2, 0.5), 0, 1);
+};
+const feFCdfUpper = (f: number, d1: number, d2: number): number => {
+  if (!Number.isFinite(f) || f <= 0 || d1 <= 0 || d2 <= 0) return 1;
+  return feClamp(feRegIncBeta(d2 / (d2 + d1 * f), d2 / 2, d1 / 2), 0, 1);
+};
+const feChi2Upper = (stat: number, df: number): number => {
+  if (!Number.isFinite(stat) || stat <= 0 || df <= 0) return 1;
+  return feClamp(1 - feRegIncGammaP(df / 2, stat / 2), 0, 1);
+};
+
+// Pure TS Matrix Linear Algebra
+type FeMat = number[][];
+const feMatT = (A: FeMat): FeMat => {
+  const m = A.length, n = A[0]?.length ?? 0;
+  const R: FeMat = Array.from({ length: n }, () => new Array<number>(m));
+  for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) R[j][i] = A[i][j];
+  return R;
+};
+const feMatMul = (A: FeMat, B: FeMat): FeMat => {
+  const m = A.length, k = A[0]?.length ?? 0, n = B[0]?.length ?? 0;
+  const R: FeMat = Array.from({ length: m }, () => new Array<number>(n).fill(0));
+  for (let i = 0; i < m; i++) for (let p = 0; p < k; p++) {
+    const aip = A[i][p];
+    if (aip === 0) continue;
+    for (let j = 0; j < n; j++) R[i][j] += aip * B[p][j];
+  }
+  return R;
+};
+const feMatVec = (A: FeMat, v: number[]): number[] => A.map((row) => row.reduce((s, a, j) => s + a * v[j], 0));
+function feMatInv(A: FeMat): FeMat | null {
+  const n = A.length;
+  if (n === 0 || A[0].length !== n) return null;
+  const M: FeMat = A.map((r, i) => [...r, ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))]);
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    for (let r = col + 1; r < n; r++) if (Math.abs(M[r][col]) > Math.abs(M[pivot][col])) pivot = r;
+    if (Math.abs(M[pivot][col]) < 1e-12) return null;
+    if (pivot !== col) { const tmp = M[col]; M[col] = M[pivot]; M[pivot] = tmp; }
+    const pv = M[col][col];
+    for (let j = 0; j < 2 * n; j++) M[col][j] /= pv;
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const f = M[r][col];
+      if (f === 0) continue;
+      for (let j = 0; j < 2 * n; j++) M[r][j] -= f * M[col][j];
+    }
+  }
+  return M.map((r) => r.slice(n));
+}
+function feCovMatrix(seriesList: number[][], sample = true): FeMat {
+  const k = seriesList.length;
+  const cov: FeMat = Array.from({ length: k }, () => new Array<number>(k).fill(0));
+  const means = seriesList.map((s) => feMean(s) ?? 0);
+  const n = seriesList[0]?.length ?? 0;
+  const denom = Math.max(1, n - (sample ? 1 : 0));
+  for (let i = 0; i < k; i++) {
+    for (let j = i; j < k; j++) {
+      let s = 0;
+      for (let t = 0; t < n; t++) s += (seriesList[i][t] - means[i]) * (seriesList[j][t] - means[j]);
+      const v = s / denom;
+      cov[i][j] = v; cov[j][i] = v;
+    }
+  }
+  return cov;
+}
+
+// ------------ FE-2: Canonical Accounting, Period Algebra, TTM, Restatements & Reconciliation ------------
+type FeStatus = 'OK' | 'DEGRADED' | 'MISSING_INPUT' | 'UNRELIABLE' | 'METHODOLOGY_LIMITED';
+type FeUnit = 'rial' | 'thousand_rial' | 'million_rial' | 'billion_rial' | 'toman' | 'hemat' | 'shares_m' | 'rial_per_share';
+type FeBasis = 'standalone' | 'consolidated' | 'manual';
+
+interface FeTraceInput {
+  key: string;
+  label: string;
+  value: number | string | null;
+  unit?: string;
+  source?: string;
+  period?: string;
+}
+interface FeDiagnostic {
+  code: string;
+  severity: 'info' | 'warn' | 'error';
+  message: string;
+}
+interface FeMetricResult<T = number> {
+  id: string;
+  version: string;
+  category: 'profitability' | 'liquidity' | 'efficiency' | 'solvency' | 'growth' | 'cashflow' | 'quality' | 'distress' | 'valuation' | 'factor' | 'score';
+  labelFa: string;
+  labelEn: string;
+  value: T | null;
+  formatted: string;
+  unit: string;
+  status: FeStatus;
+  formulaDisplay: string;
+  inputs: FeTraceInput[];
+  warnings: FeDiagnostic[];
+  interpretation: string;
+  applicableIndustries?: FeIndustryId[];
+  excludedIndustries?: FeIndustryId[];
+  basis: FeBasis;
+  periodLabel: string;
+  publicationDate: string | null;
+  academicNote?: string;
+}
+interface FeCanonicalFact {
+  factId: string;
+  symbol: string;
+  canonicalKey: string;
+  value: number;
+  originalValue: number;
+  originalUnit: FeUnit;
+  basis: FeBasis;
+  auditStatus: 'audited' | 'unaudited' | 'unknown';
+  fiscalYearEnd: string;
+  periodMonths: number;
+  periodType: 'FY' | '9M' | 'H1' | 'Q1' | 'Q2' | 'Q3' | 'Q4' | 'TTM';
+  publicationDate: string | null;
+  isRestated: boolean;
+  restatementOfFactId: string | null;
+  sourceKind: 'codal_excel' | 'codal_html' | 'codal_pdf' | 'tsetmc' | 'manual' | 'derived';
+  sourceRef: string;
+}
+
+const FE_UNIT_TO_BILLION_RIAL: Record<Exclude<FeUnit, 'shares_m' | 'rial_per_share'>, number> = {
+  rial: 1e-9,
+  thousand_rial: 1e-6,
+  million_rial: 1e-3,
+  billion_rial: 1,
+  toman: 1e-8,
+  hemat: 10000,
+};
+function feConvertToBillionRial(val: number, unit: Exclude<FeUnit, 'shares_m' | 'rial_per_share'>): number {
+  return val * FE_UNIT_TO_BILLION_RIAL[unit];
+}
+function feFormatMetricVal(val: number | null, unit: string): string {
+  if (val === null || !Number.isFinite(val)) return 'N/A';
+  if (unit === '%') return `${val.toFixed(2)}%`;
+  if (unit === 'x') return `${val.toFixed(2)}×`;
+  if (unit === 'days') return `${val.toFixed(1)} روز`;
+  if (unit === 'B-IRR') return `${Math.round(val).toLocaleString('en-US')} B`;
+  if (unit === 'IRR') return `${Math.round(val).toLocaleString('en-US')} ریال`;
+  if (unit === 'score') return val.toFixed(2);
+  return val.toFixed(3);
+}
+function feMapBasis(row?: FinancialYearData | null): FeBasis {
+  if (!row) return 'manual';
+  if (row.statementScope === 'consolidated') return 'consolidated';
+  if (row.statementScope === 'main') return 'standalone';
+  return 'manual';
+}
+function feNormalizeFinancialYearToFacts(symbol: string, row: FinancialYearData, pubDate: string | null = null): FeCanonicalFact[] {
+  const basis = feMapBasis(row);
+  const pm = row.periodMonths ?? 12;
+  const periodType: FeCanonicalFact['periodType'] = pm === 12 ? 'FY' : pm === 9 ? '9M' : pm === 6 ? 'H1' : 'Q1';
+  const fye = row.fiscalPeriodEnd ?? `${row.year}/12/29`;
+  const srcKind: FeCanonicalFact['sourceKind'] =
+    row.sourceLabel?.startsWith('pdf') ? 'codal_pdf' :
+    row.sourceLabel?.startsWith('html') ? 'codal_html' :
+    row.sourceLabel?.startsWith('excel') ? 'codal_excel' : 'manual';
+  const keys: Array<keyof FinancialYearData> = [
+    'revenue', 'cogs', 'grossProfit', 'operatingExpenses', 'ebit', 'depreciation', 'ebitda',
+    'financialExpenses', 'otherIncome', 'ebt', 'tax', 'netIncome', 'dividendPaid',
+    'cash', 'receivables', 'inventory', 'currentAssets', 'fixedAssets', 'longTermInvestments',
+    'totalAssets', 'currentLiabilities', 'shortTermDebt', 'longTermDebt', 'totalDebt',
+    'totalLiabilities', 'equity', 'retainedEarnings', 'cfo', 'capex', 'deltaWorkingCapital', 'accountsPayable',
+  ];
+  const facts: FeCanonicalFact[] = [];
+  for (const k of keys) {
+    const v = row[k];
+    if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+    facts.push({
+      factId: `${symbol}|${basis}|${fye}|${pm}|${String(k)}|${row.isRestatedSource ? 'R' : 'O'}`,
+      symbol,
+      canonicalKey: String(k),
+      value: v,
+      originalValue: v,
+      originalUnit: 'billion_rial',
+      basis,
+      auditStatus: row.isAudited === true ? 'audited' : row.isAudited === false ? 'unaudited' : 'unknown',
+      fiscalYearEnd: fye,
+      periodMonths: pm,
+      periodType,
+      publicationDate: pubDate,
+      isRestated: Boolean(row.isRestatedSource),
+      restatementOfFactId: null,
+      sourceKind: srcKind,
+      sourceRef: row.sourceLabel ?? row.year,
+    });
+  }
+  return facts;
+}
+
+/** Strict Standalone Quarter Extractor: Q2 = H1 - Q1, Q3 = 9M - H1, Q4 = FY - 9M (zero mixing of basis). */
+function feDeriveStandaloneQuarter(
+  target: 'Q2' | 'Q3' | 'Q4',
+  cumulativeEnd: { periodMonths: number; basis: FeBasis; fiscalYear: string; values: Record<string, number> },
+  cumulativePrior: { periodMonths: number; basis: FeBasis; fiscalYear: string; values: Record<string, number> },
+): { ok: boolean; values: Record<string, number>; warnings: FeDiagnostic[] } {
+  const warnings: FeDiagnostic[] = [];
+  const expected: Record<'Q2' | 'Q3' | 'Q4', [number, number]> = { Q2: [6, 3], Q3: [9, 6], Q4: [12, 9] };
+  const [eM, pM] = expected[target];
+  if (cumulativeEnd.basis !== cumulativePrior.basis) {
+    return { ok: false, values: {}, warnings: [{ code: 'BASIS_MISMATCH', severity: 'error', message: 'تلفیقی و جداگانه نباید با هم کسر شوند.' }] };
+  }
+  if (cumulativeEnd.fiscalYear !== cumulativePrior.fiscalYear) {
+    return { ok: false, values: {}, warnings: [{ code: 'FY_MISMATCH', severity: 'error', message: 'دو دوره متعلق به یک سال مالی نیستند.' }] };
+  }
+  if (cumulativeEnd.periodMonths !== eM || cumulativePrior.periodMonths !== pM) {
+    return { ok: false, values: {}, warnings: [{ code: 'SPAN_MISMATCH', severity: 'error', message: `برای ${target} دوره‌های ${eM} و ${pM} ماهه لازم است.` }] };
+  }
+  const out: Record<string, number> = {};
+  for (const k of Object.keys(cumulativeEnd.values)) {
+    const a = cumulativeEnd.values[k], b = cumulativePrior.values[k];
+    if (feFinite(a) && feFinite(b)) out[k] = a - b;
+    else warnings.push({ code: 'MISSING_KEY', severity: 'warn', message: `قلم ${k} در یکی از دو دوره غایب است.` });
+  }
+  return { ok: true, values: out, warnings };
+}
+
+/** Strict TTM Calculator: TTM = FY_prev + YTD_curr - YTD_prev. */
+function feComputeTtm(
+  fyPrev: { periodMonths: number; basis: FeBasis; fiscalYear: string; values: Record<string, number> },
+  ytdCurr: { periodMonths: number; basis: FeBasis; fiscalYear: string; values: Record<string, number> },
+  ytdPrev: { periodMonths: number; basis: FeBasis; fiscalYear: string; values: Record<string, number> },
+): { ok: boolean; values: Record<string, number>; warnings: FeDiagnostic[] } {
+  if (fyPrev.basis !== ytdCurr.basis || fyPrev.basis !== ytdPrev.basis) {
+    return { ok: false, values: {}, warnings: [{ code: 'BASIS_MISMATCH', severity: 'error', message: 'اساس گزارشگری (تلفیقی/جداگانه) بین دوره‌های TTM یکسان نیست.' }] };
+  }
+  if (fyPrev.periodMonths !== 12) {
+    return { ok: false, values: {}, warnings: [{ code: 'FY_SPAN', severity: 'error', message: 'سال پایه TTM باید ۱۲ ماهه باشد.' }] };
+  }
+  if (ytdCurr.periodMonths !== ytdPrev.periodMonths || ![3, 6, 9].includes(ytdCurr.periodMonths)) {
+    return { ok: false, values: {}, warnings: [{ code: 'YTD_SPAN_MISMATCH', severity: 'error', message: 'دوره‌های میاندوره‌ای جاری و مشابه سال قبل باید هم‌طول (۳، ۶ یا ۹ ماهه) باشند.' }] };
+  }
+  const out: Record<string, number> = {};
+  const warnings: FeDiagnostic[] = [];
+  for (const k of Object.keys(fyPrev.values)) {
+    const f = fyPrev.values[k], c = ytdCurr.values[k], p = ytdPrev.values[k];
+    if (feFinite(f) && feFinite(c) && feFinite(p)) out[k] = f + c - p;
+    else warnings.push({ code: 'MISSING_TTM_FIELD', severity: 'warn', message: `قلم ${k} برای محاسبه TTM کامل نیست.` });
+  }
+  return { ok: true, values: out, warnings };
+}
+
+interface FeRestatementDelta {
+  key: string;
+  original: number;
+  restated: number;
+  absDiff: number;
+  pctDiff: number | null;
+  material: boolean;
+}
+function feDetectRestatementDeltas(original: Record<string, number>, restated: Record<string, number>, materialityPct = 1): FeRestatementDelta[] {
+  const keys = Array.from(new Set([...Object.keys(original), ...Object.keys(restated)]));
+  const deltas: FeRestatementDelta[] = [];
+  for (const key of keys) {
+    const o = original[key], r = restated[key];
+    if (!feFinite(o) || !feFinite(r)) continue;
+    const absDiff = r - o;
+    const pctDiff = o !== 0 ? (absDiff / Math.abs(o)) * 100 : null;
+    if (Math.abs(absDiff) > 1e-6) {
+      deltas.push({ key, original: o, restated: r, absDiff, pctDiff, material: pctDiff !== null ? Math.abs(pctDiff) >= materialityPct : Math.abs(absDiff) > 1 });
+    }
+  }
+  return deltas.sort((a, b) => Math.abs(b.absDiff) - Math.abs(a.absDiff));
+}
+
+interface FeReconciliationCheck {
+  id: string;
+  title: string;
+  equation: string;
+  expected: number | null;
+  actual: number | null;
+  absDiff: number | null;
+  pctDiff: number | null;
+  thresholdPct: number;
+  status: 'PASS' | 'FAIL' | 'SKIPPED';
+  note: string;
+}
+interface FeReconciliationReport {
+  periodLabel: string;
+  basis: FeBasis;
+  passed: number;
+  failed: number;
+  skipped: number;
+  allBasisConsistent: boolean;
+  checks: FeReconciliationCheck[];
+  diagnostics: FeDiagnostic[];
+}
+function feRunReconciliation(
+  curr: FinancialYearData | null,
+  prev?: FinancialYearData | null,
+  extras?: {
+    begCash?: number | null;
+    cfi?: number | null;
+    cff?: number | null;
+    fxEffectOnCash?: number | null;
+    begRetainedEarnings?: number | null;
+    reAdjustments?: number | null;
+    declaredDividend?: number | null;
+    reportedEps?: number | null;
+    sharesMillions?: number | null;
+  },
+): FeReconciliationReport {
+  if (!curr) {
+    return {
+      periodLabel: '—',
+      basis: 'manual',
+      passed: 0,
+      failed: 0,
+      skipped: 1,
+      allBasisConsistent: true,
+      checks: [],
+      diagnostics: [{ code: 'NO_STATEMENT', severity: 'warn', message: 'هیچ صورت مالی برای تطبیق وجود ندارد.' }],
+    };
+  }
+  const basis = feMapBasis(curr);
+  const diagnostics: FeDiagnostic[] = [];
+  const checks: FeReconciliationCheck[] = [];
+  const pushCheck = (id: string, title: string, equation: string, expected: number | null, actual: number | null, thresholdPct: number, note: string) => {
+    if (expected === null || actual === null || !Number.isFinite(expected) || !Number.isFinite(actual)) {
+      checks.push({ id, title, equation, expected: null, actual: null, absDiff: null, pctDiff: null, thresholdPct, status: 'SKIPPED', note: `${note} (ورودی غایب)` });
+      return;
+    }
+    const absDiff = actual - expected;
+    const base = Math.max(1, Math.abs(expected), Math.abs(actual));
+    const pctDiff = (Math.abs(absDiff) / base) * 100;
+    const ok = pctDiff <= thresholdPct;
+    checks.push({ id, title, equation, expected, actual, absDiff, pctDiff, thresholdPct, status: ok ? 'PASS' : 'FAIL', note });
+    if (!ok) diagnostics.push({ code: `RECON_${id}`, severity: 'error', message: `عدم تطبیق ${title}: اختلاف ${absDiff.toFixed(2)} (${pctDiff.toFixed(2)}%)` });
+  };
+
+  // 1. Fundamental Balance Sheet Identity
+  pushCheck('BS_ID', 'توازن ترازنامه', 'Assets = Liabilities + Equity', curr.totalLiabilities + curr.equity, curr.totalAssets, 0.5, 'بیشترین تلرانس گرد کردن ۰.۵٪');
+  // 2. Current + Non-Current Assets
+  pushCheck('BS_ASSETS', 'ساختار دارایی‌ها', 'Current + Non-Current Assets = Total Assets',
+    feFinite(curr.nonCurrentAssets) ? curr.currentAssets + curr.nonCurrentAssets : null, curr.totalAssets, 0.5, 'جمع دارایی جاری و غیرجاری');
+  // 3. Current + Non-Current Liabilities
+  pushCheck('BS_LIAB', 'ساختار بدهی‌ها', 'Current + Non-Current Liab = Total Liab',
+    feFinite(curr.nonCurrentLiabilities) ? curr.currentLiabilities + curr.nonCurrentLiabilities : null, curr.totalLiabilities, 0.5, 'جمع بدهی جاری و غیرجاری');
+  // 4. Gross Profit identity
+  pushCheck('IS_GP', 'سود ناخالص', 'Revenue − COGS = Gross Profit',
+    curr.revenue > 0 ? curr.revenue - curr.cogs : null, curr.grossProfit, 1.0, 'ممکن است تعدیلات جزئی یا سایر هزینه‌های عملیاتی وجود داشته باشد');
+  // 5. EBT − Tax = Net Income
+  pushCheck('IS_NI', 'سود خالص پس از مالیات', 'EBT − Tax = Net Income',
+    curr.ebt !== 0 || curr.tax !== 0 ? curr.ebt - curr.tax : null, curr.netIncome, 1.0, 'اختلاف می‌تواند ناشی از عملیات متوقف‌شده یا اقلام غیرکنترلی باشد');
+  // 6. Cash Flow Roll-Forward Bridge
+  const begCash = feFinite(extras?.begCash) ? extras!.begCash! : (prev && feFinite(prev.cash) ? prev.cash : null);
+  const cfi = feFinite(extras?.cfi) ? extras!.cfi! : null;
+  const cff = feFinite(extras?.cff) ? extras!.cff! : null;
+  const fx = feFinite(extras?.fxEffectOnCash) ? extras!.fxEffectOnCash! : 0;
+  pushCheck('CF_BRIDGE', 'تطبیق گردش وجه نقد', 'BegCash + CFO + CFI + CFF + FX = EndCash',
+    begCash !== null && cfi !== null && cff !== null ? begCash + curr.cfo + cfi + cff + fx : null, curr.cash, 0.5, 'نیازمند CFI و CFF واقعی صورت جریان نقد');
+  // 7. Retained Earnings Bridge
+  const begRe = feFinite(extras?.begRetainedEarnings) ? extras!.begRetainedEarnings! : (prev && feFinite(prev.retainedEarnings) ? prev.retainedEarnings! : null);
+  const endRe = feFinite(curr.retainedEarnings) ? curr.retainedEarnings! : null;
+  const div = feFinite(extras?.declaredDividend) ? extras!.declaredDividend! : (feFinite(curr.declaredDividend) ? curr.declaredDividend! : null);
+  const reAdj = feFinite(extras?.reAdjustments) ? extras!.reAdjustments! : 0;
+  pushCheck('RE_BRIDGE', 'تطبیق سود انباشته', 'BegRE + NI − DeclaredDiv + Adj = EndRE',
+    begRe !== null && div !== null ? begRe + curr.netIncome - div + reAdj : null, endRe, 1.5, 'تخصیص اندوخته قانونی و تعدیلات سنواتی در فیلد Adj لحاظ شود');
+  // 8. EPS Consistency
+  const sh = feFinite(extras?.sharesMillions) ? extras!.sharesMillions! : (feFinite(curr.sharesMillions) ? curr.sharesMillions! : null);
+  const repEps = feFinite(extras?.reportedEps) ? extras!.reportedEps! : null;
+  pushCheck('EPS_CHECK', 'سازگاری سود هر سهم (EPS)', '(NI × 1000) / Shares(M) = Reported EPS (IRR)',
+    sh && sh > 0 ? (curr.netIncome * 1000) / sh : null, repEps, 2.0, 'تبدیل میلیارد ریال به ریال روی میلیون سهم');
+  // 9. Basis Isolation Firewall
+  let allBasisConsistent = true;
+  if (prev && feMapBasis(prev) !== basis && basis !== 'manual' && feMapBasis(prev) !== 'manual') {
+    allBasisConsistent = false;
+    diagnostics.push({ code: 'BASIS_MIX', severity: 'error', message: `اختلاط مبنای گزارشگری: سال جاری (${basis}) با سال قبل (${feMapBasis(prev)}) یکسان نیست.` });
+  }
+  checks.push({
+    id: 'BASIS_FW', title: 'تفکیک تلفیقی و جداگانه', equation: 'basis(curr) = basis(prev)',
+    expected: null, actual: null, absDiff: null, pctDiff: null, thresholdPct: 0,
+    status: !prev ? 'SKIPPED' : allBasisConsistent ? 'PASS' : 'FAIL',
+    note: !prev ? 'فقط یک دوره بارگذاری شده' : allBasisConsistent ? 'مبنای هر دو دوره یکسان است' : 'اختلاط تلفیقی و جداگانه مسدود/هشدار داده شد',
+  });
+
+  if (curr.totalAssets <= 0) {
+    diagnostics.push({ code: 'NONPOS_ASSETS', severity: 'error', message: 'جمع دارایی‌ها صفر یا منفی است.' });
+  }
+  if (curr.equity <= 0) {
+    diagnostics.push({ code: 'NEG_EQUITY', severity: 'warn', message: 'حقوق مالکانه منفی یا صفر است؛ نسبت‌های مبتنی بر حقوق مالکانه (ROE/P-B/D-E) ممکن است گمراه‌کننده باشند.' });
+  }
+  if (curr.isBalanced === false) {
+    diagnostics.push({ code: 'UNBALANCED_SRC', severity: 'error', message: `فایل مبدا دارای اختلاف ترازنامه ${curr.balanceDiffPct ?? 0}% است.` });
+  }
+
+  return {
+    periodLabel: curr.year,
+    basis,
+    passed: checks.filter((c) => c.status === 'PASS').length,
+    failed: checks.filter((c) => c.status === 'FAIL').length,
+    skipped: checks.filter((c) => c.status === 'SKIPPED').length,
+    allBasisConsistent,
+    checks,
+    diagnostics,
+  };
+}
+
+// ------------ FE-6 Types (Industry Profile IDs referenced by FE-3) ------------
+type FeIndustryId = 'banking' | 'insurance' | 'petrochemical' | 'mining' | 'automotive' | 'pharma' | 'cement' | 'holding' | 'power';
+
+// ------------ FE-3: 106-Metric Registry Engine (6 Categories, Full Traceability) ------------
+function feBuildMetric(args: {
+  id: string;
+  category: FeMetricResult['category'];
+  labelFa: string;
+  labelEn: string;
+  value: number | null;
+  unit: string;
+  formulaDisplay: string;
+  inputs: FeTraceInput[];
+  interpretation: string;
+  basis: FeBasis;
+  periodLabel: string;
+  pubDate?: string | null;
+  statusOverride?: FeStatus;
+  warn?: FeDiagnostic[];
+  excludedIndustries?: FeIndustryId[];
+  academicNote?: string;
+}): FeMetricResult<number> {
+  const warnings = args.warn ? [...args.warn] : [];
+  let status: FeStatus = args.statusOverride ?? (args.value === null || !Number.isFinite(args.value) ? 'MISSING_INPUT' : 'OK');
+  if (args.value !== null && !Number.isFinite(args.value)) status = 'UNRELIABLE';
+  const cleanVal = args.value !== null && Number.isFinite(args.value) ? args.value : null;
+  return {
+    id: args.id,
+    version: '1.0.0',
+    category: args.category,
+    labelFa: args.labelFa,
+    labelEn: args.labelEn,
+    value: cleanVal,
+    formatted: feFormatMetricVal(cleanVal, args.unit),
+    unit: args.unit,
+    status,
+    formulaDisplay: args.formulaDisplay,
+    inputs: args.inputs,
+    warnings,
+    interpretation: args.interpretation,
+    excludedIndustries: args.excludedIndustries,
+    basis: args.basis,
+    periodLabel: args.periodLabel,
+    publicationDate: args.pubDate ?? null,
+    academicNote: args.academicNote,
+  };
+}
+
+function feComputeCagrPct(endVal: number | null | undefined, startVal: number | null | undefined, years: number): number | null {
+  if (!feFinite(endVal) || !feFinite(startVal) || years <= 0 || startVal <= 0 || endVal <= 0) return null;
+  return (Math.pow(endVal / startVal, 1 / years) - 1) * 100;
+}
+function feComputeYoYPct(curr: number | null | undefined, prev: number | null | undefined): number | null {
+  if (!feFinite(curr) || !feFinite(prev) || prev === 0) return null;
+  return ((curr - prev) / Math.abs(prev)) * 100;
+}
+
+/** Computes all 106 institutional financial metrics across 6 categories with full TraceRecord metadata. */
+function feCompute106Metrics(
+  stock: StockProfile,
+  opts?: { waccPct?: number; pubDate?: string | null; industry?: FeIndustryId },
+): {
+  metrics: FeMetricResult<number>[];
+  summary: { total: number; ok: number; degraded: number; missing: number; unreliable: number; methodLimited: number };
+} {
+  const sorted = [...stock.financials].sort((a, b) => a.year.localeCompare(b.year));
+  const c = sorted.length > 0 ? sorted[sorted.length - 1] : null;
+  const p = sorted.length > 1 ? sorted[sorted.length - 2] : null;
+  const p2 = sorted.length > 2 ? sorted[sorted.length - 3] : null;
+  const p3 = sorted.length > 3 ? sorted[sorted.length - 4] : null;
+  const p5 = sorted.length > 5 ? sorted[sorted.length - 6] : (sorted.length > 4 ? sorted[sorted.length - 5] : null);
+  const p5Years = p5 ? Math.max(1, sorted.length - 1 - sorted.indexOf(p5)) : 5;
+  const basis = feMapBasis(c);
+  const pl = c?.year ?? '—';
+  const pub = opts?.pubDate ?? null;
+
+  if (!c) {
+    return { metrics: [], summary: { total: 0, ok: 0, degraded: 0, missing: 0, unreliable: 0, methodLimited: 0 } };
+  }
+
+  const avg = (currVal: number, prevVal?: number): number => (prevVal !== undefined && Number.isFinite(prevVal) ? (currVal + prevVal) / 2 : currVal);
+  const avgAssets = avg(c.totalAssets, p?.totalAssets);
+  const avgEquity = avg(c.equity, p?.equity);
+  const avgInv = avg(c.inventory, p?.inventory);
+  const avgRec = avg(c.receivables, p?.receivables);
+  const avgAp = c.accountsPayable !== undefined ? avg(c.accountsPayable, p?.accountsPayable) : null;
+  const effTaxRate = c.ebt > 0 && c.tax >= 0 ? feClamp(c.tax / c.ebt, 0, 0.5) : 0.225;
+  const nopat = c.ebit * (1 - effTaxRate);
+  const investedCap = Math.max(0, c.totalDebt + c.equity - c.cash);
+  const avgIC = p ? (investedCap + Math.max(0, p.totalDebt + p.equity - p.cash)) / 2 : investedCap;
+  const nwc = c.currentAssets - c.currentLiabilities;
+  const prevNwc = p ? p.currentAssets - p.currentLiabilities : null;
+  const netDebt = c.totalDebt - c.cash;
+  const fcf = c.cfo - c.capex;
+  const prevFcf = p ? p.cfo - p.capex : null;
+  const fcfe = fcf + (p ? c.totalDebt - p.totalDebt : 0);
+  const shares = stock.sharesOutstandingMillions > 0 ? stock.sharesOutstandingMillions : (c.sharesMillions && c.sharesMillions > 0 ? c.sharesMillions : 0);
+  const price = stock.closePrice > 0 ? stock.closePrice : stock.lastPrice;
+  const mktCap = shares > 0 && price > 0 ? (shares * price) / 1000 : null;
+  const epsC = shares > 0 ? (c.netIncome * 1000) / shares : null;
+  const epsP = p && shares > 0 ? (p.netIncome * 1000) / shares : null;
+  const divPaid = c.cashDividendPaid ?? c.dividendPaid;
+  const retention = c.netIncome > 0 && divPaid >= 0 ? feClamp(1 - divPaid / c.netIncome, 0, 1) : null;
+  const roa = feDiv(c.netIncome, avgAssets);
+  const roe = c.equity > 0 && avgEquity > 0 ? feDiv(c.netIncome, avgEquity) : null;
+  const roic = feDiv(nopat, avgIC);
+  const rnoaDen = (c.totalAssets - c.cash - Math.max(0, c.currentLiabilities - c.shortTermDebt));
+  const nonBank: FeIndustryId[] = ['banking', 'insurance'];
+  const i1 = (key: string, label: string, val: number | null | undefined, unit = 'B-IRR'): FeTraceInput => ({
+    key, label, value: feFinite(val) ? val : null, unit, source: c.sourceLabel ?? pl, period: pl,
+  });
+  const m: FeMetricResult<number>[] = [];
+  const add = (
+    id: string, category: FeMetricResult['category'], labelFa: string, labelEn: string,
+    value: number | null, unit: string, formulaDisplay: string, inputs: FeTraceInput[],
+    interpretation: string, extra?: { excludedIndustries?: FeIndustryId[]; statusOverride?: FeStatus; academicNote?: string; warn?: FeDiagnostic[] },
+  ) => m.push(feBuildMetric({ id, category, labelFa, labelEn, value, unit, formulaDisplay, inputs, interpretation, basis, periodLabel: pl, pubDate: pub, ...extra }));
+
+  const pct = (v: number | null) => (v !== null ? v * 100 : null);
+  const wacc = feFinite(opts?.waccPct) ? opts!.waccPct! : null;
+
+  // ── 1. PROFITABILITY (22 metrics) ──
+  add('PROF-01', 'profitability', 'حاشیه سود ناخالص', 'Gross Margin', pct(feDiv(c.grossProfit, c.revenue)), '%', 'GrossProfit / Revenue × 100', [i1('grossProfit', 'سود ناخالص', c.grossProfit), i1('revenue', 'درآمد عملیاتی', c.revenue)], 'سهم باقی‌مانده از فروش پس از کسر بهای تمام‌شده.', { excludedIndustries: nonBank });
+  add('PROF-02', 'profitability', 'حاشیه سود عملیاتی', 'Operating Margin (EBIT)', pct(feDiv(c.ebit, c.revenue)), '%', 'EBIT / Revenue × 100', [i1('ebit', 'سود عملیاتی', c.ebit), i1('revenue', 'درآمد', c.revenue)], 'قدرت سودآوری هسته عملیات پیش از تامین مالی و مالیات.');
+  add('PROF-03', 'profitability', 'حاشیه EBITDA', 'EBITDA Margin', pct(feDiv(c.ebitda, c.revenue)), '%', 'EBITDA / Revenue × 100', [i1('ebitda', 'EBITDA', c.ebitda), i1('revenue', 'درآمد', c.revenue)], 'بازدهی عملیاتی نقدشونده پیش از استهلاک.', { excludedIndustries: nonBank });
+  add('PROF-04', 'profitability', 'حاشیه سود قبل مالیات', 'EBT Margin', pct(feDiv(c.ebt, c.revenue)), '%', 'EBT / Revenue × 100', [i1('ebt', 'EBT', c.ebt), i1('revenue', 'درآمد', c.revenue)], 'حاشیه سود پس از هزینه مالی و سایر اقلام غیرعملیاتی.');
+  add('PROF-05', 'profitability', 'حاشیه سود خالص', 'Net Profit Margin', pct(feDiv(c.netIncome, c.revenue)), '%', 'NetIncome / Revenue × 100', [i1('netIncome', 'سود خالص', c.netIncome), i1('revenue', 'درآمد', c.revenue)], 'سهم نهایی فروش که به سود سهامداران تبدیل می‌شود.');
+  add('PROF-06', 'profitability', 'حاشیه NOPAT', 'NOPAT Margin', pct(feDiv(nopat, c.revenue)), '%', 'EBIT×(1−T) / Revenue × 100', [i1('ebit', 'EBIT', c.ebit), i1('taxRate', 'نرخ مالیات', effTaxRate * 100, '%'), i1('revenue', 'درآمد', c.revenue)], 'سود عملیاتی پس از مالیات به ازای هر واحد فروش.');
+  add('PROF-07', 'profitability', 'حاشیه جریان نقد عملیاتی', 'CFO Margin', pct(feDiv(c.cfo, c.revenue)), '%', 'CFO / Revenue × 100', [i1('cfo', 'CFO', c.cfo), i1('revenue', 'درآمد', c.revenue)], 'تبدیل واقعی فروش به وجه نقد عملیاتی.');
+  add('PROF-08', 'profitability', 'حاشیه جریان نقد آزاد', 'FCF Margin', pct(feDiv(fcf, c.revenue)), '%', '(CFO−CapEx) / Revenue × 100', [i1('cfo', 'CFO', c.cfo), i1('capex', 'CapEx', c.capex), i1('revenue', 'درآمد', c.revenue)], 'سهم فروش قابل توزیع پس از سرمایه‌گذاری ثابت.');
+  add('PROF-09', 'profitability', 'بازده دارایی‌ها (ROA)', 'Return on Assets', pct(roa), '%', 'NetIncome / AvgTotalAssets × 100', [i1('netIncome', 'سود خالص', c.netIncome), i1('avgAssets', 'میانگین دارایی', avgAssets)], 'کارایی کل دارایی‌ها در ایجاد سود خالص.');
+  add('PROF-10', 'profitability', 'بازده دارایی عملیاتی پیش از مالیات', 'Pre-Tax ROA', pct(feDiv(c.ebit, avgAssets)), '%', 'EBIT / AvgTotalAssets × 100', [i1('ebit', 'EBIT', c.ebit), i1('avgAssets', 'میانگین دارایی', avgAssets)], 'قدرت سودآوری عملیاتی بدون اثر ساختار سرمایه و مالیات.');
+  add('PROF-11', 'profitability', 'بازده حقوق مالکانه (ROE)', 'Return on Equity', pct(roe), '%', 'NetIncome / AvgEquity × 100', [i1('netIncome', 'سود خالص', c.netIncome), i1('avgEquity', 'میانگین حقوق مالکانه', avgEquity)], 'بازده ایجادشده به ازای سرمایه دفتری سهامداران.', { statusOverride: c.equity <= 0 ? 'UNRELIABLE' : undefined, warn: c.equity <= 0 ? [{ code: 'NEG_EQ', severity: 'warn', message: 'حقوق مالکانه منفی یا صفر است.' }] : undefined });
+  add('PROF-12', 'profitability', 'بازده سرمایه به‌کارگرفته (ROIC)', 'Return on Invested Capital', pct(roic), '%', 'NOPAT / Avg(Debt+Equity−Cash) × 100', [i1('nopat', 'NOPAT', nopat), i1('avgIC', 'میانگین IC', avgIC)], 'معیار اصلی خلق ارزش در مقایسه با WACC.', { excludedIndustries: nonBank });
+  add('PROF-13', 'profitability', 'بازده سرمایه به کار گرفته (ROCE)', 'Return on Capital Employed', pct(feDiv(c.ebit, c.totalAssets - c.currentLiabilities)), '%', 'EBIT / (TotalAssets−CurrentLiab) × 100', [i1('ebit', 'EBIT', c.ebit), i1('ce', 'سرمایه درگیر', c.totalAssets - c.currentLiabilities)], 'بازدهی عملیاتی منابع بلندمدت.', { excludedIndustries: nonBank });
+  add('PROF-14', 'profitability', 'بازده دارایی خالص عملیاتی (RNOA)', 'Return on Net Operating Assets', pct(feDiv(nopat, rnoaDen)), '%', 'NOPAT / NOA × 100', [i1('nopat', 'NOPAT', nopat), i1('noa', 'NOA', rnoaDen)], 'تفکیک بازده عملیات از دارایی‌های مالی.', { excludedIndustries: nonBank });
+  add('PROF-15', 'profitability', 'بازده نقدی سرمایه (CROIC)', 'Cash Return on Invested Capital', pct(feDiv(fcf, avgIC)), '%', 'FCF / AvgIC × 100', [i1('fcf', 'FCF', fcf), i1('avgIC', 'میانگین IC', avgIC)], 'توانایی خلق نقد آزاد نسبت به سرمایه درگیر.', { excludedIndustries: nonBank });
+  add('PROF-16', 'profitability', 'اسپرد ارزش‌آفرینی (ROIC−WACC)', 'Economic Spread (ROIC−WACC)', roic !== null && wacc !== null ? roic * 100 - wacc : null, '%', 'ROIC − WACC', [i1('roic', 'ROIC', roic !== null ? roic * 100 : null, '%'), i1('wacc', 'WACC', wacc, '%')], 'مثبت بودن نشانه خلق ارزش واقعی، منفی بودن نشانه تخریب ارزش.', { excludedIndustries: nonBank });
+  add('PROF-17', 'profitability', 'نسبت بهای تمام‌شده به فروش', 'COGS / Revenue', pct(feDiv(c.cogs, c.revenue)), '%', 'COGS / Revenue × 100', [i1('cogs', 'بهای تمام‌شده', c.cogs), i1('revenue', 'درآمد', c.revenue)], 'فشار هزینه مستقیم تولید یا خرید کالا.', { excludedIndustries: nonBank });
+  add('PROF-18', 'profitability', 'نسبت هزینه عملیاتی به فروش', 'OpEx / Revenue', pct(feDiv(c.operatingExpenses, c.revenue)), '%', 'OpEx / Revenue × 100', [i1('opex', 'هزینه عملیاتی', c.operatingExpenses), i1('revenue', 'درآمد', c.revenue)], 'کنترل هزینه‌های اداری، عمومی و فروش.');
+  add('PROF-19', 'profitability', 'نسبت هزینه مالی به فروش', 'Finance Cost / Revenue', pct(feDiv(c.financialExpenses, c.revenue)), '%', 'FinExp / Revenue × 100', [i1('finExp', 'هزینه مالی', c.financialExpenses), i1('revenue', 'درآمد', c.revenue)], 'سهم فروش که صرف بهره تسهیلات می‌شود.', { excludedIndustries: ['banking'] });
+  add('PROF-20', 'profitability', 'نرخ موثر مالیات', 'Effective Tax Rate', c.ebt > 0 ? (c.tax / c.ebt) * 100 : null, '%', 'Tax / EBT × 100', [i1('tax', 'مالیات', c.tax), i1('ebt', 'EBT', c.ebt)], 'در ایران معافیت صادراتی نرخ موثر را کاهش می‌دهد.');
+  add('PROF-21', 'profitability', 'اهرم عملیاتی (DOL تقریبی)', 'Operating Leverage (CM/EBIT)', feDiv(c.grossProfit, c.ebit), 'x', 'GrossProfit / EBIT', [i1('gp', 'سود ناخالص', c.grossProfit), i1('ebit', 'EBIT', c.ebit)], 'حساسیت سود عملیاتی به تغییر حجم فروش.', { excludedIndustries: nonBank });
+  add('PROF-22', 'profitability', 'بازده فروش عملیاتی خالص', 'Core Operating Return', pct(feDiv(c.ebit - (c.otherOperatingIncome ?? 0), c.revenue)), '%', '(EBIT−OtherOpInc) / Revenue × 100', [i1('ebit', 'EBIT', c.ebit), i1('otherOp', 'سایر عملیاتی', c.otherOperatingIncome ?? 0)], 'حذف سایر درآمدهای غیرتکراری عملیاتی برای کیفیت سود.');
+
+  // ── 2. LIQUIDITY (12 metrics) ──
+  add('LIQ-01', 'liquidity', 'نسبت جاری', 'Current Ratio', feDiv(c.currentAssets, c.currentLiabilities), 'x', 'CurrentAssets / CurrentLiab', [i1('ca', 'دارایی جاری', c.currentAssets), i1('cl', 'بدهی جاری', c.currentLiabilities)], 'توان پوشش تعهدات کوتاه‌مدت از محل دارایی‌های جاری.', { excludedIndustries: nonBank });
+  add('LIQ-02', 'liquidity', 'نسبت آنی (سریع)', 'Quick Ratio', feDiv(c.currentAssets - c.inventory, c.currentLiabilities), 'x', '(CA − Inventory) / CL', [i1('ca', 'دارایی جاری', c.currentAssets), i1('inv', 'موجودی کالا', c.inventory), i1('cl', 'بدهی جاری', c.currentLiabilities)], 'پوشش بدهی کوتاه‌مدت بدون وابستگی به فروش موجودی.', { excludedIndustries: nonBank });
+  add('LIQ-03', 'liquidity', 'نسبت وجه نقد', 'Cash Ratio', feDiv(c.cash, c.currentLiabilities), 'x', 'Cash / CurrentLiab', [i1('cash', 'نقد', c.cash), i1('cl', 'بدهی جاری', c.currentLiabilities)], 'سخت‌گیرانه‌ترین معیار نقدینگی آنی.', { excludedIndustries: nonBank });
+  add('LIQ-04', 'liquidity', 'نسبت نقدینگی عملیاتی', 'Operating Cash Flow Ratio', feDiv(c.cfo, c.currentLiabilities), 'x', 'CFO / CurrentLiab', [i1('cfo', 'CFO', c.cfo), i1('cl', 'بدهی جاری', c.currentLiabilities)], 'پوشش بدهی جاری از جریان نقد عملیاتی سالانه.', { excludedIndustries: nonBank });
+  add('LIQ-05', 'liquidity', 'دوره دفاعی (روز)', 'Defensive Interval Ratio', feDiv((c.cash + c.receivables) * 365, c.cogs + c.operatingExpenses), 'days', '(Cash+Receivables)×365 / (COGS+OpEx)', [i1('cash', 'نقد', c.cash), i1('rec', 'مطالبات', c.receivables)], 'تعداد روزهای ادامه فعالیت بدون فروش جدید.', { excludedIndustries: nonBank });
+  add('LIQ-06', 'liquidity', 'سرمایه در گردش خالص (NWC)', 'Net Working Capital', nwc, 'B-IRR', 'CurrentAssets − CurrentLiab', [i1('ca', 'دارایی جاری', c.currentAssets), i1('cl', 'بدهی جاری', c.currentLiabilities)], 'ذخیره سرمایه جاری در اختیار عملیات.', { excludedIndustries: nonBank });
+  add('LIQ-07', 'liquidity', 'سرمایه در گردش به فروش', 'NWC / Sales', pct(feDiv(nwc, c.revenue)), '%', '(CA − CL) / Revenue × 100', [i1('nwc', 'NWC', nwc), i1('rev', 'درآمد', c.revenue)], 'نیاز نقدی به سرمایه در گردش به ازای هر واحد فروش.', { excludedIndustries: nonBank });
+  add('LIQ-08', 'liquidity', 'سرمایه در گردش به کل دارایی', 'NWC / Total Assets', pct(feDiv(nwc, c.totalAssets)), '%', '(CA − CL) / TotalAssets × 100', [i1('nwc', 'NWC', nwc), i1('ta', 'دارایی کل', c.totalAssets)], 'سهم سرمایه در گردش در ساختار کل ترازنامه.', { excludedIndustries: nonBank });
+  add('LIQ-09', 'liquidity', 'نسبت دارایی جاری به کل دارایی', 'CA / Total Assets', pct(feDiv(c.currentAssets, c.totalAssets)), '%', 'CA / TotalAssets × 100', [i1('ca', 'دارایی جاری', c.currentAssets), i1('ta', 'دارایی کل', c.totalAssets)], 'درجه نقدشوندگی کلی ترازنامه شرکت.');
+  add('LIQ-10', 'liquidity', 'نقد به کل بدهی مالی', 'Cash / Total Debt', feDiv(c.cash, c.totalDebt), 'x', 'Cash / TotalDebt', [i1('cash', 'نقد', c.cash), i1('debt', 'بدهی مالی', c.totalDebt)], 'بخشی از تسهیلات که بلافاصله با نقد قابل تسویه است.', { excludedIndustries: ['banking'] });
+  add('LIQ-11', 'liquidity', 'شکاف نقدینگی کوتاه‌مدت', 'Cash − Short-Term Debt', c.cash - c.shortTermDebt, 'B-IRR', 'Cash − ShortTermDebt', [i1('cash', 'نقد', c.cash), i1('std', 'بدهی مالی کوتاه‌مدت', c.shortTermDebt)], 'مثبت بودن نشانه حاشیه امن در برابر سررسیدهای نزدیک.');
+  add('LIQ-12', 'liquidity', 'نسبت مطالبات به دارایی جاری', 'Receivables / CA', pct(feDiv(c.receivables, c.currentAssets)), '%', 'Receivables / CurrentAssets × 100', [i1('rec', 'مطالبات', c.receivables), i1('ca', 'دارایی جاری', c.currentAssets)], 'تمرکز نقدینگی روی مطالبات احتمالی یا معوق.');
+
+  // ── 3. EFFICIENCY (12 metrics) ──
+  add('EFF-01', 'efficiency', 'گردش کل دارایی‌ها', 'Total Asset Turnover', feDiv(c.revenue, avgAssets), 'x', 'Revenue / AvgTotalAssets', [i1('rev', 'درآمد', c.revenue), i1('avgAssets', 'میانگین دارایی', avgAssets)], 'بهره‌وری تولید فروش از کل دارایی‌ها.');
+  add('EFF-02', 'efficiency', 'گردش دارایی ثابت', 'Fixed Asset Turnover', feDiv(c.revenue, avg(c.fixedAssets, p?.fixedAssets)), 'x', 'Revenue / AvgFixedAssets', [i1('rev', 'درآمد', c.revenue), i1('fa', 'دارایی ثابت', c.fixedAssets)], 'کارایی ظرفیت کارخانه و ماشین‌آلات.', { excludedIndustries: nonBank });
+  add('EFF-03', 'efficiency', 'گردش حقوق مالکانه', 'Equity Turnover', c.equity > 0 ? feDiv(c.revenue, avgEquity) : null, 'x', 'Revenue / AvgEquity', [i1('rev', 'درآمد', c.revenue), i1('eq', 'حقوق مالکانه', avgEquity)], 'تولید درآمد نسبت به سرمایه سهامداران.');
+  add('EFF-04', 'efficiency', 'گردش سرمایه در گردش', 'Working Capital Turnover', nwc > 0 ? feDiv(c.revenue, nwc) : null, 'x', 'Revenue / NWC', [i1('rev', 'درآمد', c.revenue), i1('nwc', 'NWC', nwc)], 'سرعت چرخش سرمایه جاری در فروش.', { excludedIndustries: nonBank });
+  add('EFF-05', 'efficiency', 'گردش موجودی کالا', 'Inventory Turnover', feDiv(c.cogs, avgInv), 'x', 'COGS / AvgInventory', [i1('cogs', 'COGS', c.cogs), i1('inv', 'میانگین موجودی', avgInv)], 'تعداد دفعات فروش و جایگزینی انبار در سال.', { excludedIndustries: nonBank });
+  add('EFF-06', 'efficiency', 'گردش حساب‌های دریافتنی', 'Receivables Turnover', feDiv(c.revenue, avgRec), 'x', 'Revenue / AvgReceivables', [i1('rev', 'درآمد', c.revenue), i1('rec', 'میانگین مطالبات', avgRec)], 'سرعت وصول مطالبات از مشتریان.', { excludedIndustries: nonBank });
+  add('EFF-07', 'efficiency', 'گردش حساب‌های پرداختنی', 'Payables Turnover', avgAp !== null ? feDiv(c.cogs, avgAp) : null, 'x', 'COGS / AvgPayables', [i1('cogs', 'COGS', c.cogs), i1('ap', 'میانگین پرداختنی', avgAp)], 'سرعت تسویه بدهی به تأمین‌کنندگان.', { excludedIndustries: nonBank });
+  const dso = feDiv(avgRec * 365, c.revenue);
+  const dio = feDiv(avgInv * 365, c.cogs);
+  const dpo = avgAp !== null ? feDiv(avgAp * 365, c.cogs) : null;
+  const ccc = dso !== null && dio !== null && dpo !== null ? dso + dio - dpo : null;
+  add('EFF-08', 'efficiency', 'دوره وصول مطالبات (DSO)', 'Days Sales Outstanding', dso, 'days', 'AvgReceivables × 365 / Revenue', [i1('rec', 'میانگین مطالبات', avgRec), i1('rev', 'درآمد', c.revenue)], 'متوسط روزهای تبدیل فروش اعتباری به نقد.', { excludedIndustries: nonBank });
+  add('EFF-09', 'efficiency', 'دوره نگهداری موجودی (DIO)', 'Days Inventory Outstanding', dio, 'days', 'AvgInventory × 365 / COGS', [i1('inv', 'میانگین موجودی', avgInv), i1('cogs', 'COGS', c.cogs)], 'متوسط ماندگاری کالا در انبار تا فروش.', { excludedIndustries: nonBank });
+  add('EFF-10', 'efficiency', 'دوره پرداخت به تأمین‌کنندگان (DPO)', 'Days Payables Outstanding', dpo, 'days', 'AvgPayables × 365 / COGS', [i1('ap', 'میانگین پرداختنی', avgAp), i1('cogs', 'COGS', c.cogs)], 'متوسط زمان تسویه حساب‌های تجاری.', { excludedIndustries: nonBank });
+  add('EFF-11', 'efficiency', 'چرخه تبدیل وجه نقد (CCC)', 'Cash Conversion Cycle', ccc, 'days', 'DSO + DIO − DPO', [i1('dso', 'DSO', dso, 'days'), i1('dio', 'DIO', dio, 'days'), i1('dpo', 'DPO', dpo, 'days')], 'مدت زمان قفل بودن نقد در چرخه عملیاتی.', { excludedIndustries: nonBank });
+  add('EFF-12', 'efficiency', 'نسبت CapEx به استهلاک', 'CapEx / Depreciation', feDiv(c.capex, c.depreciation), 'x', 'CapEx / D&A', [i1('capex', 'CapEx', c.capex), i1('da', 'استهلاک', c.depreciation)], 'بالای ۱ نشانه سرمایه‌گذاری توسعه‌ای، زیر ۱ نشانه فرسایش ظرفیت.', { excludedIndustries: nonBank });
+
+  // ── 4. SOLVENCY & LEVERAGE (18 metrics) ──
+  add('SOLV-01', 'solvency', 'بدهی مالی به حقوق مالکانه (D/E)', 'Debt to Equity', c.equity > 0 ? feDiv(c.totalDebt, c.equity) : null, 'x', 'TotalDebt / Equity', [i1('debt', 'بدهی مالی', c.totalDebt), i1('eq', 'حقوق مالکانه', c.equity)], 'شدت اهرم مالی نسبت به سرمایه سهامداران.');
+  add('SOLV-02', 'solvency', 'بدهی مالی به دارایی (D/A)', 'Debt to Assets', pct(feDiv(c.totalDebt, c.totalAssets)), '%', 'TotalDebt / TotalAssets × 100', [i1('debt', 'بدهی مالی', c.totalDebt), i1('ta', 'دارایی کل', c.totalAssets)], 'سهم تسهیلات بهره‌دار از کل دارایی‌ها.');
+  add('SOLV-03', 'solvency', 'بدهی بلندمدت به حقوق مالکانه', 'LT Debt / Equity', c.equity > 0 ? feDiv(c.longTermDebt, c.equity) : null, 'x', 'LTDebt / Equity', [i1('ltd', 'بدهی بلندمدت', c.longTermDebt), i1('eq', 'حقوق مالکانه', c.equity)], 'اهرم تامین مالی بلندمدت.');
+  add('SOLV-04', 'solvency', 'بدهی بلندمدت به سرمایه کل', 'LT Debt / Total Capital', pct(feDiv(c.longTermDebt, c.longTermDebt + c.equity)), '%', 'LTDebt / (LTDebt+Equity) × 100', [i1('ltd', 'بدهی بلندمدت', c.longTermDebt), i1('eq', 'حقوق مالکانه', c.equity)], 'سهم بدهی بلندمدت در ساختار سرمایه.');
+  add('SOLV-05', 'solvency', 'نسبت حقوق مالکانه (مالکیت)', 'Equity Ratio', pct(feDiv(c.equity, c.totalAssets)), '%', 'Equity / TotalAssets × 100', [i1('eq', 'حقوق مالکانه', c.equity), i1('ta', 'دارایی کل', c.totalAssets)], 'سهم سهامداران در تامین مالی کل دارایی‌ها.');
+  add('SOLV-06', 'solvency', 'ضریب اهرم مالی (Equity Multiplier)', 'Financial Leverage', c.equity > 0 ? feDiv(c.totalAssets, c.equity) : null, 'x', 'TotalAssets / Equity', [i1('ta', 'دارایی کل', c.totalAssets), i1('eq', 'حقوق مالکانه', c.equity)], 'ضریب سوم مدل دوپونت.');
+  add('SOLV-07', 'solvency', 'بدهی خالص (Net Debt)', 'Net Debt', netDebt, 'B-IRR', 'TotalDebt − Cash', [i1('debt', 'بدهی مالی', c.totalDebt), i1('cash', 'نقد', c.cash)], 'بدهی واقعی پس از کسر نقدینگی.');
+  add('SOLV-08', 'solvency', 'بدهی خالص به EBITDA', 'Net Debt / EBITDA', feDiv(netDebt, c.ebitda), 'x', '(TotalDebt − Cash) / EBITDA', [i1('nd', 'بدهی خالص', netDebt), i1('ebitda', 'EBITDA', c.ebitda)], 'چند سال EBITDA برای بازپرداخت کامل بدهی خالص لازم است.', { excludedIndustries: nonBank });
+  add('SOLV-09', 'solvency', 'بدهی خالص به EBIT', 'Net Debt / EBIT', feDiv(netDebt, c.ebit), 'x', '(TotalDebt − Cash) / EBIT', [i1('nd', 'بدهی خالص', netDebt), i1('ebit', 'EBIT', c.ebit)], 'نسخه سخت‌گیرانه‌تر پوشش بدهی با کسر استهلاک.', { excludedIndustries: nonBank });
+  add('SOLV-10', 'solvency', 'بدهی خالص به حقوق مالکانه', 'Net Debt / Equity', c.equity > 0 ? feDiv(netDebt, c.equity) : null, 'x', 'NetDebt / Equity', [i1('nd', 'بدهی خالص', netDebt), i1('eq', 'حقوق مالکانه', c.equity)], 'اهرم خالص شرکت پس از کسر وجه نقد.');
+  add('SOLV-11', 'solvency', 'بدهی مالی به جریان نقد عملیاتی', 'Total Debt / CFO', feDiv(c.totalDebt, c.cfo), 'x', 'TotalDebt / CFO', [i1('debt', 'بدهی مالی', c.totalDebt), i1('cfo', 'CFO', c.cfo)], 'توان بازپرداخت تسهیلات از محل جریان نقد عملیاتی.');
+  add('SOLV-12', 'solvency', 'نسبت پوشش بهره (TIE)', 'Interest Coverage (EBIT)', feDiv(c.ebit, c.financialExpenses), 'x', 'EBIT / FinancialExpenses', [i1('ebit', 'EBIT', c.ebit), i1('finExp', 'هزینه مالی', c.financialExpenses)], 'حاشیه ایمنی پرداخت هزینه مالی از سود عملیاتی.', { excludedIndustries: ['banking'] });
+  add('SOLV-13', 'solvency', 'پوشش بهره EBITDA', 'EBITDA Interest Coverage', feDiv(c.ebitda, c.financialExpenses), 'x', 'EBITDA / FinancialExpenses', [i1('ebitda', 'EBITDA', c.ebitda), i1('finExp', 'هزینه مالی', c.financialExpenses)], 'پوشش هزینه مالی از جریان عملیاتی قبل استهلاک.', { excludedIndustries: nonBank });
+  add('SOLV-14', 'solvency', 'پوشش نقدی بهره', 'Cash Interest Coverage', feDiv(c.cfo, c.financialExpenses), 'x', 'CFO / FinancialExpenses', [i1('cfo', 'CFO', c.cfo), i1('finExp', 'هزینه مالی', c.financialExpenses)], 'توان نقدی پرداخت بهره تسهیلات.', { excludedIndustries: ['banking'] });
+  add('SOLV-15', 'solvency', 'پوشش خدمات بدهی (تقریبی)', 'Debt Service Coverage Proxy', feDiv(c.ebitda, c.financialExpenses + c.shortTermDebt), 'x', 'EBITDA / (FinExp + STDebt)', [i1('ebitda', 'EBITDA', c.ebitda), i1('finExp', 'هزینه مالی', c.financialExpenses), i1('std', 'بدهی کوتاه‌مدت', c.shortTermDebt)], 'پایش توان تسویه اصل کوتاه‌مدت و سود تسهیلات.', { excludedIndustries: nonBank });
+  add('SOLV-16', 'solvency', 'سهم بدهی مالی کوتاه‌مدت', 'Short-Term Debt Share', pct(feDiv(c.shortTermDebt, c.totalDebt)), '%', 'STDebt / TotalDebt × 100', [i1('std', 'بدهی کوتاه‌مدت', c.shortTermDebt), i1('debt', 'بدهی کل', c.totalDebt)], 'ریسک تمدید مجدد (Roll-over) در نرخ بهره بالای ایران.');
+  add('SOLV-17', 'solvency', 'نسبت کل بدهی‌ها به دارایی', 'Total Liabilities / Assets', pct(feDiv(c.totalLiabilities, c.totalAssets)), '%', 'TotalLiab / TotalAssets × 100', [i1('tl', 'کل بدهی‌ها', c.totalLiabilities), i1('ta', 'دارایی کل', c.totalAssets)], 'درصد کل تعهدات ترازنامه نسبت به دارایی‌ها.');
+  add('SOLV-18', 'solvency', 'نسبت بدهی به کل سرمایه (Debt/Cap)', 'Debt to Total Capital', pct(feDiv(c.totalDebt, c.totalDebt + c.equity)), '%', 'TotalDebt / (TotalDebt+Equity) × 100', [i1('debt', 'بدهی مالی', c.totalDebt), i1('eq', 'حقوق مالکانه', c.equity)], 'سهم کل تسهیلات در ساختار سرمایه شرکت.');
+
+  // ── 5. GROWTH (23 metrics) ──
+  add('GRW-01', 'growth', 'رشد سالانه درآمد (YoY)', 'Revenue Growth YoY', feComputeYoYPct(c.revenue, p?.revenue), '%', '(Rev_t − Rev_{t-1}) / |Rev_{t-1}| × 100', [i1('rev', 'درآمد جاری', c.revenue), i1('revP', 'درآمد قبل', p?.revenue)], 'رشد اسمی فروش — در ایران با تورم مقایسه شود.');
+  add('GRW-02', 'growth', 'رشد سالانه سود ناخالص', 'Gross Profit Growth YoY', feComputeYoYPct(c.grossProfit, p?.grossProfit), '%', '(GP_t − GP_{t-1}) / |GP_{t-1}| × 100', [i1('gp', 'ناخالص جاری', c.grossProfit), i1('gpP', 'ناخالص قبل', p?.grossProfit)], 'شتاب رشد سود مستقیم قبل هزینه‌های اداری.', { excludedIndustries: nonBank });
+  add('GRW-03', 'growth', 'رشد سالانه سود عملیاتی', 'EBIT Growth YoY', feComputeYoYPct(c.ebit, p?.ebit), '%', '(EBIT_t − EBIT_{t-1}) / |EBIT_{t-1}| × 100', [i1('ebit', 'EBIT جاری', c.ebit), i1('ebitP', 'EBIT قبل', p?.ebit)], 'رشد سود هسته فعالیت.');
+  add('GRW-04', 'growth', 'رشد سالانه EBITDA', 'EBITDA Growth YoY', feComputeYoYPct(c.ebitda, p?.ebitda), '%', '(EBITDA_t − EBITDA_{t-1}) / |EBITDA_{t-1}| × 100', [i1('ebitda', 'EBITDA جاری', c.ebitda), i1('ebitdaP', 'EBITDA قبل', p?.ebitda)], 'رشد سود نقدشونده عملیاتی.', { excludedIndustries: nonBank });
+  add('GRW-05', 'growth', 'رشد سالانه سود خالص', 'Net Income Growth YoY', feComputeYoYPct(c.netIncome, p?.netIncome), '%', '(NI_t − NI_{t-1}) / |NI_{t-1}| × 100', [i1('ni', 'سود خالص جاری', c.netIncome), i1('niP', 'سود خالص قبل', p?.netIncome)], 'رشد سود نهایی منتسب به سهامداران.');
+  add('GRW-06', 'growth', 'رشد سالانه CFO', 'CFO Growth YoY', feComputeYoYPct(c.cfo, p?.cfo), '%', '(CFO_t − CFO_{t-1}) / |CFO_{t-1}| × 100', [i1('cfo', 'CFO جاری', c.cfo), i1('cfoP', 'CFO قبل', p?.cfo)], 'رشد جریان نقد عملیاتی.');
+  add('GRW-07', 'growth', 'رشد سالانه FCF', 'FCF Growth YoY', feComputeYoYPct(fcf, prevFcf), '%', '(FCF_t − FCF_{t-1}) / |FCF_{t-1}| × 100', [i1('fcf', 'FCF جاری', fcf), i1('fcfP', 'FCF قبل', prevFcf)], 'رشد وجه نقد آزاد قابل توزیع.');
+  add('GRW-08', 'growth', 'رشد سالانه دارایی‌ها', 'Total Assets Growth YoY', feComputeYoYPct(c.totalAssets, p?.totalAssets), '%', '(TA_t − TA_{t-1}) / |TA_{t-1}| × 100', [i1('ta', 'دارایی جاری', c.totalAssets), i1('taP', 'دارایی قبل', p?.totalAssets)], 'سرعت انبساط ترازنامه (اثر کلیدی فاکتور Investment).');
+  add('GRW-09', 'growth', 'رشد سالانه حقوق مالکانه', 'Equity Growth YoY', feComputeYoYPct(c.equity, p?.equity), '%', '(Eq_t − Eq_{t-1}) / |Eq_{t-1}| × 100', [i1('eq', 'حقوق مالکانه جاری', c.equity), i1('eqP', 'حقوق مالکانه قبل', p?.equity)], 'انباشت ارزش دفتری (توجه به تجدید ارزیابی).');
+  add('GRW-10', 'growth', 'رشد سود تقسیمی', 'Dividend Growth YoY', feComputeYoYPct(divPaid, p ? (p.cashDividendPaid ?? p.dividendPaid) : null), '%', '(Div_t − Div_{t-1}) / |Div_{t-1}| × 100', [i1('div', 'سود تقسیمی جاری', divPaid), i1('divP', 'سود تقسیمی قبل', p?.dividendPaid)], 'پایداری و رشد سیاست تقسیم سود.');
+  add('GRW-11', 'growth', 'رشد EPS (بر مبنای سهام فعلی)', 'EPS Growth YoY', feComputeYoYPct(epsC, epsP), '%', '(EPS_t − EPS_{t-1}) / |EPS_{t-1}| × 100', [i1('epsC', 'EPS جاری', epsC, 'IRR'), i1('epsP', 'EPS قبل', epsP, 'IRR')], 'رشد سود هر سهم.');
+  add('GRW-12', 'growth', 'CAGR درآمد (۳ ساله)', 'Revenue CAGR 3Y', feComputeCagrPct(c.revenue, p3?.revenue, 3), '%', '(Rev_t/Rev_{t-3})^(1/3) − 1', [i1('rev', 'درآمد جاری', c.revenue), i1('rev3', 'درآمد ۳ سال قبل', p3?.revenue)], 'نرخ رشد مرکب سالانه فروش در افق ۳ سال.');
+  add('GRW-13', 'growth', 'CAGR درآمد (۵ ساله)', 'Revenue CAGR 5Y', feComputeCagrPct(c.revenue, p5?.revenue, p5Years), '%', '(Rev_t/Rev_{t-n})^(1/n) − 1', [i1('rev', 'درآمد جاری', c.revenue), i1('rev5', 'درآمد پایه', p5?.revenue)], 'روند بلندمدت رشد درآمد.');
+  add('GRW-14', 'growth', 'CAGR سود خالص (۳ ساله)', 'Net Income CAGR 3Y', feComputeCagrPct(c.netIncome, p3?.netIncome, 3), '%', '(NI_t/NI_{t-3})^(1/3) − 1', [i1('ni', 'سود خالص جاری', c.netIncome), i1('ni3', 'سود خالص ۳ سال قبل', p3?.netIncome)], 'نرخ رشد مرکب سود خالص ۳ ساله.');
+  add('GRW-15', 'growth', 'CAGR سود خالص (۵ ساله)', 'Net Income CAGR 5Y', feComputeCagrPct(c.netIncome, p5?.netIncome, p5Years), '%', '(NI_t/NI_{t-n})^(1/n) − 1', [i1('ni', 'سود خالص جاری', c.netIncome), i1('ni5', 'سود خالص پایه', p5?.netIncome)], 'نرخ رشد مرکب سود خالص بلندمدت.');
+  add('GRW-16', 'growth', 'CAGR EBIT (۳ ساله)', 'EBIT CAGR 3Y', feComputeCagrPct(c.ebit, p3?.ebit, 3), '%', '(EBIT_t/EBIT_{t-3})^(1/3) − 1', [i1('ebit', 'EBIT جاری', c.ebit), i1('ebit3', 'EBIT سه سال قبل', p3?.ebit)], 'رشد مرکب سود عملیاتی.');
+  add('GRW-17', 'growth', 'CAGR CFO (۳ ساله)', 'CFO CAGR 3Y', feComputeCagrPct(c.cfo, p3?.cfo, 3), '%', '(CFO_t/CFO_{t-3})^(1/3) − 1', [i1('cfo', 'CFO جاری', c.cfo), i1('cfo3', 'CFO سه سال قبل', p3?.cfo)], 'رشد مرکب جریان نقد عملیاتی.');
+  add('GRW-18', 'growth', 'CAGR دارایی‌ها (۳ ساله)', 'Assets CAGR 3Y', feComputeCagrPct(c.totalAssets, p3?.totalAssets, 3), '%', '(TA_t/TA_{t-3})^(1/3) − 1', [i1('ta', 'دارایی جاری', c.totalAssets), i1('ta3', 'دارایی ۳ سال قبل', p3?.totalAssets)], 'سرعت توسعه ظرفیت و دارایی در ۳ سال.');
+  add('GRW-19', 'growth', 'CAGR حقوق مالکانه (۳ ساله)', 'Equity CAGR 3Y', feComputeCagrPct(c.equity, p3?.equity, 3), '%', '(Eq_t/Eq_{t-3})^(1/3) − 1', [i1('eq', 'حقوق مالکانه', c.equity), i1('eq3', 'حقوق مالکانه ۳ سال قبل', p3?.equity)], 'رشد مرکب ارزش دفتری.');
+  const sgr = roe !== null && retention !== null ? roe * retention * 100 : null;
+  const igr = roa !== null && retention !== null && 1 - roa * retention > 0.01 ? ((roa * retention) / (1 - roa * retention)) * 100 : null;
+  add('GRW-20', 'growth', 'نرخ رشد پایدار (SGR)', 'Sustainable Growth Rate', sgr, '%', 'ROE × RetentionRate', [i1('roe', 'ROE', roe !== null ? roe * 100 : null, '%'), i1('ret', 'نرخ نگهداشت', retention !== null ? retention * 100 : null, '%')], 'حداکثر رشد ممکن بدون افزایش سرمایه یا افزایش اهرم.');
+  add('GRW-21', 'growth', 'نرخ رشد داخلی (IGR)', 'Internal Growth Rate', igr, '%', '(ROA×b) / (1 − ROA×b)', [i1('roa', 'ROA', roa !== null ? roa * 100 : null, '%'), i1('ret', 'نرخ نگهداشت', retention !== null ? retention * 100 : null, '%')], 'حداکثر رشد فقط با تامین مالی داخلی.');
+  const revG = feComputeYoYPct(c.revenue, p?.revenue);
+  const revGP = feComputeYoYPct(p?.revenue, p2?.revenue);
+  add('GRW-22', 'growth', 'شتاب رشد درآمد', 'Revenue Growth Acceleration', revG !== null && revGP !== null ? revG - revGP : null, '%', 'g_t − g_{t-1}', [i1('g1', 'رشد جاری', revG, '%'), i1('g0', 'رشد قبل', revGP, '%')], 'مثبت بودن نشانه تسریع مومنتوم فروش.');
+  const ebitG = feComputeYoYPct(c.ebit, p?.ebit);
+  add('GRW-23', 'growth', 'اهرم رشد سود عملیاتی', 'Incremental Operating Leverage', ebitG !== null && revG !== null && Math.abs(revG) > 0.5 ? ebitG / revG : null, 'x', 'EBIT_Growth / Revenue_Growth', [i1('ebitG', 'رشد EBIT', ebitG, '%'), i1('revG', 'رشد فروش', revG, '%')], 'به ازای هر ۱٪ رشد فروش، سود عملیاتی چند درصد رشد کرده است.');
+
+  // ── 6. CASH FLOW (19 metrics) ──
+  add('CF-01', 'cashflow', 'جریان نقد عملیاتی (CFO)', 'Operating Cash Flow', c.cfo, 'B-IRR', 'CFO', [i1('cfo', 'CFO', c.cfo)], 'نقد واقعی ورودی از فعالیت اصلی شرکت.');
+  add('CF-02', 'cashflow', 'جریان نقد آزاد شرکت (FCFF)', 'Free Cash Flow to Firm', nopat + c.depreciation - c.capex - c.deltaWorkingCapital, 'B-IRR', 'NOPAT + D&A − CapEx − ΔNWC', [i1('nopat', 'NOPAT', nopat), i1('da', 'D&A', c.depreciation), i1('capex', 'CapEx', c.capex), i1('dwc', 'ΔNWC', c.deltaWorkingCapital)], 'جریان نقد آزاد در دسترس سهامداران و بستانکاران.');
+  add('CF-03', 'cashflow', 'جریان نقد آزاد سهامداران (FCFE)', 'Free Cash Flow to Equity', fcfe, 'B-IRR', 'CFO − CapEx + NetBorrowing', [i1('cfo', 'CFO', c.cfo), i1('capex', 'CapEx', c.capex), i1('nb', 'خالص استقراض', p ? c.totalDebt - p.totalDebt : null)], 'وجه نقد قابل توزیع خالص برای سهامداران.');
+  add('CF-04', 'cashflow', 'نسبت CFO به سود خالص', 'Cash Conversion (CFO/NI)', c.netIncome > 0 ? feDiv(c.cfo, c.netIncome) : null, 'x', 'CFO / NetIncome', [i1('cfo', 'CFO', c.cfo), i1('ni', 'سود خالص', c.netIncome)], 'معیار کلیدی کیفیت سود؛ بالای ۱ مطلوب است.');
+  add('CF-05', 'cashflow', 'نسبت CFO به EBIT', 'CFO / EBIT', feDiv(c.cfo, c.ebit), 'x', 'CFO / EBIT', [i1('cfo', 'CFO', c.cfo), i1('ebit', 'EBIT', c.ebit)], 'تبدیل سود عملیاتی به جریان نقد.');
+  add('CF-06', 'cashflow', 'نسبت CFO به فروش', 'CFO / Sales', pct(feDiv(c.cfo, c.revenue)), '%', 'CFO / Revenue × 100', [i1('cfo', 'CFO', c.cfo), i1('rev', 'درآمد', c.revenue)], 'حاشیه نقدی عملیات.');
+  add('CF-07', 'cashflow', 'بازده نقدی دارایی‌ها (CFROA)', 'CFO / Total Assets', pct(feDiv(c.cfo, avgAssets)), '%', 'CFO / AvgTotalAssets × 100', [i1('cfo', 'CFO', c.cfo), i1('avgA', 'میانگین دارایی', avgAssets)], 'قدرت خلق نقد از دارایی‌ها.');
+  add('CF-08', 'cashflow', 'بازده نقدی حقوق مالکانه (CFROE)', 'CFO / Equity', c.equity > 0 ? pct(feDiv(c.cfo, avgEquity)) : null, '%', 'CFO / AvgEquity × 100', [i1('cfo', 'CFO', c.cfo), i1('avgE', 'میانگین حقوق مالکانه', avgEquity)], 'بازده نقدی به ازای سرمایه دفتری.');
+  add('CF-09', 'cashflow', 'نسبت CFO به بدهی کل', 'CFO / Total Debt', feDiv(c.cfo, c.totalDebt), 'x', 'CFO / TotalDebt', [i1('cfo', 'CFO', c.cfo), i1('debt', 'بدهی مالی', c.totalDebt)], 'توان پرداخت بدهی از عملیات.');
+  add('CF-10', 'cashflow', 'نسبت FCF به فروش', 'FCF / Sales', pct(feDiv(fcf, c.revenue)), '%', '(CFO−CapEx) / Revenue × 100', [i1('fcf', 'FCF', fcf), i1('rev', 'درآمد', c.revenue)], 'سهم فروش که پس از CapEx باقی می‌ماند.');
+  add('CF-11', 'cashflow', 'نسبت FCF به سود خالص', 'FCF / Net Income', c.netIncome > 0 ? feDiv(fcf, c.netIncome) : null, 'x', 'FCF / NetIncome', [i1('fcf', 'FCF', fcf), i1('ni', 'سود خالص', c.netIncome)], 'نرخ تبدیل سود حسابداری به نقد آزاد واقعی.');
+  add('CF-12', 'cashflow', 'نسبت FCF به دارایی‌ها', 'FCF / Assets', pct(feDiv(fcf, avgAssets)), '%', 'FCF / AvgTotalAssets × 100', [i1('fcf', 'FCF', fcf), i1('avgA', 'میانگین دارایی', avgAssets)], 'بازده نقد آزاد کل دارایی‌ها.');
+  add('CF-13', 'cashflow', 'نسبت FCF به حقوق مالکانه', 'FCF / Equity', c.equity > 0 ? pct(feDiv(fcf, avgEquity)) : null, '%', 'FCF / AvgEquity × 100', [i1('fcf', 'FCF', fcf), i1('avgE', 'میانگین حقوق مالکانه', avgEquity)], 'بازده نقد آزاد برای سهامداران.');
+  add('CF-14', 'cashflow', 'بازده جریان نقد آزاد (FCF Yield)', 'FCF Yield', mktCap && mktCap > 0 ? (fcf / mktCap) * 100 : null, '%', 'FCF / MarketCap × 100', [i1('fcf', 'FCF', fcf), i1('mcap', 'ارزش بازار', mktCap)], 'نقد آزاد تولیدشده به ازای ارزش بازار فعلی سهم.');
+  add('CF-15', 'cashflow', 'نسبت CapEx به فروش', 'CapEx / Sales', pct(feDiv(c.capex, c.revenue)), '%', 'CapEx / Revenue × 100', [i1('capex', 'CapEx', c.capex), i1('rev', 'درآمد', c.revenue)], 'سرمایه‌بری شرکت برای حفظ یا توسعه فروش.');
+  add('CF-16', 'cashflow', 'نسبت CapEx به CFO', 'CapEx / CFO', pct(feDiv(c.capex, c.cfo)), '%', 'CapEx / CFO × 100', [i1('capex', 'CapEx', c.capex), i1('cfo', 'CFO', c.cfo)], 'چه درصدی از نقد عملیاتی صرف خرید دارایی ثابت می‌شود.');
+  add('CF-17', 'cashflow', 'نرخ سرمایه‌گذاری مجدد', 'Reinvestment Rate', nopat > 0 ? ((c.capex - c.depreciation + c.deltaWorkingCapital) / nopat) * 100 : null, '%', '(CapEx − D&A + ΔWC) / NOPAT × 100', [i1('capex', 'CapEx', c.capex), i1('da', 'D&A', c.depreciation), i1('dwc', 'ΔWC', c.deltaWorkingCapital), i1('nopat', 'NOPAT', nopat)], 'درصدی از NOPAT که دوباره در کسب‌وکار سرمایه‌گذاری می‌شود.');
+  add('CF-18', 'cashflow', 'نسبت تقسیم سود نقدی', 'Dividend Payout Ratio', c.netIncome > 0 ? (divPaid / c.netIncome) * 100 : null, '%', 'CashDivPaid / NetIncome × 100', [i1('div', 'سود تقسیمی نقدی', divPaid), i1('ni', 'سود خالص', c.netIncome)], 'سهم سود خالص توزیع‌شده میان سهامداران.');
+  add('CF-19', 'cashflow', 'پوشش نقدی سود تقسیمی', 'Cash Dividend Coverage', divPaid > 0 ? feDiv(fcf, divPaid) : null, 'x', 'FCF / CashDivPaid', [i1('fcf', 'FCF', fcf), i1('div', 'سود تقسیمی نقدی', divPaid)], 'بالای ۱ یعنی تقسیم سود کاملاً از جریان نقد آزاد تامین شده است.');
+
+  // Update prevNwc unused diagnostic notice subtly if needed (used in future growth checks)
+  void prevNwc;
+  return {
+    metrics: m,
+    summary: {
+      total: m.length,
+      ok: m.filter((x) => x.status === 'OK').length,
+      degraded: m.filter((x) => x.status === 'DEGRADED').length,
+      missing: m.filter((x) => x.status === 'MISSING_INPUT').length,
+      unreliable: m.filter((x) => x.status === 'UNRELIABLE').length,
+      methodLimited: m.filter((x) => x.status === 'METHODOLOGY_LIMITED').length,
+    },
+  };
+}
+
+// ------------ FE-4: Earnings Quality & Financial Distress Risk Suite ------------
+interface FeDupontBreakdown {
+  status: FeStatus;
+  negativeEquity: boolean;
+  taxBurden: number | null;
+  interestBurden: number | null;
+  ebitMargin: number | null;
+  netMargin: number | null;
+  assetTurnover: number | null;
+  equityMultiplier: number | null;
+  roe3Pct: number | null;
+  roe5Pct: number | null;
+  warning?: string;
+}
+function feComputeDupont(curr: FinancialYearData | null, prev?: FinancialYearData | null): FeDupontBreakdown {
+  if (!curr || curr.totalAssets <= 0 || curr.revenue <= 0) {
+    return { status: 'MISSING_INPUT', negativeEquity: false, taxBurden: null, interestBurden: null, ebitMargin: null, netMargin: null, assetTurnover: null, equityMultiplier: null, roe3Pct: null, roe5Pct: null, warning: 'درآمد یا جمع دارایی‌های مثبت برای تجزیه دوپونت موجود نیست.' };
+  }
+  const avgA = prev && prev.totalAssets > 0 ? (curr.totalAssets + prev.totalAssets) / 2 : curr.totalAssets;
+  const avgE = prev && feFinite(prev.equity) ? (curr.equity + prev.equity) / 2 : curr.equity;
+  if (curr.equity <= 0 || avgE <= 0) {
+    return {
+      status: 'UNRELIABLE', negativeEquity: true,
+      taxBurden: feDiv(curr.netIncome, curr.ebt, true),
+      interestBurden: feDiv(curr.ebt, curr.ebit, true),
+      ebitMargin: feDiv(curr.ebit, curr.revenue),
+      netMargin: feDiv(curr.netIncome, curr.revenue),
+      assetTurnover: feDiv(curr.revenue, avgA),
+      equityMultiplier: null, roe3Pct: null, roe5Pct: null,
+      warning: 'حقوق مالکانه منفی یا صفر است؛ ROE دوپونت به‌دلیل خطای منفی‌درمنفی مسدود شد.',
+    };
+  }
+  const taxBurden = feDiv(curr.netIncome, curr.ebt, true);
+  const interestBurden = feDiv(curr.ebt, curr.ebit, true);
+  const ebitMargin = feDiv(curr.ebit, curr.revenue);
+  const netMargin = feDiv(curr.netIncome, curr.revenue);
+  const assetTurnover = feDiv(curr.revenue, avgA);
+  const equityMultiplier = feDiv(avgA, avgE);
+  const roe3Pct = netMargin !== null && assetTurnover !== null && equityMultiplier !== null ? netMargin * assetTurnover * equityMultiplier * 100 : null;
+  const roe5Pct = taxBurden !== null && interestBurden !== null && ebitMargin !== null && assetTurnover !== null && equityMultiplier !== null
+    ? taxBurden * interestBurden * ebitMargin * assetTurnover * equityMultiplier * 100 : null;
+  return { status: roe5Pct !== null ? 'OK' : 'DEGRADED', negativeEquity: false, taxBurden, interestBurden, ebitMargin, netMargin, assetTurnover, equityMultiplier, roe3Pct, roe5Pct };
+}
+
+interface FeBeneishResult {
+  status: FeStatus;
+  mScore: number | null;
+  classification: 'unlikely' | 'grey' | 'possible_manipulator' | 'na';
+  components: Array<{ key: string; label: string; value: number | null; weight: number; contribution: number | null }>;
+  warning: string;
+}
+function feComputeBeneishMScore(curr: FinancialYearData | null, prev?: FinancialYearData | null): FeBeneishResult {
+  const iranNote = 'ضرایب و آستانه‌های ۱.۷۸− / ۲.۲۲− بر پایه بازار آمریکا (Beneish 1999) کالیبره شده‌اند و در اقتصاد تورمی ایران صرفاً هشدار اولیه محسوب می‌شوند.';
+  if (!curr || !prev || !(curr.revenue > 0) || !(prev.revenue > 0) || !(curr.totalAssets > 0) || !(prev.totalAssets > 0)) {
+    return { status: 'MISSING_INPUT', mScore: null, classification: 'na', components: [], warning: `برای M-Score بنیش حداقل دو سال متوالی کامل لازم است. ${iranNote}` };
+  }
+  const dsri = feDiv(feDiv(curr.receivables, curr.revenue), feDiv(prev.receivables, prev.revenue));
+  const gmi = feDiv(feDiv(prev.grossProfit, prev.revenue), feDiv(curr.grossProfit, curr.revenue));
+  const aqC = feDiv(curr.totalAssets - curr.currentAssets - curr.fixedAssets, curr.totalAssets);
+  const aqP = feDiv(prev.totalAssets - prev.currentAssets - prev.fixedAssets, prev.totalAssets);
+  const aqi = aqC !== null && aqP !== null && aqP > 0 ? aqC / aqP : (aqC === 0 && aqP === 0 ? 1 : null);
+  const sgi = feDiv(curr.revenue, prev.revenue);
+  const depRateC = feDiv(curr.depreciation, curr.depreciation + curr.fixedAssets);
+  const depRateP = feDiv(prev.depreciation, prev.depreciation + prev.fixedAssets);
+  const depi = depRateC !== null && depRateP !== null && depRateC > 0 ? depRateP / depRateC : null;
+  const sgai = feDiv(feDiv(curr.operatingExpenses, curr.revenue), feDiv(prev.operatingExpenses, prev.revenue));
+  const tata = feDiv(curr.netIncome - curr.cfo, curr.totalAssets);
+  const lvgi = feDiv(feDiv(curr.totalDebt, curr.totalAssets), feDiv(prev.totalDebt, prev.totalAssets));
+
+  const raw: Array<[string, string, number | null, number]> = [
+    ['DSRI', 'شاخص مطالبات به فروش', dsri, 0.920],
+    ['GMI', 'شاخص حاشیه سود ناخالص', gmi, 0.528],
+    ['AQI', 'شاخص کیفیت دارایی', aqi, 0.404],
+    ['SGI', 'شاخص رشد فروش', sgi, 0.892],
+    ['DEPI', 'شاخص استهلاک', depi, 0.115],
+    ['SGAI', 'شاخص هزینه فروش و اداری', sgai, -0.172],
+    ['TATA', 'کل اقلام تعهدی به دارایی', tata, 4.679],
+    ['LVGI', 'شاخص اهرم مالی', lvgi, -0.327],
+  ];
+  const components = raw.map(([key, label, value, weight]) => ({
+    key, label, value, weight, contribution: value !== null ? value * weight : null,
+  }));
+  const allPresent = components.every((c) => c.contribution !== null);
+  if (!allPresent) {
+    const missing = components.filter((c) => c.value === null).map((c) => c.key).join(', ');
+    return { status: 'MISSING_INPUT', mScore: null, classification: 'na', components, warning: `ورودی‌های غایب برای بنیش: ${missing}. ${iranNote}` };
+  }
+  const mScore = -4.84 + components.reduce((s, c) => s + (c.contribution ?? 0), 0);
+  const classification: FeBeneishResult['classification'] =
+    mScore > -1.78 ? 'possible_manipulator' : mScore > -2.22 ? 'grey' : 'unlikely';
+  return { status: 'METHODOLOGY_LIMITED', mScore, classification, components, warning: iranNote };
+}
+
+interface FeAccrualSuiteResult {
+  sloanPct: number | null;
+  sloanStatus: FeStatus;
+  modifiedJonesDiscretionary: number | null;
+  modifiedJonesStatus: FeStatus;
+  modifiedJonesNote: string;
+  dechowDichevStd: number | null;
+  dechowDichevStatus: FeStatus;
+  dechowDichevNote: string;
+  dechowFScore: number | null;
+  dechowFStatus: FeStatus;
+  dechowFNote: string;
+  earningsPersistenceAr1: number | null;
+  earningsSmoothness: number | null;
+  persistenceNote: string;
+}
+function feComputeAccrualSuite(
+  financials: FinancialYearData[],
+  peerPanel?: Array<{ symbol: string; taRatio: number; invAssets: number; dRevMinusDRec: number; ppeRatio: number }>,
+): FeAccrualSuiteResult {
+  const sorted = [...financials].sort((a, b) => a.year.localeCompare(b.year));
+  const c = sorted.length > 0 ? sorted[sorted.length - 1] : null;
+  const p = sorted.length > 1 ? sorted[sorted.length - 2] : null;
+  const avgA = c && p && c.totalAssets > 0 && p.totalAssets > 0 ? (c.totalAssets + p.totalAssets) / 2 : (c?.totalAssets ?? 0);
+  const sloanPct = c && avgA > 0 ? ((c.netIncome - c.cfo) / avgA) * 100 : null;
+
+  // Modified Jones Cross-Sectional (requires >= 6 peers; zero fabrication!)
+  let modifiedJonesDiscretionary: number | null = null;
+  let modifiedJonesStatus: FeStatus = 'MISSING_INPUT';
+  let modifiedJonesNote = 'برای برآورد اقلام تعهدی اختیاری مادیفاید جونز حداقل ۶ شرکت هم‌گروه در همان صنعت لازم است.';
+  if (peerPanel && peerPanel.length >= 6 && c && p && p.totalAssets > 0) {
+    const X = peerPanel.map((r) => [r.invAssets, r.dRevMinusDRec, r.ppeRatio]);
+    const y = peerPanel.map((r) => r.taRatio);
+    const Xt = feMatT(X);
+    const XtXInv = feMatInv(feMatMul(Xt, X));
+    if (XtXInv) {
+      const beta = feMatVec(feMatMul(XtXInv, Xt), y);
+      const invA = 1 / p.totalAssets;
+      const dRevAdj = (c.revenue - p.revenue - (c.receivables - p.receivables)) / p.totalAssets;
+      const ppeR = c.fixedAssets / p.totalAssets;
+      const taActual = (c.netIncome - c.cfo) / p.totalAssets;
+      const nda = beta[0] * invA + beta[1] * dRevAdj + beta[2] * ppeR;
+      modifiedJonesDiscretionary = taActual - nda;
+      modifiedJonesStatus = 'METHODOLOGY_LIMITED';
+      modifiedJonesNote = `برآورد بر پایه پنل هم‌گروه واقعی (n=${peerPanel.length})؛ در اقتصاد تورمی ایران تفسیر با احتیاط انجام شود.`;
+    }
+  }
+
+  // Dechow-Dichev Accrual Quality (requires >= 4 consecutive years of ΔWC and CFO)
+  let dechowDichevStd: number | null = null;
+  let dechowDichevStatus: FeStatus = 'MISSING_INPUT';
+  let dechowDichevNote = 'برای محاسبه کیفیت اقلام تعهدی دچو-دیچو حداقل ۴ سال متوالی با ΔWC و CFO واقعی لازم است.';
+  if (sorted.length >= 5) {
+    const rowsX: number[][] = [];
+    const rowsY: number[] = [];
+    for (let i = 1; i < sorted.length - 1; i++) {
+      const a0 = sorted[i - 1], a1 = sorted[i], a2 = sorted[i + 1];
+      if (!(a1.totalAssets > 0)) continue;
+      rowsX.push([1, a0.cfo / a1.totalAssets, a1.cfo / a1.totalAssets, a2.cfo / a1.totalAssets]);
+      rowsY.push(a1.deltaWorkingCapital / a1.totalAssets);
+    }
+    if (rowsY.length >= 4) {
+      const Xt = feMatT(rowsX);
+      const inv = feMatInv(feMatMul(Xt, rowsX));
+      if (inv) {
+        const b = feMatVec(feMatMul(inv, Xt), rowsY);
+        const res = rowsY.map((yv, idx) => yv - rowsX[idx].reduce((s, xv, j) => s + xv * b[j], 0));
+        dechowDichevStd = feStd(res, true);
+        dechowDichevStatus = dechowDichevStd !== null ? 'METHODOLOGY_LIMITED' : 'MISSING_INPUT';
+        dechowDichevNote = `انحراف معیار پسماندهای دچو-دیچو بر پایه ${rowsY.length} سال؛ مقدار پایین‌تر نشانه کیفیت بالاتر است.`;
+      }
+    }
+  }
+
+  // Dechow et al. (2011) F-Score (published Model 1 coefficients — METHODOLOGY_LIMITED for Iran)
+  let dechowFScore: number | null = null;
+  let dechowFStatus: FeStatus = 'MISSING_INPUT';
+  let dechowFNote = 'برای F-Score دچو (۲۰۱۱) دو سال متوالی و اقلام ترازنامه/سود و زیان لازم است. ضرایب بر پایه داده‌های SEC آمریکا هستند.';
+  if (c && p && avgA > 0 && p.totalAssets > 0) {
+    const rsst = ((c.currentAssets - c.cash - (c.currentLiabilities - c.shortTermDebt)) - (p.currentAssets - p.cash - (p.currentLiabilities - p.shortTermDebt))) / avgA;
+    const chgRec = (c.receivables - p.receivables) / avgA;
+    const chgInv = (c.inventory - p.inventory) / avgA;
+    const softAssets = (c.totalAssets - c.fixedAssets - c.cash) / c.totalAssets;
+    const chgCs = p.revenue - (p.receivables - c.receivables) !== 0 ? ((c.revenue - (c.receivables - p.receivables)) / p.revenue - 1) : 0;
+    const chgRoa = (c.netIncome / avgA) - (p.netIncome / p.totalAssets);
+    const actualIssue = c.sharesMillions && p.sharesMillions ? (c.sharesMillions > p.sharesMillions ? 1 : 0) : null;
+    if (actualIssue !== null && Number.isFinite(rsst) && Number.isFinite(chgCs) && Number.isFinite(chgRoa)) {
+      const predVal = -7.893 + 0.790 * rsst + 2.518 * chgRec + 1.191 * chgInv + 1.979 * softAssets + 0.171 * chgCs - 0.932 * chgRoa + 1.029 * actualIssue;
+      const prob = Math.exp(predVal) / (1 + Math.exp(predVal));
+      dechowFScore = prob / 0.0037;
+      dechowFStatus = 'METHODOLOGY_LIMITED';
+      dechowFNote = 'ضرایب Dechow et al. (2011) روی بازار آمریکا برآورد شده‌اند؛ F > 1.0 صرفاً نیازمند بررسی دقیق‌تر است.';
+    } else {
+      dechowFNote = 'برای تکمیل دقیق Dechow F-Score تعداد سهام هر دو سال (ACTUAL_ISSUANCE) موجود نیست.';
+    }
+  }
+
+  // Earnings Persistence AR(1) & Smoothness (sigma_NI / sigma_CFO)
+  const roaSeries = sorted.filter((r) => r.totalAssets > 0).map((r) => r.netIncome / r.totalAssets);
+  const cfoSeries = sorted.filter((r) => r.totalAssets > 0).map((r) => r.cfo / r.totalAssets);
+  let earningsPersistenceAr1: number | null = null;
+  let earningsSmoothness: number | null = null;
+  let persistenceNote = 'برای برآورد پایداری سود (AR1) حداقل ۴ سال متوالی لازم است.';
+  if (roaSeries.length >= 4) {
+    const xLag = roaSeries.slice(0, -1), yLead = roaSeries.slice(1);
+    const olsP = computeOls(xLag, yLead);
+    earningsPersistenceAr1 = olsP?.beta ?? null;
+    persistenceNote = `ضریب AR(1) روی ${roaSeries.length} سال ROA؛ نزدیک ۱ پایداری بیشتر را نشان می‌دهد.`;
+  }
+  if (roaSeries.length >= 3 && cfoSeries.length >= 3) {
+    const sNi = feStd(roaSeries, true), sCfo = feStd(cfoSeries, true);
+    earningsSmoothness = sNi !== null && sCfo !== null && sCfo > 0 ? sNi / sCfo : null;
+  }
+
+  return {
+    sloanPct, sloanStatus: sloanPct !== null ? 'OK' : 'MISSING_INPUT',
+    modifiedJonesDiscretionary, modifiedJonesStatus, modifiedJonesNote,
+    dechowDichevStd, dechowDichevStatus, dechowDichevNote,
+    dechowFScore, dechowFStatus, dechowFNote,
+    earningsPersistenceAr1, earningsSmoothness, persistenceNote,
+  };
+}
+
+interface FeDistressModelResult {
+  id: string;
+  name: string;
+  score: number | null;
+  zone: 'safe' | 'grey' | 'distress' | 'na';
+  thresholds: string;
+  status: FeStatus;
+  note: string;
+}
+interface FeMertonResult {
+  status: FeStatus;
+  assetValueB: number | null;
+  assetVolPct: number | null;
+  distanceToDefault: number | null;
+  defaultProbPct: number | null;
+  note: string;
+}
+/** Merton (1974) Structural Credit Model solved via damped Newton-Raphson for (V, sigma_V). */
+function feComputeMertonDD(args: {
+  marketCapB: number | null;
+  equityVolAnnual: number | null; // e.g., 0.45 for 45%
+  debtFaceB: number | null;       // ST debt + 0.5 * LT debt (KMV convention)
+  riskFreeRate: number | null;    // decimal e.g., 0.30
+  maturityYears?: number;
+}): FeMertonResult {
+  const T = args.maturityYears ?? 1;
+  if (!feFinite(args.marketCapB) || args.marketCapB <= 0 || !feFinite(args.equityVolAnnual) || args.equityVolAnnual <= 0 || !feFinite(args.debtFaceB) || args.debtFaceB <= 0 || !feFinite(args.riskFreeRate)) {
+    return { status: 'MISSING_INPUT', assetValueB: null, assetVolPct: null, distanceToDefault: null, defaultProbPct: null, note: 'برای مدل ساختاری مرتون، ارزش بازار، نوسان‌پذیری سالانه سهام، بدهی سررسیددار و نرخ بدون ریسک لازم است.' };
+  }
+  const E = args.marketCapB, sE = args.equityVolAnnual, D = args.debtFaceB, r = args.riskFreeRate;
+  let V = E + D * Math.exp(-r * T);
+  let sV = Math.max(0.05, (sE * E) / Math.max(1e-6, V));
+  let converged = false;
+  for (let iter = 0; iter < 60; iter++) {
+    const sqrtT = Math.sqrt(T);
+    const d1 = (Math.log(V / D) + (r + 0.5 * sV * sV) * T) / (sV * sqrtT);
+    const d2 = d1 - sV * sqrtT;
+    const f1 = V * feNormCdf(d1) - D * Math.exp(-r * T) * feNormCdf(d2) - E;
+    const f2 = (V * feNormCdf(d1) * sV) / E - sE;
+    if (Math.abs(f1) < 1e-6 * E && Math.abs(f2) < 1e-6) { converged = true; break; }
+    // Numerical step with damping for stability
+    const vNext = Math.max(D * 0.05, V - f1 / Math.max(0.05, feNormCdf(d1)));
+    const sVNext = feClamp((sE * E) / Math.max(1e-6, vNext * Math.max(0.05, feNormCdf(d1))), 0.01, 4.0);
+    V = 0.5 * V + 0.5 * vNext;
+    sV = 0.5 * sV + 0.5 * sVNext;
+  }
+  if (!converged || !Number.isFinite(V) || !Number.isFinite(sV)) {
+    return { status: 'UNRELIABLE', assetValueB: null, assetVolPct: null, distanceToDefault: null, defaultProbPct: null, note: 'الگوریتم نیوتن مرتون روی ورودی‌های داده‌شده همگرا نشد.' };
+  }
+  const dd = (Math.log(V / D) + (r - 0.5 * sV * sV) * T) / (sV * Math.sqrt(T));
+  return {
+    status: 'METHODOLOGY_LIMITED',
+    assetValueB: V,
+    assetVolPct: sV * 100,
+    distanceToDefault: dd,
+    defaultProbPct: feNormCdf(-dd) * 100,
+    note: 'احتمال نکول تحت معیار خنثی از ریسک (Risk-Neutral N(-DD)) محاسبه شده است؛ برای نرخ نکول فیزیکی کالیبراسیون بورس ایران نیاز است.',
+  };
+}
+
+function feComputeDistressSuite(
+  stock: StockProfile,
+  curr: FinancialYearData | null,
+  prev?: FinancialYearData | null,
+  mertonInputs?: { equityVolAnnual: number | null; riskFreeRate: number | null; maturityYears?: number },
+): { models: FeDistressModelResult[]; merton: FeMertonResult } {
+  const iranCaveat = 'آستانه‌های خارجی (US/UK/CA) در تورم و ساختار تامین مالی ایران صرفاً نسبی هستند.';
+  if (!curr || curr.totalAssets <= 0 || curr.totalLiabilities <= 0) {
+    return { models: [], merton: feComputeMertonDD({ marketCapB: null, equityVolAnnual: null, debtFaceB: null, riskFreeRate: null }) };
+  }
+  const nonMfg = stock.isHolding || curr.issuerProfile === 'bank' || curr.issuerProfile === 'insurance' || curr.issuerProfile === 'fund';
+  const wc = curr.currentAssets - curr.currentLiabilities;
+  const x1 = wc / curr.totalAssets;
+  const hasRe = typeof curr.retainedEarnings === 'number' && Number.isFinite(curr.retainedEarnings);
+  const x2 = hasRe ? (curr.retainedEarnings as number) / curr.totalAssets : null;
+  const x3 = curr.ebit / curr.totalAssets;
+  const shares = stock.sharesOutstandingMillions > 0 ? stock.sharesOutstandingMillions : (curr.sharesMillions ?? 0);
+  const price = stock.closePrice > 0 ? stock.closePrice : stock.lastPrice;
+  const mktCap = shares > 0 && price > 0 ? (shares * price) / 1000 : null;
+  const x4Mkt = mktCap !== null ? mktCap / curr.totalLiabilities : null;
+  const x4Book = curr.equity / curr.totalLiabilities;
+  const x5 = curr.revenue > 0 ? curr.revenue / curr.totalAssets : null;
+
+  const models: FeDistressModelResult[] = [];
+  // Altman Z (Manufacturing)
+  const altZ = !nonMfg && x2 !== null && x4Mkt !== null && x5 !== null ? 1.2 * x1 + 1.4 * x2 + 3.3 * x3 + 0.6 * x4Mkt + 1.0 * x5 : null;
+  models.push({
+    id: 'ALTMAN-Z', name: 'Altman Z (تولیدی)', score: altZ,
+    zone: altZ === null ? 'na' : altZ > 2.99 ? 'safe' : altZ >= 1.81 ? 'grey' : 'distress',
+    thresholds: '>2.99 امن | 1.81–2.99 خاکستری | <1.81 ریسک',
+    status: altZ === null ? 'MISSING_INPUT' : 'METHODOLOGY_LIMITED',
+    note: nonMfg ? 'برای بانک/بیمه/هلدینگ کاربرد ندارد.' : x2 === null ? 'سود انباشته واقعی در ترازنامه موجود نیست.' : iranCaveat,
+  });
+  // Altman Z' (Private)
+  const altZp = !nonMfg && x2 !== null && x5 !== null ? 0.717 * x1 + 0.847 * x2 + 3.107 * x3 + 0.42 * x4Book + 0.998 * x5 : null;
+  models.push({
+    id: 'ALTMAN-ZP', name: "Altman Z' (دفتری)", score: altZp,
+    zone: altZp === null ? 'na' : altZp > 2.9 ? 'safe' : altZp >= 1.23 ? 'grey' : 'distress',
+    thresholds: '>2.90 امن | 1.23–2.90 خاکستری | <1.23 ریسک',
+    status: altZp === null ? 'MISSING_INPUT' : 'METHODOLOGY_LIMITED',
+    note: x2 === null ? 'نیازمند سود انباشته واقعی.' : iranCaveat,
+  });
+  // Altman Z'' (Emerging Markets)
+  const altZpp = !nonMfg && x2 !== null ? 3.25 + 6.56 * x1 + 3.26 * x2 + 6.72 * x3 + 1.05 * x4Book : null;
+  models.push({
+    id: 'ALTMAN-ZPP', name: 'Altman Z″ (بازارهای نوظهور)', score: altZpp,
+    zone: altZpp === null ? 'na' : altZpp > 2.6 ? 'safe' : altZpp >= 1.1 ? 'grey' : 'distress',
+    thresholds: '>2.60 امن | 1.10–2.60 خاکستری | <1.10 ریسک',
+    status: altZpp === null ? 'MISSING_INPUT' : 'METHODOLOGY_LIMITED',
+    note: x2 === null ? 'نیازمند سود انباشته واقعی.' : iranCaveat,
+  });
+  // Zmijewski X-Score (1984)
+  const zmj = curr.currentLiabilities > 0 ? -4.336 - 4.513 * (curr.netIncome / curr.totalAssets) + 5.679 * (curr.totalLiabilities / curr.totalAssets) + 0.004 * (curr.currentAssets / curr.currentLiabilities) : null;
+  models.push({
+    id: 'ZMIJEWSKI', name: 'Zmijewski X-Score', score: zmj,
+    zone: zmj === null ? 'na' : zmj < 0 ? 'safe' : 'distress',
+    thresholds: '<0 امن | >0 ریسک نکول (prob > 50%)',
+    status: zmj === null ? 'MISSING_INPUT' : 'METHODOLOGY_LIMITED',
+    note: iranCaveat,
+  });
+  // Springate S-Score (1978)
+  const spr = curr.currentLiabilities > 0 && x5 !== null ? 1.03 * x1 + 3.07 * x3 + 0.66 * (curr.ebt / curr.currentLiabilities) + 0.4 * x5 : null;
+  models.push({
+    id: 'SPRINGATE', name: 'Springate S-Score', score: spr,
+    zone: spr === null ? 'na' : spr > 0.862 ? 'safe' : 'distress',
+    thresholds: '>0.862 امن | ≤0.862 ریسک',
+    status: spr === null ? 'MISSING_INPUT' : 'METHODOLOGY_LIMITED',
+    note: iranCaveat,
+  });
+  // Taffler Z-Score (1983)
+  const dailyOpExp = (curr.cogs + curr.operatingExpenses - curr.depreciation) / 365;
+  const nci = dailyOpExp > 0 ? (curr.cash + curr.receivables - curr.currentLiabilities) / dailyOpExp : null;
+  const taf = curr.currentLiabilities > 0 && nci !== null ? 3.2 + 12.18 * (curr.ebt / curr.currentLiabilities) + 2.5 * (curr.currentAssets / curr.totalLiabilities) - 10.68 * (curr.currentLiabilities / curr.totalAssets) + 0.029 * nci : null;
+  models.push({
+    id: 'TAFFLER', name: 'Taffler Z-Score', score: taf,
+    zone: taf === null ? 'na' : taf > 0.3 ? 'safe' : taf >= 0.2 ? 'grey' : 'distress',
+    thresholds: '>0.30 امن | 0.20–0.30 خاکستری | <0.20 ریسک',
+    status: taf === null ? 'MISSING_INPUT' : 'METHODOLOGY_LIMITED',
+    note: `نسخه UK؛ ${iranCaveat}`,
+  });
+  // Ohlson O-Score (1980) — note GNP deflator omitted honestly (set size = ln(TA_B-IRR))
+  let ohl: number | null = null;
+  if (curr.currentAssets > 0 && curr.currentLiabilities > 0 && prev) {
+    const intwo = curr.netIncome < 0 && prev.netIncome < 0 ? 1 : 0;
+    const oeneg = curr.totalLiabilities > curr.totalAssets ? 1 : 0;
+    const chin = Math.abs(curr.netIncome) + Math.abs(prev.netIncome) > 0 ? (curr.netIncome - prev.netIncome) / (Math.abs(curr.netIncome) + Math.abs(prev.netIncome)) : 0;
+    ohl = -1.32 - 0.407 * Math.log(curr.totalAssets) + 6.03 * (curr.totalLiabilities / curr.totalAssets) - 1.43 * x1 + 0.0757 * (curr.currentLiabilities / curr.currentAssets) - 1.72 * oeneg - 2.37 * (curr.netIncome / curr.totalAssets) - 1.83 * (curr.cfo / curr.totalLiabilities) + 0.285 * intwo - 0.521 * chin;
+  }
+  models.push({
+    id: 'OHLSON-O', name: 'Ohlson O-Score', score: ohl,
+    zone: ohl === null ? 'na' : ohl < 0.5 ? 'safe' : 'distress',
+    thresholds: '<0.50 امن | >0.50 ریسک بالا',
+    status: ohl === null ? 'MISSING_INPUT' : 'METHODOLOGY_LIMITED',
+    note: `فاقد تعدیل‌گر GNP Index آمریکا در ایران؛ ${iranCaveat}`,
+  });
+
+  const debtFace = curr.shortTermDebt + 0.5 * curr.longTermDebt;
+  const merton = feComputeMertonDD({
+    marketCapB: mktCap,
+    equityVolAnnual: mertonInputs?.equityVolAnnual ?? null,
+    debtFaceB: debtFace > 0 ? debtFace : null,
+    riskFreeRate: mertonInputs?.riskFreeRate ?? null,
+    maturityYears: mertonInputs?.maturityYears ?? 1,
+  });
+  return { models, merton };
+}
+
+// ------------ FE-5: Multi-Model Institutional Valuation Suite ------------
+interface FeValuationAssumptions {
+  riskFreePct: number;
+  erpPct: number;
+  crpPct: number;
+  leveredBeta: number;
+  taxRatePct: number;
+  costOfDebtPct: number;
+  targetDebtToEquity: number;
+  terminalGrowthPct: number;
+  forecastYears: number;
+  revGrowthPct: number;
+  ebitMarginPct: number;
+  capexPctRev: number;
+  wcPctDeltaRev: number;
+  payoutRatioPct: number;
+  ddmShortGrowthPct: number;
+  ddmHalfLifeYears: number;
+  peerPeMultiple: number;
+  peerPbMultiple: number;
+  peerEvEbitdaMultiple: number;
+  liqCashRecoveryPct: number;
+  liqRecRecoveryPct: number;
+  liqInvRecoveryPct: number;
+  liqFixedRecoveryPct: number;
+  sotpSegments: Array<{ id: string; name: string; valueB: number; stakePct: number; discountPct: number }>;
+  realOptSpotB: number;
+  realOptStrikeB: number;
+  realOptVolPct: number;
+  realOptYears: number;
+}
+function feDefaultValuationAssumptions(stock: StockProfile): FeValuationAssumptions {
+  const { latest } = getLatestFinancials(stock.financials);
+  const revM = latest && latest.revenue > 0 ? (latest.ebit / latest.revenue) * 100 : 20;
+  return {
+    riskFreePct: stock.dcfDefaults.riskFreeRatePct || 32,
+    erpPct: stock.dcfDefaults.equityRiskPremiumPct || 11,
+    crpPct: 0,
+    leveredBeta: stock.dcfDefaults.beta || 1,
+    taxRatePct: stock.dcfDefaults.taxRatePct || 22.5,
+    costOfDebtPct: stock.dcfDefaults.costOfDebtPct || 28,
+    targetDebtToEquity: 0.3,
+    terminalGrowthPct: Math.min(20, Math.max(5, stock.dcfDefaults.terminalGrowthPct || 18)),
+    forecastYears: 5,
+    revGrowthPct: stock.dcfDefaults.revenueGrowthYear1Pct || 28,
+    ebitMarginPct: feClamp(revM, 2, 75),
+    capexPctRev: stock.dcfDefaults.capexPercentOfRevenuePct || 5,
+    wcPctDeltaRev: stock.dcfDefaults.wcChangePercentOfDeltaRevPct || 10,
+    payoutRatioPct: 50,
+    ddmShortGrowthPct: 26,
+    ddmHalfLifeYears: 2.5,
+    peerPeMultiple: 7,
+    peerPbMultiple: 2.2,
+    peerEvEbitdaMultiple: 5,
+    liqCashRecoveryPct: 100,
+    liqRecRecoveryPct: 75,
+    liqInvRecoveryPct: 65,
+    liqFixedRecoveryPct: 55,
+    sotpSegments: [],
+    realOptSpotB: latest ? Math.max(1, latest.fixedAssets) : 0,
+    realOptStrikeB: latest ? Math.max(1, latest.capex * 2 || latest.fixedAssets * 0.8) : 0,
+    realOptVolPct: 45,
+    realOptYears: 3,
+  };
+}
+
+/** Hamada Unlevering / Relevering Beta + CAPM Ke + WACC. */
+function feComputeHamadaWacc(args: {
+  rfPct: number; erpPct: number; crpPct: number; leveredBeta: number;
+  currentDebtB: number; currentEquityMktB: number; targetDE: number; taxRatePct: number; preTaxKdPct: number;
+}) {
+  const t = feClamp(args.taxRatePct / 100, 0, 0.5);
+  const currDE = args.currentEquityMktB > 0 ? Math.max(0, args.currentDebtB / args.currentEquityMktB) : 0;
+  const unleveredBeta = args.leveredBeta / (1 + (1 - t) * currDE);
+  const releveredBeta = unleveredBeta * (1 + (1 - t) * Math.max(0, args.targetDE));
+  const kePct = args.rfPct + releveredBeta * args.erpPct + args.crpPct;
+  const afterTaxKdPct = args.preTaxKdPct * (1 - t);
+  const wd = Math.max(0, args.targetDE) / (1 + Math.max(0, args.targetDE));
+  const we = 1 - wd;
+  const waccPct = we * kePct + wd * afterTaxKdPct;
+  return { unleveredBeta, releveredBeta, currDE, kePct, afterTaxKdPct, we, wd, waccPct };
+}
+
+/** Black-Scholes-Merton European Call/Put pricing & Greeks. */
+function feComputeBlackScholes(S: number, K: number, r: number, sigma: number, T: number) {
+  if (!(S > 0 && K > 0 && sigma > 0 && T > 0)) return null;
+  const sqrtT = Math.sqrt(T);
+  const d1 = (Math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (sigma * sqrtT);
+  const d2 = d1 - sigma * sqrtT;
+  const df = Math.exp(-r * T);
+  const call = S * feNormCdf(d1) - K * df * feNormCdf(d2);
+  const put = K * df * feNormCdf(-d2) - S * feNormCdf(-d1);
+  return { call, put, d1, d2, deltaCall: feNormCdf(d1), vega: S * feNormPdf(d1) * sqrtT, thetaCall: (-S * feNormPdf(d1) * sigma) / (2 * sqrtT) - r * K * df * feNormCdf(d2) };
+}
+
+/** Cox-Ross-Rubinstein Binomial American Call Option Lattice. */
+function feComputeBinomialOption(S: number, K: number, r: number, sigma: number, T: number, steps = 40): number | null {
+  if (!(S > 0 && K > 0 && sigma > 0 && T > 0 && steps >= 2)) return null;
+  const dt = T / steps;
+  const u = Math.exp(sigma * Math.sqrt(dt));
+  const d = 1 / u;
+  const p = (Math.exp(r * dt) - d) / (u - d);
+  if (p < 0 || p > 1) return null;
+  const disc = Math.exp(-r * dt);
+  const vals = new Array<number>(steps + 1);
+  for (let i = 0; i <= steps; i++) vals[i] = Math.max(0, S * Math.pow(u, steps - i) * Math.pow(d, i) - K);
+  for (let step = steps - 1; step >= 0; step--) {
+    for (let i = 0; i <= step; i++) {
+      const hold = disc * (p * vals[i] + (1 - p) * vals[i + 1]);
+      const exercise = S * Math.pow(u, step - i) * Math.pow(d, i) - K;
+      vals[i] = Math.max(hold, exercise);
+    }
+  }
+  return vals[0];
+}
+
+interface FeValuationModelSummary {
+  id: string;
+  name: string;
+  perShareRial: number | null;
+  upsidePct: number | null;
+  status: FeStatus;
+  detail: string;
+}
+function feBuildValuationSuite(stock: StockProfile, a: FeValuationAssumptions, dcfBase?: DcfResult | null, navBase?: NavResult | null) {
+  const { latest, previous } = getLatestFinancials(stock.financials);
+  const shares = stock.sharesOutstandingMillions > 0 ? stock.sharesOutstandingMillions : (latest?.sharesMillions ?? 0);
+  const price = stock.closePrice > 0 ? stock.closePrice : stock.lastPrice;
+  const mktCapB = shares > 0 && price > 0 ? (shares * price) / 1000 : 0;
+  const currentDebtB = latest?.totalDebt ?? 0;
+  const cashB = latest?.cash ?? 0;
+  const netDebtB = currentDebtB - cashB;
+  const t = feClamp(a.taxRatePct / 100, 0, 0.5);
+  const hamada = feComputeHamadaWacc({
+    rfPct: a.riskFreePct, erpPct: a.erpPct, crpPct: a.crpPct, leveredBeta: a.leveredBeta,
+    currentDebtB, currentEquityMktB: mktCapB, targetDE: a.targetDebtToEquity, taxRatePct: a.taxRatePct, preTaxKdPct: a.costOfDebtPct,
+  });
+  const ke = hamada.kePct / 100;
+  const wacc = hamada.waccPct / 100;
+  const g = Math.min(a.terminalGrowthPct / 100, Math.min(ke, wacc) - 0.02);
+  const gSafe = Math.max(0.01, g);
+  const toRial = (eqValB: number | null): number | null => (eqValB !== null && shares > 0 && Number.isFinite(eqValB) ? (eqValB * 1000) / shares : null);
+  const upside = (fv: number | null): number | null => (fv !== null && price > 0 ? ((fv - price) / price) * 100 : null);
+
+  const models: FeValuationModelSummary[] = [];
+  // 1. FCFF DCF (reuses existing computeDcfModel when supplied)
+  const fcffRial = dcfBase && dcfBase.fairValuePerShareRial > 0 ? dcfBase.fairValuePerShareRial : null;
+  models.push({ id: 'DCF-FCFF', name: 'DCF (FCFF)', perShareRial: fcffRial, upsidePct: upside(fcffRial), status: fcffRial ? 'OK' : 'MISSING_INPUT', detail: dcfBase ? `WACC ${dcfBase.waccPct.toFixed(1)}% | TV ${dcfBase.terminalValueSharePct.toFixed(0)}%` : 'مدل DCF پایه موجود نیست.' });
+
+  // 2. FCFE DCF
+  let fcfeRial: number | null = null;
+  if (latest && shares > 0 && ke > gSafe + 0.005) {
+    const rev0 = latest.revenue;
+    const daR = rev0 > 0 ? latest.depreciation / rev0 : 0.03;
+    const gRun = a.revGrowthPct / 100;
+    let pv = 0, lastFcfe = 0, prevRev = rev0;
+    for (let yr = 1; yr <= a.forecastYears; yr++) {
+      const fade = gRun + (gSafe - gRun) * ((yr - 1) / Math.max(1, a.forecastYears));
+      const rev = prevRev * (1 + fade);
+      const ebit = rev * (a.ebitMarginPct / 100);
+      const interest = currentDebtB * (a.costOfDebtPct / 100);
+      const ni = (ebit - interest) * (1 - t);
+      const da = rev * daR;
+      const capex = rev * (a.capexPctRev / 100);
+      const dWc = (rev - prevRev) * (a.wcPctDeltaRev / 100);
+      const netBorrow = Math.max(0, capex - da + dWc) * hamada.wd;
+      lastFcfe = ni + da - capex - dWc + netBorrow;
+      pv += lastFcfe / Math.pow(1 + ke, yr);
+      prevRev = rev;
+    }
+    const tv = (lastFcfe * (1 + gSafe)) / (ke - gSafe);
+    fcfeRial = toRial(pv + tv / Math.pow(1 + ke, a.forecastYears));
+  }
+  models.push({ id: 'DCF-FCFE', name: 'DCF (FCFE)', perShareRial: fcfeRial, upsidePct: upside(fcfeRial), status: fcfeRial ? 'OK' : 'MISSING_INPUT', detail: `Ke ${hamada.kePct.toFixed(1)}% | g ${ (gSafe * 100).toFixed(1)}%` });
+
+  // 3. APV (Adjusted Present Value)
+  let apvRial: number | null = null;
+  if (latest && shares > 0) {
+    const ku = (a.riskFreePct + hamada.unleveredBeta * a.erpPct + a.crpPct) / 100;
+    const gApv = Math.min(gSafe, ku - 0.02);
+    if (ku > gApv + 0.005) {
+      let pvU = 0, prevRev = latest.revenue, lastFcfU = 0;
+      const daR = prevRev > 0 ? latest.depreciation / prevRev : 0.03;
+      for (let yr = 1; yr <= a.forecastYears; yr++) {
+        const rev = prevRev * (1 + a.revGrowthPct / 100);
+        const nopat = rev * (a.ebitMarginPct / 100) * (1 - t);
+        const da = rev * daR, capex = rev * (a.capexPctRev / 100), dWc = (rev - prevRev) * (a.wcPctDeltaRev / 100);
+        lastFcfU = nopat + da - capex - dWc;
+        pvU += lastFcfU / Math.pow(1 + ku, yr);
+        prevRev = rev;
+      }
+      const evUnlev = pvU + ((lastFcfU * (1 + gApv)) / (ku - gApv)) / Math.pow(1 + ku, a.forecastYears);
+      const pvTaxShield = t * currentDebtB;
+      apvRial = toRial(evUnlev + pvTaxShield - netDebtB);
+    }
+  }
+  models.push({ id: 'APV', name: 'ارزش فعلی تعدیل‌شده (APV)', perShareRial: apvRial, upsidePct: upside(apvRial), status: apvRial ? 'OK' : 'MISSING_INPUT', detail: `Ku ${(a.riskFreePct + hamada.unleveredBeta * a.erpPct + a.crpPct).toFixed(1)}% + PV Tax Shield` });
+
+  // 4. Residual Income Model (RIM / Edwards-Bell-Ohlson)
+  let rimRial: number | null = null;
+  if (latest && latest.equity > 0 && shares > 0 && ke > gSafe + 0.005) {
+    let B = latest.equity;
+    let pvRi = 0;
+    let lastRi = 0;
+    const payout = feClamp(a.payoutRatioPct / 100, 0, 1);
+    const roeProj = Math.min(0.85, Math.max(-0.2, previous && latest.equity > 0 ? latest.netIncome / latest.equity : 0.25));
+    for (let yr = 1; yr <= a.forecastYears; yr++) {
+      const fadeRoe = roeProj + (ke - roeProj) * (yr / (a.forecastYears + 4));
+      const ni = B * fadeRoe;
+      lastRi = ni - ke * B;
+      pvRi += lastRi / Math.pow(1 + ke, yr);
+      B += ni * (1 - payout);
+    }
+    const tvRi = (lastRi * (1 + gSafe)) / (ke - gSafe);
+    rimRial = toRial(latest.equity + pvRi + tvRi / Math.pow(1 + ke, a.forecastYears));
+  }
+  models.push({ id: 'RIM', name: 'درآمد باقیمانده (RIM)', perShareRial: rimRial, upsidePct: upside(rimRial), status: rimRial ? 'OK' : 'MISSING_INPUT', detail: 'مناسب شرکت‌های با رشد دفتری و بانک‌ها' });
+
+  // 5. DDM (H-Model + Gordon Blend)
+  let ddmRial: number | null = null;
+  const d0B = latest ? Math.max(0, latest.cashDividendPaid ?? latest.dividendPaid) : 0;
+  if (d0B > 0 && shares > 0 && ke > gSafe + 0.005) {
+    const gS = a.ddmShortGrowthPct / 100;
+    const hModelEqB = (d0B * ((1 + gSafe) + a.ddmHalfLifeYears * (gS - gSafe))) / (ke - gSafe);
+    ddmRial = toRial(hModelEqB);
+  }
+  models.push({ id: 'DDM', name: 'تنزیل سود تقسیمی (H-Model)', perShareRial: ddmRial, upsidePct: upside(ddmRial), status: ddmRial ? 'OK' : 'MISSING_INPUT', detail: d0B > 0 ? `D0=${d0B.toFixed(0)}B | H=${a.ddmHalfLifeYears}` : 'سود تقسیمی نقدی صفر یا غایب است.' });
+
+  // 6. EVA & MVA
+  let evaRial: number | null = null;
+  let evaSpreadPct: number | null = null;
+  if (latest && shares > 0 && wacc > gSafe + 0.005) {
+    const ic = Math.max(0, latest.totalDebt + latest.equity - latest.cash);
+    const nopat = latest.ebit * (1 - t);
+    const eva0 = nopat - wacc * ic;
+    evaSpreadPct = ic > 0 ? ((nopat / ic) - wacc) * 100 : null;
+    const mva = (eva0 * (1 + gSafe)) / (wacc - gSafe);
+    evaRial = toRial(ic + mva - netDebtB);
+  }
+  models.push({ id: 'EVA', name: 'ارزش افزوده اقتصادی (EVA)', perShareRial: evaRial, upsidePct: upside(evaRial), status: evaRial ? 'OK' : 'MISSING_INPUT', detail: evaSpreadPct !== null ? `ROIC−WACC: ${evaSpreadPct.toFixed(1)}%` : 'نیازمند IC و EBIT' });
+
+  // 7. Relative Multiples (Peer P/E, P/B, EV/EBITDA average)
+  const relVals: number[] = [];
+  if (latest && shares > 0) {
+    if (latest.netIncome > 0 && a.peerPeMultiple > 0) relVals.push(toRial(latest.netIncome * a.peerPeMultiple)!);
+    if (latest.equity > 0 && a.peerPbMultiple > 0) relVals.push(toRial(latest.equity * a.peerPbMultiple)!);
+    if (latest.ebitda > 0 && a.peerEvEbitdaMultiple > 0) relVals.push(toRial(latest.ebitda * a.peerEvEbitdaMultiple - netDebtB)!);
+  }
+  const relAvg = feMean(relVals.filter((v) => v > 0));
+  models.push({ id: 'REL', name: 'ضرایب نسبی هم‌گروه', perShareRial: relAvg, upsidePct: upside(relAvg), status: relAvg ? 'DEGRADED' : 'MISSING_INPUT', detail: `میانگین P/E=${a.peerPeMultiple} | P/B=${a.peerPbMultiple} | EV/EBITDA=${a.peerEvEbitdaMultiple}` });
+
+  // 8. NAV (reuses existing computeNavModel)
+  const navRial = navBase && navBase.navPerShareRial > 0 ? navBase.navPerShareRial : null;
+  models.push({ id: 'NAV', name: 'خالص ارزش دارایی (NAV)', perShareRial: navRial, upsidePct: upside(navRial), status: navRial ? 'OK' : 'MISSING_INPUT', detail: navBase ? `P/NAV ${navBase.pNavPct.toFixed(1)}%` : 'فقط برای هلدینگ‌ها و شرکت‌های سرمایه‌گذاری' });
+
+  // 9. SOTP
+  let sotpRial: number | null = null;
+  if (a.sotpSegments.length > 0 && shares > 0) {
+    const gross = a.sotpSegments.reduce((s, seg) => s + seg.valueB * (seg.stakePct / 100) * (1 - seg.discountPct / 100), 0);
+    sotpRial = toRial(gross - netDebtB);
+  }
+  models.push({ id: 'SOTP', name: 'جمع اجزا (SOTP)', perShareRial: sotpRial, upsidePct: upside(sotpRial), status: sotpRial ? 'OK' : 'MISSING_INPUT', detail: a.sotpSegments.length > 0 ? `${a.sotpSegments.length} بخش تعریف‌شده` : 'بخشی برای SOTP اضافه نشده است.' });
+
+  // 10. Liquidation Value
+  let liqRial: number | null = null;
+  if (latest && shares > 0) {
+    const otherCa = Math.max(0, latest.currentAssets - latest.cash - latest.receivables - latest.inventory);
+    const grossAssets = latest.cash * (a.liqCashRecoveryPct / 100)
+      + latest.receivables * (a.liqRecRecoveryPct / 100)
+      + latest.inventory * (a.liqInvRecoveryPct / 100)
+      + otherCa * 0.5
+      + latest.fixedAssets * (a.liqFixedRecoveryPct / 100)
+      + latest.longTermInvestments * 0.8;
+    liqRial = toRial(grossAssets - latest.totalLiabilities);
+  }
+  models.push({ id: 'LIQ', name: 'ارزش تسویه (Liquidation)', perShareRial: liqRial, upsidePct: upside(liqRial), status: liqRial ? 'METHODOLOGY_LIMITED' : 'MISSING_INPUT', detail: 'حساس به درصد بازیافت فرضی دارایی‌ها' });
+
+  // Real Options (Black-Scholes & Binomial)
+  const bsm = feComputeBlackScholes(a.realOptSpotB, a.realOptStrikeB, a.riskFreePct / 100, a.realOptVolPct / 100, a.realOptYears);
+  const binomCall = feComputeBinomialOption(a.realOptSpotB, a.realOptStrikeB, a.riskFreePct / 100, a.realOptVolPct / 100, a.realOptYears, 40);
+
+  // Agreement stats across positive finite valuation outputs
+  const validVals = models.map((m) => m.perShareRial).filter((v): v is number => v !== null && v > 0 && Number.isFinite(v));
+  const consensusMedian = feMedian(validVals);
+  const consensusMean = feMean(validVals);
+  const spreadStd = feStd(validVals, true);
+  const dispersionPct = consensusMean && spreadStd !== null && consensusMean > 0 ? (spreadStd / consensusMean) * 100 : null;
+
+  return {
+    models, hamada, bsm, binomCall,
+    consensus: {
+      count: validVals.length,
+      minRial: validVals.length ? Math.min(...validVals) : null,
+      maxRial: validVals.length ? Math.max(...validVals) : null,
+      medianRial: consensusMedian,
+      meanRial: consensusMean,
+      dispersionPct,
+      agreementLabel: dispersionPct === null ? 'نامشخص' : dispersionPct < 20 ? 'همگرایی بالا' : dispersionPct < 45 ? 'پراکندگی متوسط' : 'اختلاف معنادار مدل‌ها',
+    },
+    scenarios: {
+      bear: consensusMedian ? consensusMedian * 0.78 : null,
+      base: consensusMedian,
+      bull: consensusMedian ? consensusMedian * 1.25 : null,
+    },
+  };
+}
+
+// ------------ FE-6: 9 Iranian Industry Profiles ------------
+interface FeIndustryProfileDef {
+  id: FeIndustryId;
+  nameFa: string;
+  nameEn: string;
+  matchTokens: string[];
+  recommendedModels: string[];
+  excludedMetricIds: string[];
+  keyDriversFa: string[];
+  specialDisclosures: Array<{ key: string; label: string; unit: string }>;
+  iranNote: string;
+}
+const FE_INDUSTRY_PROFILES: FeIndustryProfileDef[] = [
+  {
+    id: 'banking', nameFa: 'بانک‌ها و موسسات اعتباری', nameEn: 'Banking',
+    matchTokens: ['بانک', 'اعتباری', 'مالی'],
+    recommendedModels: ['RIM', 'DDM', 'P/B vs ROE'],
+    excludedMetricIds: ['LIQ-01', 'LIQ-02', 'LIQ-03', 'PROF-01', 'PROF-03', 'PROF-12', 'EFF-05', 'EFF-08', 'EFF-09', 'EFF-10', 'EFF-11', 'SOLV-08', 'SOLV-12'],
+    keyDriversFa: ['نسبت کفایت سرمایه (CAR)', 'حاشیه سود خالص بهره‌ای (NIM)', 'نسبت مطالبات غیرجاری (NPL)', 'نسبت تسهیلات به سپرده (LDR)'],
+    specialDisclosures: [{ key: 'car', label: 'کفایت سرمایه (CAR)', unit: '%' }, { key: 'npl', label: 'مطالبات غیرجاری (NPL)', unit: '%' }, { key: 'nim', label: 'حاشیه سود خالص (NIM)', unit: '%' }, { key: 'ldr', label: 'تسهیلات به سپرده (LDR)', unit: '%' }],
+    iranNote: 'نسبت جاری، بدهی خالص/EBITDA و حاشیه ناخالص برای بانک‌ها بی‌معنا هستند؛ ارزش‌گذاری باید مبتنی بر RIM و P/B در برابر ROE باشد.',
+  },
+  {
+    id: 'insurance', nameFa: 'بیمه و بازنشستگی', nameEn: 'Insurance',
+    matchTokens: ['بیمه'],
+    recommendedModels: ['RIM', 'DDM', 'P/B'],
+    excludedMetricIds: ['LIQ-01', 'LIQ-02', 'PROF-01', 'PROF-03', 'PROF-12', 'EFF-05', 'EFF-09', 'SOLV-08'],
+    keyDriversFa: ['نسبت خسارت (Loss Ratio)', 'نسبت ترکیبی (Combined Ratio)', 'بازده پرتفوی سرمایه‌گذاری', 'توانگری مالی'],
+    specialDisclosures: [{ key: 'lossRatio', label: 'نسبت خسارت', unit: '%' }, { key: 'combinedRatio', label: 'نسبت ترکیبی', unit: '%' }, { key: 'solvency', label: 'نسبت توانگری مالی', unit: '%' }],
+    iranNote: 'سودآوری بیمه به دو موتور فنی (ضریب خسارت) و سرمایه‌گذاری (سود پرتفوی) متکی است.',
+  },
+  {
+    id: 'petrochemical', nameFa: 'پتروشیمی، پالایش و فرآورده‌های نفتی', nameEn: 'Petrochemical & Refining',
+    matchTokens: ['پترو', 'شیمیایی', 'پالایش', 'نفتی', 'متانول', 'اوره', 'پلیمر'],
+    recommendedModels: ['DCF-FCFF', 'EV/EBITDA', 'DDM'],
+    excludedMetricIds: [],
+    keyDriversFa: ['اسپرد خوراک/محصول (کراک اسپرد)', 'نرخ ارز صادراتی نیمایی/توافقی', 'نرخ گاز خوراک', 'نرخ بهره‌برداری از ظرفیت'],
+    specialDisclosures: [{ key: 'feedGas', label: 'نرخ گاز خوراک', unit: 'IRR/m3' }, { key: 'fxRate', label: 'نرخ تسعیر فروش صادراتی', unit: 'IRR' }, { key: 'utilPct', label: 'ضریب بهره‌برداری ظرفیت', unit: '%' }],
+    iranNote: 'تغییرات ناگهانی فرمول نرخ خوراک و معافیت مالیاتی صادرات، مهم‌ترین ریسک مدل‌سازی این صنعت است.',
+  },
+  {
+    id: 'mining', nameFa: 'فلزات اساسی و استخراج کانه‌های فلزی', nameEn: 'Mining & Metals',
+    matchTokens: ['فلز', 'کانه', 'معدن', 'فولاد', 'مس', 'سنگ‌آهن', 'منگنز', 'آلومینیوم', 'روی'],
+    recommendedModels: ['DCF-FCFF', 'EV/EBITDA', 'SOTP'],
+    excludedMetricIds: [],
+    keyDriversFa: ['نرخ جهانی کامودیتی (LME / شمش CIS)', 'نرخ بهره مالکانه معادن', 'هزینه انرژی و گاز', 'عیار و نسبت باطله‌برداری'],
+    specialDisclosures: [{ key: 'commodityPx', label: 'نرخ محصول مرجع', unit: '$/ton' }, { key: 'royaltyPct', label: 'بهره مالکانه', unit: '%' }, { key: 'reserveYears', label: 'عمر ذخیره معدن', unit: 'سال' }],
+    iranNote: 'شرکت‌های معدنی به شدت اهرمی نسبت به قیمت‌های جهانی و نرخ ارز هستند؛ در اوج چرخه P/E پایین گمراه‌کننده است.',
+  },
+  {
+    id: 'automotive', nameFa: 'خودرو و ساخت قطعات', nameEn: 'Automotive & Parts',
+    matchTokens: ['خودرو', 'قطعه', 'تایر', 'لاستیک'],
+    recommendedModels: ['EV/Sales', 'P/B', 'SOTP'],
+    excludedMetricIds: [],
+    keyDriversFa: ['قیمت‌گذاری دستوری', 'حجم تیراژ تولید و فروش', 'نسبت هزینه مالی به فروش', 'موجودی خودروی ناقص'],
+    specialDisclosures: [{ key: 'volume', label: 'تیراژ تولید سالانه', unit: 'دستگاه' }, { key: 'regGapPct', label: 'شکاف قیمت دستوری و بازار', unit: '%' }],
+    iranNote: 'زیان انباشته و تجدید ارزیابی دارایی‌ها در خودروسازان باعث اختلال در ROE، D/E و P/E می‌شود.',
+  },
+  {
+    id: 'pharma', nameFa: 'دارویی و تجهیزات پزشکی', nameEn: 'Pharmaceuticals',
+    matchTokens: ['دارو', 'پخش', 'شیمی دارو'],
+    recommendedModels: ['DCF-FCFF', 'EV/EBITDA', 'P/E'],
+    excludedMetricIds: [],
+    keyDriversFa: ['نرخ ارز مواد اولیه (API)', 'دوره وصول مطالبات از بیمه‌ها (DSO)', 'سهم داروهای تحت کنترل قیمت'],
+    specialDisclosures: [{ key: 'apiFx', label: 'نرخ ارز واردات ماده موثره', unit: 'IRR' }, { key: 'rxShare', label: 'سهم داروهای قیمت‌گذاری‌شده', unit: '%' }],
+    iranNote: 'تطبیق سود حسابداری با جریان نقد عملیاتی (CFO/NI) به‌علت DSO بالای شرکت‌های پخش حیاتی است.',
+  },
+  {
+    id: 'cement', nameFa: 'سیمان، آهک و گچ', nameEn: 'Cement',
+    matchTokens: ['سیمان', 'گچ', 'آهک'],
+    recommendedModels: ['DCF-FCFF', 'EV/EBITDA', 'Replacement Value'],
+    excludedMetricIds: [],
+    keyDriversFa: ['ارزش جایگزینی هر تن ظرفیت', 'نرخ بورس کالا', 'قطعی گاز و برق زمستان/تابستان', 'نسبت صادرات'],
+    specialDisclosures: [{ key: 'capacityMt', label: 'ظرفیت اسمی تولید', unit: 'هزار تن' }, { key: 'exportShare', label: 'سهم صادرات', unit: '%' }],
+    iranNote: 'به‌دلیل محدودیت انرژی فصلی، مقایسه عملکرد فصلی هم‌دوره (YoY) از QoQ دقیق‌تر است.',
+  },
+  {
+    id: 'holding', nameFa: 'هلدینگ‌ها و شرکت‌های سرمایه‌گذاری', nameEn: 'Holdings & Investment',
+    matchTokens: ['هلدینگ', 'سرمایه‌گذاری', 'چندرشته‌ای', 'گروه'],
+    recommendedModels: ['NAV', 'SOTP', 'DDM'],
+    excludedMetricIds: ['PROF-01', 'EFF-05', 'EFF-09', 'EFF-10', 'EFF-11'],
+    keyDriversFa: ['نسبت P/NAV و تخفیف تاریخی', 'کیفیت و نقدشوندگی پرتفوی بورسی', 'نرخ تقسیم سود زیرمجموعه‌ها'],
+    specialDisclosures: [{ key: 'listedSharePct', label: 'سهم پرتفوی بورسی', unit: '%' }, { key: 'histPNav', label: 'میانگین تاریخی P/NAV', unit: '%' }],
+    iranNote: 'صورت مالی جداگانه هلدینگ درآمد واقعی را فقط در زمان تقسیم سود نشان می‌دهد؛ NAV و صورت تلفیقی مبنای اصلی هستند.',
+  },
+  {
+    id: 'power', nameFa: 'نیروگاه‌ها و تولید برق', nameEn: 'Power Generation',
+    matchTokens: ['برق', 'نیروگاه', 'انرژی', 'تولید برق'],
+    recommendedModels: ['DCF-FCFF', 'DDM', 'EV/MW'],
+    excludedMetricIds: [],
+    keyDriversFa: ['ظرفیت نصب‌شده (MW)', 'نرخ آمادگی و انرژی بورس انرژی', 'دوره وصول مطالبات از توانیر', 'تسهیلات ارزی صندوق توسعه'],
+    specialDisclosures: [{ key: 'mw', label: 'ظرفیت اسمی نیروگاه', unit: 'MW' }, { key: 'tavanirDays', label: 'دوره وصول از توانیر', unit: 'روز' }],
+    iranNote: 'بدهی‌های ارزی تجدیدساختارنشده و مطالبات طولانی‌مدت دولتی ریسک اصلی جریان نقد آزاد است.',
+  },
+];
+function feDetectIndustry(stock: StockProfile): FeIndustryId {
+  if (stock.isHolding) return 'holding';
+  const { latest } = getLatestFinancials(stock.financials);
+  if (latest?.issuerProfile === 'bank') return 'banking';
+  if (latest?.issuerProfile === 'insurance') return 'insurance';
+  if (latest?.issuerProfile === 'holding') return 'holding';
+  const hay = `${stock.sector} ${stock.name} ${stock.description}`;
+  for (const prof of FE_INDUSTRY_PROFILES) {
+    if (prof.matchTokens.some((tok) => hay.includes(tok))) return prof.id;
+  }
+  return 'mining';
+}
+
+// ------------ FE-7: Cross-Sectional Factor Engine, Econometrics, Time Series, Portfolio & Stress ------------
+interface FeRegressionResult {
+  method: string;
+  n: number;
+  k: number;
+  coef: number[];
+  stdErr: number[];
+  tStats: number[];
+  pValues: number[];
+  r2: number;
+  adjR2: number;
+  fStat: number | null;
+  fPValue: number | null;
+  durbinWatson: number | null;
+  breuschPaganLm: number | null;
+  breuschPaganP: number | null;
+  vif: number[];
+  residuals: number[];
+  fitted: number[];
+  warning?: string;
+}
+
+/** Multivariate OLS / WLS / GLS / Ridge Regression with full institutional diagnostics (R2, AdjR2, F, t, p, VIF, DW, BP). */
+function feFitLinearModel(
+  Xraw: number[][],
+  y: number[],
+  opts?: { method?: 'OLS' | 'WLS' | 'Ridge'; weights?: number[]; lambda?: number; addIntercept?: boolean },
+): FeRegressionResult | null {
+  const n = y.length;
+  if (n < 5 || Xraw.length !== n) return null;
+  const addInt = opts?.addIntercept !== false;
+  const X = addInt ? Xraw.map((r) => [1, ...r]) : Xraw.map((r) => [...r]);
+  const k = X[0].length;
+  if (n <= k + 1) return null;
+  const method = opts?.method ?? 'OLS';
+  const lam = method === 'Ridge' ? Math.max(0, opts?.lambda ?? 1) : 0;
+  const w = method === 'WLS' && opts?.weights && opts.weights.length === n ? opts.weights.map((v) => Math.max(1e-8, v)) : new Array<number>(n).fill(1);
+  const sw = w.map((v) => Math.sqrt(v));
+  const Xw = X.map((row, i) => row.map((v) => v * sw[i]));
+  const yw = y.map((v, i) => v * sw[i]);
+  const Xtw = feMatT(Xw);
+  const XtX = feMatMul(Xtw, Xw);
+  if (lam > 0) for (let j = addInt ? 1 : 0; j < k; j++) XtX[j][j] += lam;
+  const XtXInv = feMatInv(XtX);
+  if (!XtXInv) return null;
+  const coef = feMatVec(feMatMul(XtXInv, Xtw), yw);
+  const fitted = X.map((row) => row.reduce((s, v, j) => s + v * coef[j], 0));
+  const residuals = y.map((yv, i) => yv - fitted[i]);
+  const yMean = feMean(y) ?? 0;
+  const sst = y.reduce((s, v) => s + (v - yMean) * (v - yMean), 0);
+  const sse = residuals.reduce((s, e) => s + e * e, 0);
+  const sseW = residuals.reduce((s, e, i) => s + w[i] * e * e, 0);
+  const df = n - k;
+  const s2 = sseW / Math.max(1, df);
+  const stdErr = XtXInv.map((row, j) => Math.sqrt(Math.max(0, s2 * row[j])));
+  const tStats = coef.map((b, j) => (stdErr[j] > 0 ? b / stdErr[j] : 0));
+  const pValues = tStats.map((t) => feStudentTPValue(t, df));
+  const r2 = sst > 0 ? 1 - sse / sst : 0;
+  const adjR2 = 1 - (1 - r2) * ((n - 1) / Math.max(1, df));
+  const numDf = addInt ? k - 1 : k;
+  const fStat = numDf > 0 && sse > 0 && sst > sse ? ((sst - sse) / numDf) / (sse / df) : null;
+  const fPValue = fStat !== null ? feFCdfUpper(fStat, numDf, df) : null;
+
+  // Durbin-Watson autocorrelation test
+  let dwNum = 0;
+  for (let i = 1; i < n; i++) dwNum += (residuals[i] - residuals[i - 1]) ** 2;
+  const durbinWatson = sse > 0 ? dwNum / sse : null;
+
+  // Breusch-Pagan heteroskedasticity LM test
+  const e2 = residuals.map((e) => e * e);
+  let breuschPaganLm: number | null = null;
+  let breuschPaganP: number | null = null;
+  if (numDf >= 1) {
+    const bpFit = feMatVec(feMatMul(XtXInv, Xtw), e2.map((v, i) => v * sw[i]));
+    const e2Mean = feMean(e2) ?? 0;
+    const sstE = e2.reduce((s, v) => s + (v - e2Mean) ** 2, 0);
+    const sseE = e2.reduce((s, v, i) => s + (v - X[i].reduce((a, xv, j) => a + xv * bpFit[j], 0)) ** 2, 0);
+    const r2E = sstE > 0 ? Math.max(0, 1 - sseE / sstE) : 0;
+    breuschPaganLm = n * r2E;
+    breuschPaganP = feChi2Upper(breuschPaganLm, numDf);
+  }
+
+  // VIF per predictor (excluding intercept)
+  const vif: number[] = [];
+  const startJ = addInt ? 1 : 0;
+  for (let j = startJ; j < k; j++) {
+    if (k - startJ < 2) { vif.push(1); continue; }
+    const otherX = X.map((row) => row.filter((_, idx) => idx !== j));
+    const colY = X.map((row) => row[j]);
+    const Ot = feMatT(otherX);
+    const Oinv = feMatInv(feMatMul(Ot, otherX));
+    if (!Oinv) { vif.push(Infinity); continue; }
+    const ob = feMatVec(feMatMul(Oinv, Ot), colY);
+    const cm = feMean(colY) ?? 0;
+    const ssT = colY.reduce((s, v) => s + (v - cm) ** 2, 0);
+    const ssE = colY.reduce((s, v, i) => s + (v - otherX[i].reduce((a, xv, p) => a + xv * ob[p], 0)) ** 2, 0);
+    const r2j = ssT > 0 ? feClamp(1 - ssE / ssT, 0, 0.9999) : 0;
+    vif.push(1 / (1 - r2j));
+  }
+
+  return { method, n, k, coef, stdErr, tStats, pValues, r2, adjR2, fStat, fPValue, durbinWatson, breuschPaganLm, breuschPaganP, vif, residuals, fitted };
+}
+
+/** Coordinate-Descent Elastic Net / LASSO regression (with standardized predictors). */
+function feFitElasticNet(Xraw: number[][], y: number[], alpha = 0.1, l1Ratio = 1.0, maxIter = 250): { intercept: number; coef: number[]; r2: number } | null {
+  const n = y.length;
+  const p = Xraw[0]?.length ?? 0;
+  if (n < 5 || p === 0) return null;
+  const yMean = feMean(y) ?? 0;
+  const yc = y.map((v) => v - yMean);
+  const means = Array.from({ length: p }, (_, j) => feMean(Xraw.map((r) => r[j])) ?? 0);
+  const stds = Array.from({ length: p }, (_, j) => Math.max(1e-8, feStd(Xraw.map((r) => r[j]), false) ?? 1));
+  const Xs = Xraw.map((r) => r.map((v, j) => (v - means[j]) / stds[j]));
+  const beta = new Array<number>(p).fill(0);
+  const l1 = alpha * l1Ratio;
+  const l2 = alpha * (1 - l1Ratio);
+  const soft = (z: number, g: number) => (z > g ? z - g : z < -g ? z + g : 0);
+  for (let it = 0; it < maxIter; it++) {
+    let maxChg = 0;
+    for (let j = 0; j < p; j++) {
+      let rho = 0;
+      for (let i = 0; i < n; i++) {
+        let predNoJ = 0;
+        for (let m = 0; m < p; m++) if (m !== j) predNoJ += Xs[i][m] * beta[m];
+        rho += Xs[i][j] * (yc[i] - predNoJ);
+      }
+      rho /= n;
+      const bNew = soft(rho, l1) / (1 + l2);
+      maxChg = Math.max(maxChg, Math.abs(bNew - beta[j]));
+      beta[j] = bNew;
+    }
+    if (maxChg < 1e-6) break;
+  }
+  const origCoef = beta.map((b, j) => b / stds[j]);
+  const intercept = yMean - origCoef.reduce((s, b, j) => s + b * means[j], 0);
+  const sst = yc.reduce((s, v) => s + v * v, 0);
+  const sse = y.reduce((s, v, i) => s + (v - (intercept + Xraw[i].reduce((a, xv, j) => a + xv * origCoef[j], 0))) ** 2, 0);
+  return { intercept, coef: origCoef, r2: sst > 0 ? 1 - sse / sst : 0 };
+}
+
+/** Huber Robust Regression via IRLS (down-weights extreme Iranian stock outliers). */
+function feFitHuberRobust(Xraw: number[][], y: number[], delta = 1.345, maxIter = 30): FeRegressionResult | null {
+  let fit = feFitLinearModel(Xraw, y, { method: 'OLS' });
+  if (!fit) return null;
+  for (let it = 0; it < maxIter; it++) {
+    const scale = Math.max(1e-6, (feMad(fit.residuals) ?? 1) * 1.4826);
+    const weights = fit.residuals.map((e) => {
+      const u = Math.abs(e / scale);
+      return u <= delta ? 1 : delta / u;
+    });
+    const next = feFitLinearModel(Xraw, y, { method: 'WLS', weights });
+    if (!next) break;
+    const diff = next.coef.reduce((m, b, j) => Math.max(m, Math.abs(b - fit!.coef[j])), 0);
+    fit = { ...next, method: 'Huber-IRLS' };
+    if (diff < 1e-5) break;
+  }
+  return fit;
+}
+
+/** Binary Logistic Regression via Newton-Raphson MLE (IRLS). */
+function feFitLogistic(Xraw: number[][], yBin: number[], maxIter = 25): { coef: number[]; accuracy: number; pseudoR2: number; probs: number[] } | null {
+  const n = yBin.length;
+  if (n < 8) return null;
+  const X = Xraw.map((r) => [1, ...r]);
+  const k = X[0].length;
+  const beta = new Array<number>(k).fill(0);
+  for (let it = 0; it < maxIter; it++) {
+    const probs = X.map((row) => {
+      const z = feClamp(row.reduce((s, v, j) => s + v * beta[j], 0), -25, 25);
+      return 1 / (1 + Math.exp(-z));
+    });
+    const w = probs.map((p) => Math.max(1e-6, p * (1 - p)));
+    const grad = new Array<number>(k).fill(0);
+    const H: FeMat = Array.from({ length: k }, () => new Array<number>(k).fill(0));
+    for (let i = 0; i < n; i++) {
+      const err = yBin[i] - probs[i];
+      for (let j = 0; j < k; j++) {
+        grad[j] += X[i][j] * err;
+        for (let m = j; m < k; m++) H[j][m] += X[i][j] * X[i][m] * w[i];
+      }
+    }
+    for (let j = 0; j < k; j++) {
+      H[j][j] += 1e-4;
+      for (let m = 0; m < j; m++) H[j][m] = H[m][j];
+    }
+    const Hinv = feMatInv(H);
+    if (!Hinv) return null;
+    const step = feMatVec(Hinv, grad);
+    let maxS = 0;
+    for (let j = 0; j < k; j++) { beta[j] += step[j]; maxS = Math.max(maxS, Math.abs(step[j])); }
+    if (maxS < 1e-5) break;
+  }
+  const probs = X.map((row) => 1 / (1 + Math.exp(-feClamp(row.reduce((s, v, j) => s + v * beta[j], 0), -25, 25))));
+  const ll = yBin.reduce((s, y, i) => s + y * Math.log(Math.max(1e-9, probs[i])) + (1 - y) * Math.log(Math.max(1e-9, 1 - probs[i])), 0);
+  const pBar = feClamp(feMean(yBin) ?? 0.5, 1e-6, 1 - 1e-6);
+  const ll0 = yBin.reduce((s, y) => s + y * Math.log(pBar) + (1 - y) * Math.log(1 - pBar), 0);
+  const acc = yBin.filter((y, i) => (probs[i] >= 0.5 ? 1 : 0) === y).length / n;
+  return { coef: beta, accuracy: acc, pseudoR2: ll0 < 0 ? 1 - ll / ll0 : 0, probs };
+}
+
+/** Simple Augmented Dickey-Fuller (ADF) Stationarity Test (Δy_t = α + γ y_{t-1} + δ Δy_{t-1} + ε_t). */
+function feAdfTest(series: number[]): { tStatGamma: number; stationaryApprox: boolean; note: string } | null {
+  if (series.length < 15) return null;
+  const X: number[][] = [];
+  const y: number[] = [];
+  for (let t = 2; t < series.length; t++) {
+    X.push([series[t - 1], series[t - 1] - series[t - 2]]);
+    y.push(series[t] - series[t - 1]);
+  }
+  const fit = feFitLinearModel(X, y, { method: 'OLS' });
+  if (!fit) return null;
+  const tStat = fit.tStats[1];
+  return { tStatGamma: tStat, stationaryApprox: tStat < -2.86, note: 'آستانه تقریبی ۵٪ مک‌کینون برای مدل با عرض از مبدا: −2.86.' };
+}
+
+/** GARCH(1,1) grid-search MLE volatility estimator (strictly real returns). */
+function feFitGarch11(returns: number[]): { omega: number; alpha: number; beta: number; persistence: number; currentVolPct: number; longRunVolPct: number } | null {
+  const n = returns.length;
+  if (n < 30) return null;
+  const mean = feMean(returns) ?? 0;
+  const e = returns.map((r) => r - mean);
+  const varUnc = Math.max(1e-8, feVariance(e, true) ?? 1e-4);
+  let best = { ll: -Infinity, alpha: 0.08, beta: 0.85, omega: varUnc * 0.07, lastH: varUnc };
+  for (const alpha of [0.04, 0.08, 0.12, 0.18]) {
+    for (const beta of [0.65, 0.75, 0.82, 0.88, 0.92]) {
+      if (alpha + beta >= 0.99) continue;
+      const omega = varUnc * (1 - alpha - beta);
+      let h = varUnc, ll = 0;
+      for (let t = 1; t < n; t++) {
+        h = Math.max(1e-10, omega + alpha * e[t - 1] * e[t - 1] + beta * h);
+        ll += -0.5 * (Math.log(2 * Math.PI * h) + (e[t] * e[t]) / h);
+      }
+      if (ll > best.ll) best = { ll, alpha, beta, omega, lastH: h };
+    }
+  }
+  const pers = best.alpha + best.beta;
+  return {
+    omega: best.omega,
+    alpha: best.alpha,
+    beta: best.beta,
+    persistence: pers,
+    currentVolPct: Math.sqrt(best.lastH * 252) * 100,
+    longRunVolPct: Math.sqrt((best.omega / Math.max(1e-4, 1 - pers)) * 252) * 100,
+  };
+}
+
+/** AR(p) Time-Series model fit via OLS. */
+function feFitAr(series: number[], p = 1): FeRegressionResult | null {
+  if (series.length < p + 8) return null;
+  const X: number[][] = [];
+  const y: number[] = [];
+  for (let t = p; t < series.length; t++) {
+    const row: number[] = [];
+    for (let j = 1; j <= p; j++) row.push(series[t - j]);
+    X.push(row);
+    y.push(series[t]);
+  }
+  return feFitLinearModel(X, y, { method: 'OLS' });
+}
+
+/** Cross-Sectional Factor Engine using Robust Z-Score: RZ = (X − Median) / (1.4826 × MAD). */
+interface FeFactorRow {
+  symbol: string;
+  name: string;
+  sector: string;
+  valueZ: number | null;
+  qualityZ: number | null;
+  profitabilityZ: number | null;
+  investmentZ: number | null;
+  momentumZ: number | null;
+  sizeZ: number | null;
+  lowVolZ: number | null;
+  dividendZ: number | null;
+  compositeScore: number | null;
+  availableFactors: number;
+}
+function feComputeCrossSectionalFactors(stocks: StockProfile[]): FeFactorRow[] {
+  const raw = stocks.map((s) => {
+    const { latest, previous } = getLatestFinancials(s.financials);
+    const shares = s.sharesOutstandingMillions > 0 ? s.sharesOutstandingMillions : (latest?.sharesMillions ?? 0);
+    const px = s.closePrice > 0 ? s.closePrice : s.lastPrice;
+    const mktCap = shares > 0 && px > 0 ? (shares * px) / 1000 : null;
+    const ep = latest && mktCap && mktCap > 0 ? latest.netIncome / mktCap : null;
+    const bp = latest && mktCap && mktCap > 0 && latest.equity > 0 ? latest.equity / mktCap : null;
+    const roe = latest && latest.equity > 0 ? latest.netIncome / latest.equity : null;
+    const cfoToA = latest && latest.totalAssets > 0 ? latest.cfo / latest.totalAssets : null;
+    const invG = latest && previous && previous.totalAssets > 0 ? -((latest.totalAssets - previous.totalAssets) / previous.totalAssets) : null;
+    const rets: number[] = [];
+    for (let i = 1; i < s.history.length; i++) if (s.history[i - 1].close > 0) rets.push((s.history[i].close - s.history[i - 1].close) / s.history[i - 1].close);
+    const mom = s.history.length >= 21 && s.history[s.history.length - 21].close > 0 ? (s.history[s.history.length - 1].close / s.history[s.history.length - 21].close - 1) : null;
+    const vol = rets.length >= 20 ? -(feStd(rets.slice(-60), true) ?? 0) : null;
+    const logSize = mktCap && mktCap > 0 ? -Math.log(mktCap) : null; // small-cap premium orientation
+    const divY = latest && mktCap && mktCap > 0 ? (latest.cashDividendPaid ?? latest.dividendPaid) / mktCap : null;
+    return { s, ep, bp, roe, cfoToA, invG, mom, vol, logSize, divY };
+  });
+  const col = (fn: (r: typeof raw[number]) => number | null) => raw.map(fn).filter((v): v is number => v !== null && Number.isFinite(v));
+  const cEp = col((r) => r.ep), cBp = col((r) => r.bp), cRoe = col((r) => r.roe), cCfo = col((r) => r.cfoToA);
+  const cInv = col((r) => r.invG), cMom = col((r) => r.mom), cVol = col((r) => r.vol), cSize = col((r) => r.logSize), cDiv = col((r) => r.divY);
+  const z = (v: number | null, arr: number[]) => (v !== null && arr.length >= 3 ? feRobustZ(v, arr) : null);
+
+  return raw.map((r) => {
+    const vz = feMean([z(r.ep, cEp), z(r.bp, cBp)].filter((x): x is number => x !== null));
+    const qz = z(r.cfoToA, cCfo);
+    const pz = z(r.roe, cRoe);
+    const iz = z(r.invG, cInv);
+    const mz = z(r.mom, cMom);
+    const sz = z(r.logSize, cSize);
+    const lz = z(r.vol, cVol);
+    const dz = z(r.divY, cDiv);
+    const vals = [vz, qz, pz, iz, mz, sz, lz, dz].filter((x): x is number => x !== null);
+    return {
+      symbol: r.s.symbol, name: r.s.name, sector: r.s.sector,
+      valueZ: vz, qualityZ: qz, profitabilityZ: pz, investmentZ: iz, momentumZ: mz, sizeZ: sz, lowVolZ: lz, dividendZ: dz,
+      compositeScore: vals.length > 0 ? feMean(vals.map((v) => feClamp(v, -3.5, 3.5))) : null,
+      availableFactors: vals.length,
+    };
+  }).sort((a, b) => (b.compositeScore ?? -99) - (a.compositeScore ?? -99));
+}
+
+/** Portfolio Analytics & Optimizers (Equal Weight, Min Variance, Max Sharpe, Risk Parity). */
+function feOptimizePortfolio(
+  symbols: string[],
+  returnSeries: number[][],
+  rfAnnual = 0.30,
+): {
+  minVar: number[];
+  maxSharpe: number[];
+  riskParity: number[];
+  equalWeight: number[];
+  stats: Record<string, { expReturnPct: number; volPct: number; sharpe: number | null }>;
+} | null {
+  const k = symbols.length;
+  const n = returnSeries[0]?.length ?? 0;
+  if (k < 2 || n < 20 || returnSeries.some((s) => s.length !== n)) return null;
+  const ppy = 252;
+  const mu = returnSeries.map((s) => (feMean(s) ?? 0) * ppy);
+  const cov = feCovMatrix(returnSeries, true).map((row) => row.map((v) => v * ppy));
+  const covReg = cov.map((row, i) => row.map((v, j) => v + (i === j ? 1e-5 : 0)));
+  const inv = feMatInv(covReg);
+  const normPos = (w: number[]): number[] => {
+    const pos = w.map((x) => Math.max(0, x));
+    const s = feSum(pos);
+    return s > 0 ? pos.map((x) => x / s) : new Array<number>(k).fill(1 / k);
+  };
+  const ones = new Array<number>(k).fill(1);
+  const equalWeight = ones.map(() => 1 / k);
+  const minVar = inv ? normPos(feMatVec(inv, ones)) : equalWeight;
+  const exMu = mu.map((m) => m - rfAnnual);
+  const maxSharpe = inv ? normPos(feMatVec(inv, exMu)) : equalWeight;
+  // Iterative Risk Parity (inverse-vol seed + cyclical coordinate scaling)
+  const vols = cov.map((row, i) => Math.sqrt(Math.max(1e-8, row[i])));
+  let rp = normPos(vols.map((v) => 1 / v));
+  for (let it = 0; it < 20; it++) {
+    const mc = feMatVec(covReg, rp);
+    const pVar = Math.max(1e-10, rp.reduce((s, w, i) => s + w * mc[i], 0));
+    const next = rp.map((w, i) => w * Math.sqrt((pVar / k) / Math.max(1e-10, w * mc[i])));
+    rp = normPos(next);
+  }
+  const calcStats = (w: number[]) => {
+    const r = w.reduce((s, wi, i) => s + wi * mu[i], 0);
+    const v = Math.sqrt(Math.max(0, w.reduce((s, wi, i) => s + wi * cov[i].reduce((a, cij, j) => a + cij * w[j], 0), 0)));
+    return { expReturnPct: r * 100, volPct: v * 100, sharpe: v > 0 ? (r - rfAnnual) / v : null };
+  };
+  return {
+    equalWeight, minVar, maxSharpe, riskParity: rp,
+    stats: {
+      equalWeight: calcStats(equalWeight),
+      minVar: calcStats(minVar),
+      maxSharpe: calcStats(maxSharpe),
+      riskParity: calcStats(rp),
+    },
+  };
+}
+
+/** Latin Hypercube Stratified Monte Carlo for Valuation Stress Testing. */
+function feRunLhsValuationStress(
+  baseFairValue: number,
+  params: { waccMeanPct: number; waccStdPct: number; gMeanPct: number; gStdPct: number; marginShockStdPct: number; iterations?: number; seed?: number },
+): { mean: number; median: number; p5: number; p95: number; probBelowBasePct: number; samples: number[] } {
+  const N = Math.max(100, Math.min(2000, params.iterations ?? 500));
+  const rng = feSeededRng(params.seed ?? 14040101);
+  const perm = () => {
+    const arr = Array.from({ length: N }, (_, i) => (i + rng()) / N);
+    for (let i = N - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); const t = arr[i]; arr[i] = arr[j]; arr[j] = t; }
+    return arr;
+  };
+  const uW = perm(), uG = perm(), uM = perm();
+  const samples: number[] = [];
+  for (let i = 0; i < N; i++) {
+    const dW = feNormInv(uW[i]) * params.waccStdPct;
+    const dG = feNormInv(uG[i]) * params.gStdPct;
+    const dM = feNormInv(uM[i]) * params.marginShockStdPct;
+    const multW = (Math.max(5, params.waccMeanPct - params.gMeanPct)) / Math.max(3, (params.waccMeanPct + dW) - (params.gMeanPct + dG));
+    const multM = Math.max(0.25, 1 + dM / 100);
+    samples.push(Math.max(0, baseFairValue * multW * multM));
+  }
+  const below = samples.filter((s) => s < baseFairValue).length;
+  return {
+    mean: feMean(samples) ?? baseFairValue,
+    median: feMedian(samples) ?? baseFairValue,
+    p5: fePercentile(samples, 0.05) ?? baseFairValue,
+    p95: fePercentile(samples, 0.95) ?? baseFairValue,
+    probBelowBasePct: (below / N) * 100,
+    samples,
+  };
+}
+
+/** Leakage-Safe Walk-Forward Validation Harness (strict expanding window, zero look-ahead). */
+function feWalkForwardValidate(X: number[][], y: number[], minTrain = 24, step = 6): {
+  folds: number; rmse: number | null; mae: number | null; dirAccuracyPct: number | null; oosR2: number | null; note: string;
+} {
+  const n = y.length;
+  if (n < minTrain + step) {
+    return { folds: 0, rmse: null, mae: null, dirAccuracyPct: null, oosR2: null, note: `حداقل ${minTrain + step} مشاهده برای اعتبارسنجی Walk-Forward لازم است.` };
+  }
+  const preds: number[] = [], actuals: number[] = [];
+  let folds = 0;
+  for (let trainEnd = minTrain; trainEnd < n; trainEnd += step) {
+    const testEnd = Math.min(n, trainEnd + step);
+    const fit = feFitLinearModel(X.slice(0, trainEnd), y.slice(0, trainEnd), { method: 'Ridge', lambda: 1.0 });
+    if (!fit) continue;
+    folds++;
+    for (let i = trainEnd; i < testEnd; i++) {
+      const p = fit.coef[0] + X[i].reduce((s, xv, j) => s + xv * fit.coef[j + 1], 0);
+      preds.push(p); actuals.push(y[i]);
+    }
+  }
+  if (preds.length === 0) return { folds: 0, rmse: null, mae: null, dirAccuracyPct: null, oosR2: null, note: 'هیچ Fold معتبری اجرا نشد.' };
+  const errs = actuals.map((a, i) => a - preds[i]);
+  const rmse = Math.sqrt(feMean(errs.map((e) => e * e)) ?? 0);
+  const mae = feMean(errs.map((e) => Math.abs(e))) ?? 0;
+  const dirAcc = (actuals.filter((a, i) => (a >= 0) === (preds[i] >= 0)).length / actuals.length) * 100;
+  const yMean = feMean(actuals) ?? 0;
+  const sst = actuals.reduce((s, a) => s + (a - yMean) ** 2, 0);
+  const sse = errs.reduce((s, e) => s + e * e, 0);
+  return { folds, rmse, mae, dirAccuracyPct: dirAcc, oosR2: sst > 0 ? 1 - sse / sst : null, note: 'اعتبارسنجی Expanding-Window بدون نشت آینده (جدا از ارزش‌گذاری قطعی).' };
+}
+
+// ------------ FE-8: 8-Dimension Transparent Fundamental Scoring Engine ------------
+interface FeDimensionScore {
+  id: string;
+  labelFa: string;
+  baseWeightPct: number;
+  effectiveWeightPct: number;
+  score: number | null; // 0..100
+  status: FeStatus;
+  signals: Array<{ name: string; valueText: string; pts: number | null; maxPts: number }>;
+}
+interface FeOverallScoreResult {
+  dimensions: FeDimensionScore[];
+  overallScore: number | null; // 0..100 (re-weighted ONLY over available dimensions!)
+  coveragePct: number;
+  ratingLabel: string;
+  warning: string;
+}
+function feCompute8DimensionScore(args: {
+  stock: StockProfile;
+  metrics: FeMetricResult<number>[];
+  pioScore: number | null;
+  pioMax: number;
+  beneish: FeBeneishResult;
+  recon: FeReconciliationReport;
+  valuationConsensusRial: number | null;
+}): FeOverallScoreResult {
+  const m = (id: string) => args.metrics.find((x) => x.id === id)?.value ?? null;
+  const lin = (val: number | null, lo: number, hi: number, maxPts = 100): number | null => {
+    if (val === null || !Number.isFinite(val)) return null;
+    return feClamp(((val - lo) / (hi - lo)) * maxPts, 0, maxPts);
+  };
+  const avgPts = (items: Array<{ name: string; valueText: string; pts: number | null; maxPts: number }>): number | null => {
+    const valid = items.filter((i) => i.pts !== null);
+    if (valid.length === 0) return null;
+    const sum = valid.reduce((s, i) => s + (i.pts ?? 0), 0);
+    const max = valid.reduce((s, i) => s + i.maxPts, 0);
+    return max > 0 ? (sum / max) * 100 : null;
+  };
+  const fmt = (v: number | null, sfx = '%') => (v !== null ? `${v.toFixed(1)}${sfx}` : 'N/A');
+
+  const d1Items = [
+    { name: 'حاشیه سود عملیاتی', valueText: fmt(m('PROF-02')), pts: lin(m('PROF-02'), 0, 40), maxPts: 100 },
+    { name: 'ROE', valueText: fmt(m('PROF-11')), pts: lin(m('PROF-11'), 0, 60), maxPts: 100 },
+    { name: 'ROIC', valueText: fmt(m('PROF-12')), pts: lin(m('PROF-12'), 0, 45), maxPts: 100 },
+  ];
+  const d2Items = [
+    { name: 'تبدیل نقدی CFO/NI', valueText: fmt(m('CF-04'), '×'), pts: lin(m('CF-04'), 0.2, 1.3), maxPts: 100 },
+    { name: 'امتیاز پیوتروسکی', valueText: args.pioScore !== null ? `${args.pioScore}/${args.pioMax}` : 'N/A', pts: args.pioScore !== null && args.pioMax > 0 ? (args.pioScore / args.pioMax) * 100 : null, maxPts: 100 },
+    { name: 'بنیش M-Score', valueText: args.beneish.mScore !== null ? args.beneish.mScore.toFixed(2) : 'N/A', pts: args.beneish.mScore !== null ? (args.beneish.mScore <= -2.22 ? 90 : args.beneish.mScore <= -1.78 ? 55 : 20) : null, maxPts: 100 },
+  ];
+  const d3Items = [
+    { name: 'نسبت جاری', valueText: fmt(m('LIQ-01'), '×'), pts: lin(m('LIQ-01'), 0.5, 2.2), maxPts: 100 },
+    { name: 'بدهی خالص / EBITDA', valueText: fmt(m('SOLV-08'), '×'), pts: m('SOLV-08') !== null ? feClamp(100 - Math.max(0, m('SOLV-08')!) * 20, 0, 100) : null, maxPts: 100 },
+    { name: 'پوشش بهره (TIE)', valueText: fmt(m('SOLV-12'), '×'), pts: lin(m('SOLV-12'), 1, 10), maxPts: 100 },
+  ];
+  const d4Items = [
+    { name: 'رشد درآمد YoY', valueText: fmt(m('GRW-01')), pts: lin(m('GRW-01'), -10, 60), maxPts: 100 },
+    { name: 'رشد سود خالص YoY', valueText: fmt(m('GRW-05')), pts: lin(m('GRW-05'), -15, 70), maxPts: 100 },
+    { name: 'نرخ رشد پایدار (SGR)', valueText: fmt(m('GRW-20')), pts: lin(m('GRW-20'), 0, 45), maxPts: 100 },
+  ];
+  const d5Items = [
+    { name: 'اسپرد ROIC−WACC', valueText: fmt(m('PROF-16')), pts: lin(m('PROF-16'), -15, 25), maxPts: 100 },
+    { name: 'CapEx / استهلاک', valueText: fmt(m('EFF-12'), '×'), pts: lin(m('EFF-12'), 0.4, 2.0), maxPts: 100 },
+    { name: 'پوشش نقدی سود تقسیمی', valueText: fmt(m('CF-19'), '×'), pts: lin(m('CF-19'), 0.4, 2.0), maxPts: 100 },
+  ];
+  const d6Items = [
+    { name: 'حاشیه ناخالص', valueText: fmt(m('PROF-01')), pts: lin(m('PROF-01'), 5, 50), maxPts: 100 },
+    { name: 'گردش کل دارایی', valueText: fmt(m('EFF-01'), '×'), pts: lin(m('EFF-01'), 0.2, 1.8), maxPts: 100 },
+  ];
+  const price = args.stock.closePrice > 0 ? args.stock.closePrice : args.stock.lastPrice;
+  const upside = args.valuationConsensusRial && price > 0 ? ((args.valuationConsensusRial - price) / price) * 100 : null;
+  const d7Items = [
+    { name: 'فاصله تا میانه ارزش‌گذاری', valueText: fmt(upside), pts: lin(upside, -35, 55), maxPts: 100 },
+    { name: 'بازده جریان نقد آزاد', valueText: fmt(m('CF-14')), pts: lin(m('CF-14'), -2, 20), maxPts: 100 },
+  ];
+  const { latest } = getLatestFinancials(args.stock.financials);
+  const d8Items = [
+    { name: 'حسابرسی صورت مالی', valueText: latest?.isAudited ? 'حسابرسی‌شده' : 'نامشخص/حسابرسی‌نشده', pts: latest?.isAudited === true ? 90 : latest?.isAudited === false ? 45 : null, maxPts: 100 },
+    { name: 'تطبیق ترازنامه و کنترل‌ها', valueText: `${args.recon.passed}/${args.recon.passed + args.recon.failed}`, pts: (args.recon.passed + args.recon.failed) > 0 ? (args.recon.passed / (args.recon.passed + args.recon.failed)) * 100 : null, maxPts: 100 },
+    { name: 'عدم اختلاط تلفیقی/جداگانه', valueText: args.recon.allBasisConsistent ? 'یکپارچه' : 'مختلط', pts: args.recon.allBasisConsistent ? 100 : 20, maxPts: 100 },
+  ];
+
+  const specs: Array<[string, string, number, typeof d1Items]> = [
+    ['profitability', 'سودآوری', 18, d1Items],
+    ['earnings_quality', 'کیفیت سود', 16, d2Items],
+    ['financial_strength', 'استحکام مالی', 14, d3Items],
+    ['growth', 'رشد', 14, d4Items],
+    ['capital_allocation', 'تخصیص سرمایه', 10, d5Items],
+    ['competitive', 'جایگاه رقابتی (تقریبی)', 10, d6Items],
+    ['valuation', 'جذابیت ارزش‌گذاری', 10, d7Items],
+    ['governance', 'افشا و سلامت حسابداری', 8, d8Items],
+  ];
+  const rawDims = specs.map(([id, labelFa, baseWeightPct, signals]) => {
+    const score = avgPts(signals);
+    return { id, labelFa, baseWeightPct, score, signals };
+  });
+  const activeWeightSum = rawDims.filter((d) => d.score !== null).reduce((s, d) => s + d.baseWeightPct, 0);
+  const dimensions: FeDimensionScore[] = rawDims.map((d) => ({
+    id: d.id,
+    labelFa: d.labelFa,
+    baseWeightPct: d.baseWeightPct,
+    effectiveWeightPct: d.score !== null && activeWeightSum > 0 ? (d.baseWeightPct / activeWeightSum) * 100 : 0,
+    score: d.score,
+    status: d.score !== null ? 'OK' : 'MISSING_INPUT',
+    signals: d.signals,
+  }));
+  const overallScore = activeWeightSum > 0
+    ? dimensions.reduce((s, d) => s + (d.score !== null ? d.score * (d.effectiveWeightPct / 100) : 0), 0)
+    : null;
+  const ratingLabel =
+    overallScore === null ? 'داده ناکافی' :
+    overallScore >= 75 ? 'بنیادی قدرتمند' :
+    overallScore >= 58 ? 'مناسب / متعادل' :
+    overallScore >= 42 ? 'نیازمند احتیاط' : 'ضعیف / پرریسک';
+  return {
+    dimensions, overallScore,
+    coveragePct: activeWeightSum,
+    ratingLabel,
+    warning: 'ابعاد فاقد داده هرگز صفر محاسبه نمی‌شوند و وزن میان ابعاد دارای داده واقعی بازتوزیع می‌شود.',
+  };
+}
+// === FE_ENGINE_END ===
+
 // ============ src/components/GlassTooltip.tsx ============
 interface GlassTooltipContent {
   title: string;
@@ -14066,6 +17068,12 @@ interface GlassTooltipContent {
 }
 
 const TAB_TOOLTIPS: Record<NavSection, GlassTooltipContent> = {
+  research: {
+    title: 'پژوهش بنیادی و استودیوی نمودار (Perspective)',
+    summary: 'استودیوی تعاملی ۱۳ نمودار تحلیلی (Datagrid, Y/X Bar, Area, Line, X/Y Line, Scatter, Candlestick, OHLC, Heatmap, Treemap, Sunburst, Box Plot) متصل به محاسبات واقعی، کنترل‌های حسابداری، ۱۰۶ شاخص، کیفیت سود، ارزش‌گذاری چندمدلی، ۹ صنعت و امتیاز ۸‌بعدی.',
+    usage: 'در تب «استودیوی نمودار» بین ۶ مجموعه داده واقعی و ۱۳ نمودار جابه‌جا شوید، محور X/Y را تغییر دهید و روی هر میله، سلول، کندل یا حلقه ماوس ببرید تا تول‌تیپ تخصصی آن نمایش داده شود.',
+    example: 'نمای چندگانه ۴‌تایی هم‌زمان Treemap ترازنامه، Sunburst ساختار، Heatmap فاکتورها و شمعی/OHLC واقعی نماد را نشان می‌دهد.',
+  },
   market: {
     title: 'بازار و صنعت‌ها',
     summary: 'نقشهٔ بازار، مقایسهٔ صنعت‌ها، غربال و امتیاز نمادها.',
@@ -15068,19 +18076,26 @@ function InteractiveChartFrame<T>({
         {children(visibleData)}
       </div>
       {isZoomed && maxPanStart > 0 && (
-        <div className="flex items-center gap-2 pt-0.5" dir="ltr">
-          <input
-            type="range"
-            min={0}
-            max={maxPanStart}
-            value={start}
-            onChange={(e) => {
-              const nextStart = Number(e.target.value);
-              setRange([nextStart, Math.min(nextStart + windowLen - 1, total - 1)]);
-            }}
-            aria-label="پیمایش بازه نمودار"
-            className="w-full h-1 accent-[#0f4c81] dark:accent-[#f59e0b] cursor-pointer"
-          />
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]" dir="rtl">
+          <span className="text-slate-500 dark:text-[#8fb8c2]">نقطه شروع بازه نمایش (عدد دستی):</span>
+          <div className="flex items-center gap-1.5" dir="ltr">
+            <input
+              type="number"
+              min={0}
+              max={maxPanStart}
+              step={1}
+              value={start}
+              onChange={(e) => {
+                const raw = Number(e.target.value);
+                if (!Number.isFinite(raw)) return;
+                const nextStart = Math.max(0, Math.min(maxPanStart, Math.round(raw)));
+                setRange([nextStart, Math.min(nextStart + windowLen - 1, total - 1)]);
+              }}
+              aria-label="شماره شروع بازه نمودار"
+              className="w-24 px-2 py-1 text-xs font-numeric text-center rounded-[3px] border border-slate-300 dark:border-[#1c4b59] bg-white dark:bg-[#04151c] text-slate-900 dark:text-[#e6edf3] focus:outline-none focus:border-[#00e5ff]"
+            />
+            <span className="text-[11px] font-numeric text-slate-400 dark:text-[#6e93a0]">/ {maxPanStart}</span>
+          </div>
         </div>
       )}
     </div>
@@ -15163,10 +18178,15 @@ interface HeaderProps {
   onOpenMobileMenu: () => void;
   sidebarCollapsed?: boolean;
   onToggleSidebarCollapse?: () => void;
-  debugOpen?: boolean;
-  debugErrorCount?: number;
-  onToggleDebug?: () => void;
   onOpenThemeCustomizer?: () => void;
+  eduMode?: boolean;
+  onToggleEduMode?: () => void;
+  mirrors?: MirrorProbeItem[];
+  probing?: boolean;
+  probeCheckedAt?: string | null;
+  onRunProbe?: () => void;
+  onClearCacheScope?: (scope: 'tsetmc' | 'codal' | 'indices' | 'market' | 'macro' | 'all') => Promise<void> | void;
+  onForceRefreshAll?: () => Promise<void> | void;
   searchSlot?: React.ReactNode;
 }
 
@@ -15183,6 +18203,7 @@ const SECTION_TITLES: Record<NavSection, string> = {
   risk: 'ریسک و CAPM',
   models3d: 'حساسیت سه‌بعدی',
   quantlab: 'آزمایشگاه کوانت',
+  research: 'پژوهش بنیادی',
 };
 
 function formatTimeShort(iso: string | null): string {
@@ -15217,17 +18238,69 @@ const Header: React.FC<HeaderProps> = ({
   onOpenMobileMenu,
   sidebarCollapsed = false,
   onToggleSidebarCollapse,
-  debugOpen = false,
-  debugErrorCount = 0,
-  onToggleDebug,
   onOpenThemeCustomizer,
+  eduMode = false,
+  onToggleEduMode,
+  mirrors = [],
+  probing = false,
+  probeCheckedAt = null,
+  onRunProbe,
+  onClearCacheScope,
+  onForceRefreshAll,
   searchSlot,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [cachePanelOpen, setCachePanelOpen] = useState(false);
+  const [cacheBusyScope, setCacheBusyScope] = useState<string | null>(null);
+  const [cacheStats, setCacheStats] = useState<{
+    server: Record<string, { files: number; bytes: number }>;
+    client: Record<string, { count: number; bytes: number }>;
+  } | null>(null);
   const menuWrapRef = useRef<HTMLDivElement>(null);
+  const probedOnOpenRef = useRef(false);
+  const onRunProbeRef = useRef(onRunProbe);
+  onRunProbeRef.current = onRunProbe;
+
+  const refreshCacheStats = useCallback(async () => {
+    try {
+      const [srvRes, cliStats] = await Promise.all([
+        fetch('/api/cache/stats').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        otGetClientCacheStats().catch(() => ({} as Record<string, { count: number; bytes: number }>)),
+      ]);
+      setCacheStats({
+        server: (srvRes && typeof srvRes === 'object' && 'scopes' in srvRes ? (srvRes as { scopes: Record<string, { files: number; bytes: number }> }).scopes : {}) ?? {},
+        client: cliStats,
+      });
+    } catch {
+      /* ignore stats read errors */
+    }
+  }, []);
+
+  const handleClearScope = useCallback(async (scope: 'tsetmc' | 'codal' | 'indices' | 'market' | 'macro' | 'all') => {
+    setCacheBusyScope(scope);
+    try {
+      if (onClearCacheScope) {
+        await onClearCacheScope(scope);
+      } else {
+        await otClearClientCacheScope(scope);
+        await fetch(`/api/cache/clear?scope=${encodeURIComponent(scope)}`, { method: 'POST' }).catch(() => null);
+      }
+      await refreshCacheStats();
+    } finally {
+      setCacheBusyScope(null);
+    }
+  }, [onClearCacheScope, refreshCacheStats]);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen) {
+      probedOnOpenRef.current = false;
+      setCachePanelOpen(false);
+      return;
+    }
+    if (!probedOnOpenRef.current && onRunProbeRef.current) {
+      probedOnOpenRef.current = true;
+      onRunProbeRef.current();
+    }
     const onDown = (e: MouseEvent) => {
       if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
@@ -15243,6 +18316,12 @@ const Header: React.FC<HeaderProps> = ({
       window.removeEventListener('keydown', onKey);
     };
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (menuOpen && cachePanelOpen) {
+      void refreshCacheStats();
+    }
+  }, [menuOpen, cachePanelOpen, refreshCacheStats]);
 
   const connectedCount = liveCount + cachedCount;
   const activeStatusLabel =
@@ -15369,7 +18448,7 @@ const Header: React.FC<HeaderProps> = ({
             onClick={() => setMenuOpen((v) => !v)}
             aria-expanded={menuOpen}
             aria-label="تنظیمات نمایش و ابزارها"
-            title="تنظیمات (ارقام، همگام‌سازی، رنگ تم، دیباگ)"
+            title="تنظیمات (ارقام، همگام‌سازی، رنگ تم، کش محلی)"
             className="relative inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             style={{
               height: '32px',
@@ -15392,39 +18471,51 @@ const Header: React.FC<HeaderProps> = ({
               }}
             />
             <span>تنظیمات</span>
-            {debugErrorCount > 0 && (
-              <span
-                aria-hidden="true"
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{
-                  position: 'absolute',
-                  top: '-3px',
-                  left: '-3px',
-                  backgroundColor: 'var(--term-negative)',
-                  border: '1px solid var(--term-bg)',
-                }}
-              />
-            )}
           </button>
 
+          {onToggleEduMode && (
+            <button
+              type="button"
+              onClick={onToggleEduMode}
+              aria-pressed={eduMode}
+              data-tip="با روشن کردن حالت آموزشی، توضیح ساده، فرمول و تفسیر هر شاخص و دکمه هنگام نگه داشتن ماوس نمایش داده می‌شود."
+              className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              style={{
+                height: '32px',
+                paddingInline: '9px',
+                borderRadius: 'var(--ot-radius)',
+                border: `1px solid ${eduMode ? 'var(--term-accent)' : 'var(--term-border-strong)'}`,
+                backgroundColor: eduMode ? 'var(--term-accent-soft)' : 'var(--term-elevated)',
+                color: eduMode ? 'var(--term-accent)' : 'var(--term-muted)',
+                fontSize: '11.5px',
+                fontWeight: eduMode ? 700 : 500,
+              }}
+            >
+              <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>راهنما</span>
+            </button>
+          )}
           {menuOpen && (
             <div
-              className="ot-glass-popover absolute left-0 top-9 w-64 p-1.5 space-y-1 z-50"
+              className="ot-glass-popover absolute left-0 top-9 w-80 max-w-[calc(100vw-24px)] p-2 space-y-1.5 z-50"
               style={{
                 backgroundColor: 'var(--term-panel)',
                 borderColor: 'var(--term-border-strong)',
                 color: 'var(--term-text)',
+                maxHeight: '80vh',
+                overflowY: 'auto',
               }}
             >
               <div
-                className="px-2.5 py-1 text-[10.5px] font-semibold border-b"
+                className="px-2 py-1 text-[11px] font-bold border-b flex items-center justify-between"
                 style={{ color: 'var(--term-muted)', borderColor: 'var(--term-border)' }}
               >
-                تنظیمات سریع
+                <span>تنظیمات و وضعیت اتصال</span>
+                <span className="font-numeric text-[10px]">اتصال مستقیم</span>
               </div>
 
               {/* Mobile currency toggle */}
-              <div className="sm:hidden flex items-center justify-between px-2.5 py-1.5 text-xs">
+              <div className="sm:hidden flex items-center justify-between px-2 py-1.5 text-xs">
                 <span style={{ color: 'var(--term-text)' }}>واحد پول</span>
                 <div className="flex items-center gap-1">
                   {([
@@ -15460,6 +18551,30 @@ const Header: React.FC<HeaderProps> = ({
                 </div>
               </div>
 
+              {onToggleEduMode && (
+                <button
+                  type="button"
+                  onClick={onToggleEduMode}
+                  aria-pressed={eduMode}
+                  data-tip="نمایش توضیح ساده، فرمول و تفسیر کاربردی برای همه ابزارها، نسبت‌ها و نمودارها."
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs transition-colors cursor-pointer"
+                  style={{
+                    borderRadius: 'var(--ot-radius-sm)',
+                    color: 'var(--term-text)',
+                    backgroundColor: eduMode ? 'var(--term-accent-soft)' : 'transparent',
+                    border: `1px solid ${eduMode ? 'var(--term-accent)' : 'transparent'}`,
+                  }}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <HelpCircle className="w-3.5 h-3.5" style={{ color: eduMode ? 'var(--term-accent)' : 'var(--term-muted)' }} />
+                    حالت آموزشی (تول‌تیپ‌های کامل)
+                  </span>
+                  <span className="text-[11px] font-bold" style={{ color: eduMode ? 'var(--term-accent)' : 'var(--term-muted)' }}>
+                    {eduMode ? 'روشن' : 'خاموش'}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => onChangeDigitLocale(digitLocale === 'fa' ? 'en' : 'fa')}
@@ -15478,33 +18593,6 @@ const Header: React.FC<HeaderProps> = ({
                   {digitLocale === 'fa' ? '۱۲۳ فارسی' : '123 انگلیسی'}
                 </span>
               </button>
-
-              <div
-                className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs"
-                style={{
-                  borderRadius: 'var(--ot-radius-sm)',
-                  color: 'var(--term-text)',
-                  backgroundColor: 'transparent',
-                }}
-                title="قیمت‌ها به‌صورت لحظه‌ای از طریق استریم زنده (SSE) دریافت می‌شوند — بدون محدودیت ۶۰ ثانیه‌ای."
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    style={{
-                      width: 7,
-                      height: 7,
-                      borderRadius: '999px',
-                      backgroundColor: 'var(--term-positive)',
-                      display: 'inline-block',
-                      boxShadow: '0 0 8px rgba(16,185,129,0.75)',
-                    }}
-                  />
-                  جریان قیمت زنده
-                </span>
-                <span className="text-[11px] font-medium" style={{ color: 'var(--term-positive)' }}>
-                  استریم لحظه‌ای (SSE)
-                </span>
-              </div>
 
               {onOpenThemeCustomizer && (
                 <button
@@ -15531,55 +18619,216 @@ const Header: React.FC<HeaderProps> = ({
                 </button>
               )}
 
-              {onToggleDebug && (
+              {/* Live Site Connectivity Matrix */}
+              <div
+                className="mt-1 pt-2 px-1.5 pb-1 border-t space-y-1.5"
+                style={{ borderColor: 'var(--term-border)' }}
+              >
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[11px] font-bold" style={{ color: 'var(--term-text)' }}>
+                    وضعیت اتصال سایت‌ها
+                  </span>
+                  {onRunProbe && (
+                    <button
+                      type="button"
+                      disabled={probing}
+                      onClick={onRunProbe}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[10.5px] font-semibold border cursor-pointer disabled:opacity-50"
+                      style={{
+                        borderRadius: 'var(--ot-radius-sm)',
+                        borderColor: 'var(--term-border-strong)',
+                        color: 'var(--term-accent)',
+                        backgroundColor: 'var(--term-elevated)',
+                      }}
+                    >
+                      <RefreshCw className={`w-3 h-3 ${probing ? 'animate-spin' : ''}`} />
+                      {probing ? 'در حال تست…' : 'بررسی مجدد'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  {(mirrors.length > 0
+                    ? mirrors.filter((m) => m.host !== 'old.tsetmc.com')
+                    : [
+                        { host: 'cdn.tsetmc.com', label: 'TSETMC API', reachable: false, latencyMs: 0 },
+                        { host: 'webgw.tse.ir', label: 'بورس تهران (TSE)', reachable: false, latencyMs: 0 },
+                        { host: 'search.codal.ir', label: 'جستجوی کدال', reachable: false, latencyMs: 0 },
+                        { host: 'codal.ir', label: 'پرتال کدال', reachable: false, latencyMs: 0 },
+                        { host: 'excel.codal.ir', label: 'دانلود اکسل کدال', reachable: false, latencyMs: 0 },
+                      ]
+                  ).map((m) => (
+                    <div
+                      key={m.host}
+                      data-tip={m.reason ? `خطا: ${m.reason}` : `${m.label || m.host} — ${m.reachable ? 'پاسخ‌گو و آماده دریافت داده زنده' : 'هنوز بررسی نشده یا در دسترس نیست'}`}
+                      className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] border"
+                      style={{
+                        borderRadius: 'var(--ot-radius-sm)',
+                        borderColor: 'var(--term-border)',
+                        backgroundColor: 'var(--term-elevated)',
+                      }}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold truncate" style={{ color: 'var(--term-text)' }}>
+                          {m.label || m.host}
+                        </div>
+                        <div className="text-[9.5px] font-numeric truncate" dir="ltr" style={{ color: 'var(--term-muted)' }}>
+                          {m.host}
+                          {m.circuitState && m.circuitState !== 'closed' ? ` · ${m.circuitState}` : ''}
+                        </div>
+                      </div>
+                      <div className="text-left shrink-0 font-numeric">
+                        <div
+                          className="text-[10.5px] font-bold"
+                          style={{
+                            color: probing && mirrors.length === 0
+                              ? 'var(--term-muted)'
+                              : m.reachable
+                                ? 'var(--term-positive)'
+                                : 'var(--term-negative)',
+                          }}
+                        >
+                          {probing ? 'بررسی…' : m.reachable ? 'متصل' : 'قطع'}
+                        </div>
+                        <div className="text-[9.5px]" style={{ color: 'var(--term-muted)' }} dir="ltr">
+                          {m.latencyMs > 0 ? `${m.latencyMs} ms` : '—'}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div
+                  className="pt-1 px-1 flex items-center justify-between text-[10px] font-numeric"
+                  style={{ color: 'var(--term-muted)' }}
+                >
+                  <span>دیده‌بان: <bdi dir="ltr">{connectedCount}/{totalCount}</bdi></span>
+                  <span className="tabular-nums">
+                    {probeCheckedAt
+                      ? `آخرین تست: ${formatTimeShort(probeCheckedAt)}`
+                      : lastBatchSyncAt
+                        ? formatTimeShort(lastBatchSyncAt)
+                        : '—'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Hidden/Collapsed by Default: Permanent Cache & Per-Source Clear Manager */}
+              <div
+                className="mt-1 pt-2 px-1.5 pb-1 border-t space-y-1.5"
+                style={{ borderColor: 'var(--term-border)' }}
+              >
                 <button
                   type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onToggleDebug();
-                  }}
-                  className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs transition-colors cursor-pointer"
+                  onClick={() => setCachePanelOpen((v) => !v)}
+                  aria-expanded={cachePanelOpen}
+                  className="w-full flex items-center justify-between px-2 py-1.5 text-[11.5px] font-semibold cursor-pointer rounded-[3px] border"
                   style={{
-                    borderRadius: 'var(--ot-radius-sm)',
-                    color: 'var(--term-text)',
-                    backgroundColor: 'transparent',
-                    border: 0,
+                    borderColor: cachePanelOpen ? 'var(--term-accent)' : 'var(--term-border)',
+                    backgroundColor: cachePanelOpen ? 'var(--term-accent-soft)' : 'var(--term-elevated)',
+                    color: cachePanelOpen ? 'var(--term-accent)' : 'var(--term-muted)',
                   }}
-                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--term-elevated)'; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
                 >
                   <span className="inline-flex items-center gap-1.5">
-                    <Bug
-                      className="w-3.5 h-3.5"
-                      style={{
-                        color: debugOpen
-                          ? 'var(--term-accent)'
-                          : debugErrorCount > 0
-                            ? 'var(--term-negative)'
-                            : 'var(--term-muted)',
-                      }}
-                    />
-                    کنسول دیباگ و لاگ
+                    <Database className="w-3.5 h-3.5 shrink-0" />
+                    <span>مدیریت کش و حافظه محلی (پیشرفته)</span>
                   </span>
-                  <span
-                    className="text-[10px] font-numeric"
-                    style={{
-                      color: debugErrorCount > 0 ? 'var(--term-negative)' : 'var(--term-muted)',
-                      fontWeight: debugErrorCount > 0 ? 700 : 400,
-                    }}
-                    dir="ltr"
-                  >
-                    {debugErrorCount > 0 ? `${debugErrorCount} خطا` : 'Alt+9'}
-                  </span>
+                  <ChevronDown
+                    className="w-3.5 h-3.5 shrink-0 transition-transform"
+                    style={{ transform: cachePanelOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}
+                  />
                 </button>
-              )}
 
-              <div
-                className="mt-1 pt-1.5 px-2.5 pb-1 border-t flex items-center justify-between text-[10.5px] font-numeric"
-                style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}
-              >
-                <span>اتصال: {connectedCount}/{totalCount}</span>
-                <span>{lastBatchSyncAt ? formatTimeShort(lastBatchSyncAt) : '—'}</span>
+                {cachePanelOpen && (
+                  <div className="space-y-1.5 pt-1">
+                    {onForceRefreshAll && (
+                      <button
+                        type="button"
+                        disabled={refreshing || cacheBusyScope !== null}
+                        onClick={() => {
+                          setCacheBusyScope('refresh');
+                          Promise.resolve(onForceRefreshAll()).finally(() => {
+                            setCacheBusyScope(null);
+                            void refreshCacheStats();
+                          });
+                        }}
+                        className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11.5px] font-bold rounded-[3px] border cursor-pointer disabled:opacity-50"
+                        style={{
+                          borderColor: 'var(--term-accent)',
+                          backgroundColor: 'var(--term-accent-soft)',
+                          color: 'var(--term-accent)',
+                        }}
+                      >
+                        <RefreshCw className={`w-3 h-3 ${cacheBusyScope === 'refresh' || refreshing ? 'animate-spin' : ''}`} />
+                        <span>به‌روزرسانی دستی همه داده‌های زنده</span>
+                      </button>
+                    )}
+
+                    <div className="space-y-1">
+                      {([
+                        { scope: 'tsetmc', label: 'TSETMC (قیمت، حجم و CVD)' },
+                        { scope: 'codal', label: 'کدال (صورت‌های مالی و فروش)' },
+                        { scope: 'indices', label: 'شاخص‌های بورس و فرابورس' },
+                        { scope: 'market', label: 'نقشه بازار و تابلو' },
+                        { scope: 'macro', label: 'کلان‌اقتصاد (دلار، طلا، اخزا)' },
+                      ] as const).map((item) => {
+                        const srv = cacheStats?.server?.[item.scope];
+                        const cli = cacheStats?.client?.[item.scope];
+                        const totalCount = (srv?.files ?? 0) + (cli?.count ?? 0);
+                        const totalKb = Math.round(((srv?.bytes ?? 0) + (cli?.bytes ?? 0)) / 1024);
+                        const isBusy = cacheBusyScope === item.scope || cacheBusyScope === 'all';
+                        return (
+                          <div
+                            key={item.scope}
+                            className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[3px] border text-[11px]"
+                            style={{
+                              borderColor: 'var(--term-border)',
+                              backgroundColor: 'var(--term-elevated)',
+                            }}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold truncate" style={{ color: 'var(--term-text)' }}>
+                                {item.label}
+                              </div>
+                              <div className="text-[10px] font-numeric tabular-nums" dir="ltr" style={{ color: 'var(--term-muted)' }}>
+                                {totalCount} items · {totalKb >= 1024 ? `${(totalKb / 1024).toFixed(1)} MB` : `${totalKb} KB`}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleClearScope(item.scope)}
+                              className="shrink-0 inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold rounded-[3px] border cursor-pointer disabled:opacity-50"
+                              style={{
+                                borderColor: 'rgba(244,63,94,0.35)',
+                                color: '#f43f5e',
+                                backgroundColor: 'rgba(244,63,94,0.08)',
+                              }}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>{isBusy ? '…' : 'پاک کردن'}</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={cacheBusyScope !== null}
+                      onClick={() => void handleClearScope('all')}
+                      className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-bold rounded-[3px] border cursor-pointer disabled:opacity-50"
+                      style={{
+                        borderColor: 'rgba(244,63,94,0.45)',
+                        backgroundColor: 'rgba(244,63,94,0.1)',
+                        color: '#f43f5e',
+                      }}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>{cacheBusyScope === 'all' ? 'در حال پاک‌سازی…' : 'پاک‌سازی کامل همه کش‌ها'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -15623,10 +18872,6 @@ interface SidebarProps {
   remoteSearchBusy?: boolean;
   themeModalOpen?: boolean;
   onOpenThemeCustomizer?: () => void;
-  debugOpen?: boolean;
-  onToggleDebug?: () => void;
-  debugErrorCount?: number;
-  proxyConfigured?: boolean;
   liveCount?: number;
   cachedCount?: number;
   totalCount?: number;
@@ -15641,6 +18886,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'overview', label: 'نمودار و قیمت', shortcut: '1', icon: CandlestickChart, group: 'market' },
   { id: 'market', label: 'نقشه بازار و صنایع', shortcut: 'M', icon: BarChart3, group: 'market' },
+  { id: 'research', label: 'پژوهش بنیادی', shortcut: 'F', icon: SearchCheck, group: 'fundamentals' },
   { id: 'codal', label: 'صورت‌های مالی', shortcut: '2', icon: FileSpreadsheet, group: 'fundamentals' },
   { id: 'ratios', label: 'نسبت‌های مالی', shortcut: '3', icon: Scale, group: 'fundamentals' },
   { id: 'report', label: 'تحلیل و گزارش', shortcut: 'R', icon: FileSearch, group: 'fundamentals' },
@@ -15656,6 +18902,7 @@ const NAV_ITEMS: Array<{
 const NAV_SHORT_LABELS: Record<NavSection, string> = {
   overview: 'نمودار',
   market: 'بازار',
+  research: 'پژوهش',
   codal: 'صورت مالی',
   ratios: 'نسبت‌ها',
   report: 'گزارش',
@@ -15676,7 +18923,7 @@ const NAV_GROUPS: Array<{
   items: NavSection[];
 }> = [
   { id: 'market', label: 'بازار', accent: '#38bdf8', icon: CandlestickChart, items: ['overview', 'market'] },
-  { id: 'fundamentals', label: 'بنیادی', accent: '#10b981', icon: FileSpreadsheet, items: ['codal', 'ratios', 'report', 'strategies'] },
+  { id: 'fundamentals', label: 'بنیادی', accent: '#10b981', icon: FileSpreadsheet, items: ['research', 'codal', 'ratios', 'report', 'strategies'] },
   { id: 'valuation', label: 'ارزش‌گذاری', accent: '#f59e0b', icon: Calculator, items: ['dcf', 'nav'] },
   { id: 'quant', label: 'ریسک و سناریو', accent: '#a78bfa', icon: ShieldAlert, items: ['risk', 'advanced', 'models3d'] },
   { id: 'models', label: 'کوانت', accent: '#f472b6', icon: Grid3x3, items: ['quantlab'] },
@@ -15685,6 +18932,7 @@ const NAV_GROUPS: Array<{
 const NAV_ITEM_DESCRIPTIONS: Record<NavSection, string> = {
   overview: 'چارت تکنیکال، اردرفلو، قیمت زنده و آمار کلیدی نماد',
   market: 'نقشهٔ بازار، صنعت‌ها، غربال، امتیاز نماد و کارنامه',
+  research: '۱۰۶ شاخص، کنترل حسابداری، بنیش/آلتمن/مرتون، ارزش‌گذاری چندمدلی، ۹ صنعت، اقتصادسنجی و امتیاز ۸‌بعدی',
   codal: 'سود و زیان، ترازنامه، جریان نقد و فروش ماهانه کدال',
   ratios: '۸ دسته نسبت بنیادی CFA و مقایسه هم‌گروهی دیده‌بان',
   report: 'تحلیل افقی/عمودی، دوپونت، کیفیت سود و مدل‌های ورشکستگی',
@@ -15782,10 +19030,6 @@ const Sidebar: React.FC<SidebarProps> = ({
   remoteSearchBusy,
   themeModalOpen = false,
   onOpenThemeCustomizer,
-  debugOpen = false,
-  onToggleDebug,
-  debugErrorCount = 0,
-  proxyConfigured = false,
   liveCount = 0,
   cachedCount = 0,
   totalCount = 0,
@@ -15796,8 +19040,31 @@ const Sidebar: React.FC<SidebarProps> = ({
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteError, setRemoteError] = useState('');
   const [addingKeys, setAddingKeys] = useState<Record<string, boolean>>({});
+  const [showIndicesPanel, setShowIndicesPanel] = useState(false);
+  const [allIndices, setAllIndices] = useState<SymbolHit[]>([]);
+  const [indicesLoading, setIndicesLoading] = useState(false);
   const searchMemoRef = useRef(new Map<string, SymbolHit[]>());
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!showIndicesPanel || allIndices.length > 0 || indicesLoading) return;
+    setIndicesLoading(true);
+    trackedFetch('/api/tsetmc/indices', undefined, 'INDICES')
+      .then((r) => r.json())
+      .then((d: { ok?: boolean; items?: Array<{ insCode: string; symbol: string; name: string; market: string; isIndex?: boolean }> }) => {
+        if (d.ok && Array.isArray(d.items)) {
+          setAllIndices(d.items.map((it) => ({
+            insCode: it.insCode,
+            symbol: it.symbol,
+            name: it.name,
+            market: it.market || 'شاخص بورس',
+            isIndex: true,
+          })));
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => setIndicesLoading(false));
+  }, [showIndicesPanel, allIndices.length, indicesLoading]);
 
   const watchlistKeySet = useMemo(
     () => new Set(stocks.map((s) => canonicalSymbolKey(s.symbol))),
@@ -15849,16 +19116,17 @@ const Sidebar: React.FC<SidebarProps> = ({
         );
         const data = (await res.json()) as {
           ok?: boolean;
-          items?: Array<{ insCode: string; symbol: string; name: string; market: string }>;
+          items?: Array<{ insCode: string; symbol: string; name: string; market: string; isIndex?: boolean }>;
           error?: string;
         };
         if (ctl.signal.aborted) return;
         const items: SymbolHit[] = Array.isArray(data.items)
-          ? data.items.slice(0, 12).map((it) => ({
+          ? data.items.slice(0, 20).map((it) => ({
               insCode: it.insCode,
               symbol: it.symbol,
               name: it.name,
               market: it.market || 'بازار',
+              isIndex: Boolean(it.isIndex),
             }))
           : [];
         if (data.ok !== false) {
@@ -16075,22 +19343,83 @@ const Sidebar: React.FC<SidebarProps> = ({
         </div>
       ) : (
       <div className="flex flex-col flex-1 min-h-0 p-2.5">
-        <div className="flex items-center justify-between px-1 mb-2">
-          <span className="text-[11px] font-semibold text-slate-500 dark:text-[#00e5ff]">
-            دیده‌بان نمادها ({filteredStocks.length})
+        <div className="flex items-center justify-between px-1 mb-2 gap-1">
+          <span className="text-[11px] font-semibold text-slate-500 dark:text-[#00e5ff] truncate">
+            دیده‌بان ({filteredStocks.length})
           </span>
-          <button
-            type="button"
-            onClick={() => setShowOnlyFav((prev) => !prev)}
-            className={`text-[11px] font-medium px-2 py-0.5 rounded transition-colors whitespace-nowrap shrink-0 ${
-              showOnlyFav
-                ? 'bg-amber-50 text-amber-700 dark:bg-[#04232c] dark:text-[#00e5ff]'
-                : 'text-slate-500 hover:text-slate-900 dark:text-[#6e93a0] dark:hover:text-white'
-            }`}
-          >
-            {showOnlyFav ? 'همه' : 'نشان‌شده‌ها'}
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowIndicesPanel((prev) => !prev)}
+              className={`text-[11px] font-medium px-2 py-0.5 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                showIndicesPanel
+                  ? 'bg-sky-100 text-sky-800 dark:bg-[#042c38] dark:text-[#38bdf8]'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-[#8fb8c2] dark:hover:text-white'
+              }`}
+            >
+              شاخص‌ها
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowOnlyFav((prev) => !prev)}
+              className={`text-[11px] font-medium px-2 py-0.5 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                showOnlyFav
+                  ? 'bg-amber-50 text-amber-700 dark:bg-[#04232c] dark:text-[#00e5ff]'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-[#6e93a0] dark:hover:text-white'
+              }`}
+            >
+              {showOnlyFav ? 'همه' : 'نشان‌ها'}
+            </button>
+          </div>
         </div>
+
+        {showIndicesPanel && (
+          <div
+            className="mb-2 p-1.5 rounded-[4px] border max-h-52 overflow-y-auto space-y-1 shrink-0"
+            style={{ borderColor: 'var(--term-border-strong)', backgroundColor: 'var(--term-elevated)' }}
+          >
+            <div className="flex items-center justify-between px-1 text-[10.5px] font-semibold" style={{ color: 'var(--term-muted)' }}>
+              <span>تمام شاخص‌های بورس و فرابورس</span>
+              <span className="font-numeric tabular-nums">{indicesLoading ? '…' : allIndices.length}</span>
+            </div>
+            {indicesLoading && allIndices.length === 0 ? (
+              <div className="py-3 text-center text-[11px]" style={{ color: 'var(--term-muted)' }}>در حال دریافت فهرست شاخص‌ها…</div>
+            ) : allIndices.length === 0 ? (
+              <div className="py-3 text-center text-[11px]" style={{ color: 'var(--term-muted)' }}>فهرست شاخص‌ها در دسترس نیست.</div>
+            ) : (
+              allIndices
+                .filter((idx) => {
+                  const q = query.trim().toLowerCase();
+                  return !q || idx.symbol.toLowerCase().includes(q) || idx.name.toLowerCase().includes(q);
+                })
+                .map((idx) => (
+                  <div
+                    key={idx.insCode}
+                    className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-[3px] border border-transparent hover:border-[var(--term-accent)] cursor-pointer text-[11.5px]"
+                    style={{ backgroundColor: 'var(--term-panel)' }}
+                    onClick={() => handleSelectRemoteHit(idx)}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold truncate" style={{ color: 'var(--term-text)' }}>{idx.name || idx.symbol}</div>
+                      <div className="text-[10px] truncate" style={{ color: 'var(--term-muted)' }}>{idx.market}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => void handleAddRemoteHit(e, idx)}
+                      className="shrink-0 px-1.5 py-0.5 text-[10.5px] font-semibold rounded-[3px] border cursor-pointer"
+                      style={{
+                        borderColor: watchlistKeySet.has(canonicalSymbolKey(idx.symbol)) ? 'rgba(16,185,129,0.4)' : 'var(--term-accent)',
+                        color: watchlistKeySet.has(canonicalSymbolKey(idx.symbol)) ? '#10b981' : 'var(--term-accent)',
+                        backgroundColor: 'transparent',
+                      }}
+                    >
+                      {watchlistKeySet.has(canonicalSymbolKey(idx.symbol)) ? 'دارد' : '+'}
+                    </button>
+                  </div>
+                ))
+            )}
+          </div>
+        )}
 
         <div className="relative mb-2 shrink-0 flex items-center">
           <Search
@@ -16329,6 +19658,14 @@ const Sidebar: React.FC<SidebarProps> = ({
                           >
                             {hit.symbol}
                           </span>
+                          {hit.isIndex && (
+                            <span
+                              className="shrink-0 px-1.5 py-0.2 rounded text-[10px] font-semibold"
+                              style={{ backgroundColor: 'rgba(56,189,248,0.16)', color: '#38bdf8' }}
+                            >
+                              شاخص
+                            </span>
+                          )}
                           {remoteSearchBusy && isSelected && (
                             <RefreshCw
                               className="w-3 h-3 animate-spin shrink-0"
@@ -16391,11 +19728,9 @@ const Sidebar: React.FC<SidebarProps> = ({
           <div
             className="flex flex-col items-center gap-0.5 text-[9px] font-numeric text-slate-500 dark:text-slate-400"
             dir="ltr"
-            title={`${proxyConfigured ? 'RELAY ON' : 'DIRECT'} · ${liveCount + cachedCount}/${totalCount} LIVE · ERR:${debugErrorCount}`}
+            title={`DIRECT · ${liveCount + cachedCount}/${totalCount} LIVE`}
           >
-            <span className={proxyConfigured ? 'text-emerald-600 dark:text-[#00e676]' : 'text-amber-600 dark:text-[#f5c542]'}>
-              {proxyConfigured ? 'RLY' : 'DIR'}
-            </span>
+            <span className="text-amber-600 dark:text-[#f5c542]">DIR</span>
             <span>{liveCount + cachedCount}/{totalCount}</span>
           </div>
         ) : (
@@ -16403,13 +19738,8 @@ const Sidebar: React.FC<SidebarProps> = ({
             className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border border-slate-200/70 dark:border-white/10 bg-slate-900/5 dark:bg-white/5 text-[10.5px] font-numeric text-slate-600 dark:text-slate-300"
             dir="ltr"
           >
-            <span className={proxyConfigured ? 'text-emerald-600 dark:text-[#00e676] font-semibold' : 'text-amber-600 dark:text-[#f5c542] font-semibold'}>
-              {proxyConfigured ? 'RELAY ON' : 'DIRECT'}
-            </span>
+            <span className="text-emerald-600 dark:text-[#00e676] font-semibold">DIRECT</span>
             <span>{liveCount + cachedCount}/{totalCount} LIVE</span>
-            <span className={debugErrorCount > 0 ? 'text-rose-600 dark:text-[#ff4d4f] font-bold' : ''}>
-              ERR:{debugErrorCount}
-            </span>
           </div>
         )}
       </div>
@@ -16445,6 +19775,8 @@ const Sidebar: React.FC<SidebarProps> = ({
 // ============ src/components/LiveConnectionEmptyView.tsx ============
 interface MirrorProbeItem {
   host: string;
+  label?: string;
+  category?: string;
   reachable: boolean;
   latencyMs: number;
   reason?: string;
@@ -16453,7 +19785,6 @@ interface MirrorProbeItem {
 
 interface LiveConnectionEmptyViewProps {
   mirrors: MirrorProbeItem[];
-  proxyConfigured: boolean;
   checkedAt: string | null;
   probing: boolean;
   onRunProbe: () => void;
@@ -16465,7 +19796,6 @@ interface LiveConnectionEmptyViewProps {
 
 const LiveConnectionEmptyView: React.FC<LiveConnectionEmptyViewProps> = ({
   mirrors,
-  proxyConfigured,
   checkedAt,
   probing,
   onRunProbe,
@@ -16543,7 +19873,6 @@ const LiveConnectionEmptyView: React.FC<LiveConnectionEmptyViewProps> = ({
             ? mirrors
             : [
                 { host: 'cdn.tsetmc.com', reachable: false, latencyMs: 0 },
-                { host: 'old.tsetmc.com', reachable: false, latencyMs: 0 },
                 { host: 'search.codal.ir', reachable: false, latencyMs: 0 },
               ]
           ).map((m) => (
@@ -16578,7 +19907,7 @@ const LiveConnectionEmptyView: React.FC<LiveConnectionEmptyViewProps> = ({
 
         {!anyReachable && checkedAt && (
           <div className="p-3.5 rounded-lg bg-amber-50/70 dark:bg-[#042028] border border-amber-200 dark:border-[#00e5ff]/40 text-xs text-amber-900 dark:text-[#a5f3fc] leading-relaxed">
-            دسترسی مستقیم این سرور ابری به دامنه‌های رسمی <span className="font-numeric" dir="ltr">tsetmc.com</span> و <span className="font-numeric" dir="ltr">codal.ir</span> مسدود است (معمولاً به دلیل محدودیت IP خارج از ایران). برای اتصال کاملاً زنده خودکار، متغیر محیطی <span className="font-numeric font-bold" dir="ltr">MARKET_DATA_PROXY_URL</span> را روی یک سرور یا رله داخل ایران تنظیم کنید، یا فایل اکسل رسمی دانلودشده از کدال را در کادر زیر بارگذاری نمایید.
+            دسترسی مستقیم به دامنه‌های رسمی <span className="font-numeric" dir="ltr">tsetmc.com</span> و <span className="font-numeric" dir="ltr">codal.ir</span> در این لحظه برقرار نشد (احتمالاً به دلیل محدودیت شبکه). می‌توانید چند لحظه دیگر دوباره تلاش کنید یا فایل اکسل / PDF رسمی دانلودشده از کدال را در کادر زیر بارگذاری نمایید.
           </div>
         )}
       </section>
@@ -16609,8 +19938,8 @@ const LiveConnectionEmptyView: React.FC<LiveConnectionEmptyViewProps> = ({
               {remoteSearchBusy ? 'جستجو...' : 'جستجوی زنده'}
             </button>
           </form>
-          <div className="text-[11px] text-slate-500 dark:text-[#4b6d7a]">
-            وضعیت رله سرور: {proxyConfigured ? 'MARKET_DATA_PROXY_URL تنظیم شده است' : 'تنظیم نشده (اتصال مستقیم)'}
+          <div className="text-[11px] text-slate-500 dark:text-[#8fb8c2]">
+            اتصال مستقیم به سرورهای رسمی TSETMC و کدال
           </div>
         </section>
 
@@ -17511,8 +20840,22 @@ const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                 {activeTab === 'flow' && (
                   <div className="space-y-3">
                     {showInd('volume') && <div>
-                      <label className={labelClass}>شفافیت میله‌های حجم ({Math.round(settings.volume.opacity * 100)}%)</label>
-                      <input type="range" min={0.1} max={0.9} step={0.05} value={settings.volume.opacity} onChange={(e) => onChange({ ...settings, volume: { ...settings.volume, opacity: Number(e.target.value) } })} className="w-full accent-teal-600 dark:accent-[#00e5ff]" />
+                      <label className={labelClass}>شفافیت میله‌های حجم (٪ — ۱۰ تا ۹۰)</label>
+                      <div className="flex items-center gap-2" dir="ltr">
+                        <input
+                          type="number"
+                          min={10}
+                          max={90}
+                          step={5}
+                          value={Math.round(settings.volume.opacity * 100)}
+                          onChange={(e) => {
+                            const pct = Math.max(10, Math.min(90, Number(e.target.value) || 10));
+                            onChange({ ...settings, volume: { ...settings.volume, opacity: pct / 100 } });
+                          }}
+                          className={inputClass}
+                        />
+                        <span className="text-xs font-numeric text-slate-500 dark:text-[#8fb8c2]">%</span>
+                      </div>
                     </div>}
                     {(showInd('volumeMa') || showInd('obv') || showInd('cvd')) && <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                       {showInd('volumeMa') && <div>
@@ -17552,7 +20895,24 @@ const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                     {showInd('tradeBubbles') && <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200 dark:border-[#0f2e38]">
                       <div><label className={labelClass}>رنگ خرید</label><input type="color" value={settings.tradeBubbles.buyColor} onChange={(e) => onChange({ ...settings, tradeBubbles: { ...settings.tradeBubbles, buyColor: e.target.value } })} className="w-full h-8 rounded border border-slate-300 dark:border-[#153d4a] bg-transparent cursor-pointer" /></div>
                       <div><label className={labelClass}>رنگ فروش</label><input type="color" value={settings.tradeBubbles.sellColor} onChange={(e) => onChange({ ...settings, tradeBubbles: { ...settings.tradeBubbles, sellColor: e.target.value } })} className="w-full h-8 rounded border border-slate-300 dark:border-[#153d4a] bg-transparent cursor-pointer" /></div>
-                      <div><label className={labelClass}>شفافیت ({Math.round(settings.tradeBubbles.opacity * 100)}%)</label><input type="range" min={0.1} max={0.95} step={0.05} value={settings.tradeBubbles.opacity} onChange={(e) => onChange({ ...settings, tradeBubbles: { ...settings.tradeBubbles, opacity: Number(e.target.value) } })} className="w-full accent-teal-600 dark:accent-[#00e5ff]" /></div>
+                      <div>
+                        <label className={labelClass}>شفافیت (٪ — ۱۰ تا ۹۵)</label>
+                        <div className="flex items-center gap-1.5" dir="ltr">
+                          <input
+                            type="number"
+                            min={10}
+                            max={95}
+                            step={5}
+                            value={Math.round(settings.tradeBubbles.opacity * 100)}
+                            onChange={(e) => {
+                              const pct = Math.max(10, Math.min(95, Number(e.target.value) || 10));
+                              onChange({ ...settings, tradeBubbles: { ...settings.tradeBubbles, opacity: pct / 100 } });
+                            }}
+                            className={inputClass}
+                          />
+                          <span className="text-xs font-numeric text-slate-500 dark:text-[#8fb8c2]">%</span>
+                        </div>
+                      </div>
                     </div>}
                     {showInd('volumeProfile') && <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-200 dark:border-[#0f2e38]">
                       <div><label className={labelClass}>رنگ خرید VP</label><input type="color" value={settings.volumeProfile.upColor ?? '#16a34a'} onChange={(e) => onChange({ ...settings, volumeProfile: { ...settings.volumeProfile, upColor: e.target.value } })} className="w-full h-8 rounded border border-slate-300 dark:border-[#153d4a] bg-transparent cursor-pointer" /></div>
@@ -17758,19 +21118,23 @@ const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                   )}
                   <div>
                     <label className={labelClass}>
-                      شفافیت میله‌های حجم ({Math.round(settings.volume.opacity * 100)}%)
+                      شفافیت میله‌های حجم (٪ — ۱۰ تا ۹۰)
                     </label>
-                    <input
-                      type="range"
-                      min={0.1}
-                      max={0.9}
-                      step={0.05}
-                      value={settings.volume.opacity}
-                      onChange={(e) =>
-                        onChange({ ...settings, volume: { ...settings.volume, opacity: Number(e.target.value) } })
-                      }
-                      className="w-full accent-teal-600 dark:accent-[#00e5ff]"
-                    />
+                    <div className="flex items-center gap-2" dir="ltr">
+                      <input
+                        type="number"
+                        min={10}
+                        max={90}
+                        step={5}
+                        value={Math.round(settings.volume.opacity * 100)}
+                        onChange={(e) => {
+                          const pct = Math.max(10, Math.min(90, Number(e.target.value) || 10));
+                          onChange({ ...settings, volume: { ...settings.volume, opacity: pct / 100 } });
+                        }}
+                        className={inputClass}
+                      />
+                      <span className="text-xs font-numeric text-slate-500 dark:text-[#8fb8c2]">%</span>
+                    </div>
                   </div>
                 </div>}
 
@@ -18538,16 +21902,22 @@ const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                           />
                         </div>
                         <div>
-                          <label className={labelClass}>شفافیت ({Math.round(settings.sina[fillAlphaKey] * 100)}%)</label>
-                          <input
-                            type="range"
-                            min={0}
-                            max={0.6}
-                            step={0.02}
-                            value={settings.sina[fillAlphaKey]}
-                            onChange={(e) => updateSina({ [fillAlphaKey]: Number(e.target.value) })}
-                            className="w-full accent-teal-600 dark:accent-[#00e5ff]"
-                          />
+                          <label className={labelClass}>شفافیت (٪ — ۰ تا ۶۰)</label>
+                          <div className="flex items-center gap-1.5" dir="ltr">
+                            <input
+                              type="number"
+                              min={0}
+                              max={60}
+                              step={2}
+                              value={Math.round(settings.sina[fillAlphaKey] * 100)}
+                              onChange={(e) => {
+                                const pct = Math.max(0, Math.min(60, Number(e.target.value) || 0));
+                                updateSina({ [fillAlphaKey]: pct / 100 });
+                              }}
+                              className={inputClass}
+                            />
+                            <span className="text-xs font-numeric text-slate-500 dark:text-[#8fb8c2]">%</span>
+                          </div>
                         </div>
                       </div>
                     );
@@ -23439,12 +26809,7 @@ const OpenTickCanvas = forwardRef<OpenTickCanvasHandle, OpenTickCanvasProps>(({
           };
           ctx.strokeStyle = palette.grid;
           ctx.beginPath(); ctx.moveTo(0, yZero); ctx.lineTo(w, yZero); ctx.stroke();
-          tCvd.forEach((pt, idx) => {
-            const x = tradeX(idx);
-            const barH = (pt.deltaVol / maxAbsD) * (h * 0.34);
-            ctx.fillStyle = pt.deltaVol >= 0 ? hexToRgba(palette.up, 0.52) : hexToRgba(palette.down, 0.52);
-            ctx.fillRect(x - colW / 2, barH >= 0 ? yZero - barH : yZero, colW, Math.max(Math.abs(barH), 1));
-          });
+          // CVD pane renders cumulative line ONLY — per-candle delta bars live in the independent candleDelta sub-pane.
           ctx.beginPath(); ctx.strokeStyle = settings.cvd.lineColor; ctx.lineWidth = 1.7;
           tCvd.forEach((pt, idx) => {
             const x = tradeX(idx);
@@ -23491,13 +26856,7 @@ const OpenTickCanvas = forwardRef<OpenTickCanvasHandle, OpenTickCanvasProps>(({
         const yZero = Math.max(10, Math.min(h - 10, yCum(0)));
         ctx.strokeStyle = palette.grid;
         ctx.beginPath(); ctx.moveTo(0, yZero); ctx.lineTo(w, yZero); ctx.stroke();
-        const bw = Math.max(1.5, stepX * 0.5);
-        for (const { i, pt } of matchedBars) {
-          const x = barIdxToX(i);
-          const barH = (pt.realNetValBillionRial / maxAbsDelta) * (h * 0.34);
-          ctx.fillStyle = pt.realNetValBillionRial >= 0 ? hexToRgba(palette.up, 0.5) : hexToRgba(palette.down, 0.5);
-          ctx.fillRect(x - bw / 2, barH >= 0 ? yZero - barH : yZero, bw, Math.max(Math.abs(barH), 1));
-        }
+        // CVD pane renders cumulative line ONLY — per-candle delta bars live in the independent candleDelta sub-pane.
         subMapsRef.current.cvd = {
           yMap: yCum,
           height: h,
@@ -28456,13 +31815,9 @@ const OpenTickTerminal: React.FC<OpenTickTerminalProps> = ({
 
   const handleCreateAlert = (e: React.FormEvent) => {
     e.preventDefault();
-    const normTarget = alertTargetInput
-      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-      .replace(/[^\d.]/g, '');
-    const raw = Number(normTarget);
-    if (!Number.isFinite(raw) || raw <= 0) return;
-    const targetPrice = denomination === 'irr' && currencyUnit !== 'rial' ? raw * 10 : raw;
+    const raw = parseLocalizedNumber(alertTargetInput);
+    if (raw === null || raw <= 0) return;
+    const targetPrice = denomination === 'irr' ? toInternalRial(raw, currencyUnit) : raw;
     const item: ChartPriceAlert = {
       id: `al-${Date.now()}`,
       symbol: stock.symbol,
@@ -28492,12 +31847,7 @@ const OpenTickTerminal: React.FC<OpenTickTerminalProps> = ({
         );
         return;
       }
-      const displayPrice = currencyUnit === 'rial' ? priceRial : priceRial / 10;
-      setPaperPriceInput(
-        currencyUnit !== 'rial'
-          ? String(Number(displayPrice.toFixed(1)))
-          : String(Math.round(displayPrice)),
-      );
+      setPaperPriceInput(formatPriceInputValue(priceRial, currencyUnit));
       setSidePanel('paper');
       setAlertToast(
         `قیمت ${formatDenomPrice(priceRial, 'irr', currencyUnit, digitLocale)} برای سفارش ${side === 'buy' ? 'خرید' : 'فروش'} آزمایشی پیش‌پر شد.`,
@@ -28507,25 +31857,18 @@ const OpenTickTerminal: React.FC<OpenTickTerminalProps> = ({
   );
 
   const handlePlacePaperOrder = (side: 'buy' | 'sell') => {
-    const normQty = orderQtyInput
-      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-      .replace(/[^\d]/g, '');
-    const qty = Math.floor(Number(normQty));
-    const normPrice = paperPriceInput
-      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-      .replace(/[^\d.]/g, '');
+    const qtyRaw = parseLocalizedNumber(orderQtyInput);
+    const qty = qtyRaw !== null ? Math.floor(qtyRaw) : 0;
     const makePaperId = (prefix: string) => {
       const uid = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       return `${prefix}-${uid}`;
     };
-    const customPriceRaw = Number(normPrice);
-    // Respect active currency unit (toman input converts to internal rial storage)
-    const customPriceRial = Number.isFinite(customPriceRaw) && customPriceRaw > 0
-      ? (currencyUnit === 'rial' ? customPriceRaw : customPriceRaw * 10)
+    const customPriceRaw = parseLocalizedNumber(paperPriceInput);
+    // Respect active currency unit (toman/hemat price input converts to internal rial storage)
+    const customPriceRial = customPriceRaw !== null && customPriceRaw > 0
+      ? toInternalRial(customPriceRaw, currencyUnit)
       : stock.closePrice;
     const execPrice = customPriceRial;
     if (!Number.isFinite(qty) || qty <= 0 || !(execPrice > 0)) return;
@@ -29966,13 +33309,21 @@ const OpenTickTerminal: React.FC<OpenTickTerminalProps> = ({
         </div>
       </div>
 
-      {/* Dismissible Inline Alert Toast */}
+      {/* Floating Bottom-Left Alert Toast (5s auto-dismiss, never shifts chart) */}
       {alertToast && (
-        <div className="px-3 py-1.5 bg-amber-50 dark:bg-[#261a05] border-b border-amber-200 dark:border-[#f5c542]/40 text-xs text-amber-900 dark:text-[#f5c542] flex items-center justify-between gap-2">
-          <span>{alertToast}</span>
-          <button type="button" onClick={() => setAlertToast(null)} className="p-0.5">
-            <X className="w-3.5 h-3.5" />
-          </button>
+        <div
+          role="status"
+          dir="rtl"
+          className="ot-toast ot-toast-warning"
+          style={{ bottom: '18px', left: '18px' }}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <span className="leading-relaxed">{alertToast}</span>
+            <button type="button" aria-label="بستن اعلان" onClick={() => setAlertToast(null)} className="ot-toast-close">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="ot-toast-bar" key={alertToast} />
         </div>
       )}
 
@@ -31129,38 +34480,48 @@ const OpenTickTerminal: React.FC<OpenTickTerminalProps> = ({
               <div className="space-y-3">
                 <div className="p-2.5 rounded border border-slate-200 dark:border-[#0f2e38] bg-white dark:bg-[#020c10] space-y-1 font-numeric">
                   <div className="flex justify-between">
-                    <span className="font-sans text-slate-500 dark:text-[#6e93a0]">موجودی نقد:</span>
+                    <span className="font-sans text-slate-500 dark:text-[#6e93a0]">موجودی نقد ({priceUnitLabel(currencyUnit)}):</span>
                     <strong className="text-slate-900 dark:text-white">
-                      {formatNumber(currencyUnit === 'rial' ? paper.cashRial : paper.cashRial / 10, { decimals: 0, locale: digitLocale })}
+                      {formatNumber(convertPrice(paper.cashRial, currencyUnit), { decimals: 0, locale: digitLocale })}
                     </strong>
                   </div>
                   <div className="flex justify-between">
-                    <span className="font-sans text-slate-500 dark:text-[#6e93a0]">سود/زیان باز:</span>
+                    <span className="font-sans text-slate-500 dark:text-[#6e93a0]">سود/زیان باز ({priceUnitLabel(currencyUnit)}):</span>
                     <strong className={unrealizedPnlRial >= 0 ? 'text-emerald-700 dark:text-[#00e676]' : 'text-rose-700 dark:text-[#ff4d4f]'}>
-                      {formatNumber(currencyUnit === 'toman' ? unrealizedPnlRial / 10 : unrealizedPnlRial, { decimals: 0, locale: digitLocale })}
+                      {formatNumber(convertPrice(unrealizedPnlRial, currencyUnit), { decimals: 0, locale: digitLocale })}
                     </strong>
                   </div>
                   <div className="flex justify-between">
-                    <span className="font-sans text-slate-500 dark:text-[#6e93a0]">سود/زیان تحقق‌یافته:</span>
+                    <span className="font-sans text-slate-500 dark:text-[#6e93a0]">سود/زیان تحقق‌یافته ({priceUnitLabel(currencyUnit)}):</span>
                     <strong className={totalRealizedPnlRial >= 0 ? 'text-emerald-700 dark:text-[#00e676]' : 'text-rose-700 dark:text-[#ff4d4f]'}>
-                      {formatNumber(currencyUnit === 'toman' ? totalRealizedPnlRial / 10 : totalRealizedPnlRial, { decimals: 0, locale: digitLocale })}
+                      {formatNumber(convertPrice(totalRealizedPnlRial, currencyUnit), { decimals: 0, locale: digitLocale })}
                     </strong>
                   </div>
                 </div>
 
                 <div className="space-y-2">
                   <label className="block text-[11px] text-slate-600 dark:text-[#8fb8c2]">
-                    قیمت سفارش ({currencyUnit === 'toman' ? 'تومان' : 'ریال'} · خالی = قیمت زنده {formatDenomPrice(stock.closePrice, 'irr', currencyUnit, digitLocale)})
+                    قیمت سفارش ({priceUnitLabel(currencyUnit)} · خالی = قیمت زنده {formatDenomPrice(stock.closePrice, 'irr', currencyUnit, digitLocale)})
                   </label>
                   <input
                     type="number"
                     min="0.1"
-                    step={currencyUnit === 'toman' ? '0.1' : '1'}
-                    placeholder={String(Math.round((stock.closePrice || 0) / (currencyUnit === 'toman' ? 10 : 1)))}
+                    step={currencyUnit === 'rial' ? '1' : '0.1'}
+                    inputMode="decimal"
+                    placeholder={formatPriceInputValue(stock.closePrice || 0, currencyUnit)}
                     value={paperPriceInput}
                     onChange={(e) => setPaperPriceInput(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-[#153d4a] bg-white dark:bg-[#01080a] text-slate-900 dark:text-white font-numeric"
                   />
+                  {(() => {
+                    const pVal = parseLocalizedNumber(paperPriceInput);
+                    const effRial = pVal !== null && pVal > 0 ? toInternalRial(pVal, currencyUnit) : (stock.closePrice || 0);
+                    return effRial > 0 ? (
+                      <div className="text-[11px] text-slate-500 dark:text-[#8fb8c2] font-numeric">
+                        معادل: {formatPriceCrossCheck(effRial, currencyUnit, digitLocale)}
+                      </div>
+                    ) : null;
+                  })()}
                   <label className="block text-[11px] text-slate-600 dark:text-[#8fb8c2]">
                     تعداد سهم
                   </label>
@@ -31261,11 +34622,11 @@ const OpenTickTerminal: React.FC<OpenTickTerminalProps> = ({
                             {p.side === 'buy' ? 'خرید' : 'فروش'} {formatNumber(p.quantity, { decimals: 0, locale: digitLocale })}
                           </span>
                           <span className={pnl >= 0 ? 'text-emerald-700 dark:text-[#00e676]' : 'text-rose-700 dark:text-[#ff4d4f]'}>
-                            {formatNumber(currencyUnit === 'toman' ? pnl / 10 : pnl, { decimals: 0, locale: digitLocale })}
+                            {formatNumber(convertPrice(pnl, currencyUnit), { decimals: 0, locale: digitLocale })}
                           </span>
                         </div>
                         <div className="flex justify-between items-center text-[10px] text-slate-500">
-                          <span>ورود: {formatNumber(currencyUnit === 'toman' ? p.entryPriceRial / 10 : p.entryPriceRial, { decimals: 0, locale: digitLocale })}</span>
+                          <span>ورود: {formatNumber(convertPrice(p.entryPriceRial, currencyUnit), { decimals: 0, locale: digitLocale })} {priceUnitLabel(currencyUnit)}</span>
                           <button
                             type="button"
                             onClick={() => handleClosePosition(p.id)}
@@ -31277,21 +34638,25 @@ const OpenTickTerminal: React.FC<OpenTickTerminalProps> = ({
                         <div className="grid grid-cols-2 gap-1 pt-1">
                           <input
                             type="number"
-                            placeholder="SL (قابل درگ)"
-                            value={p.stopLossRial ? Math.round(currencyUnit === 'toman' ? p.stopLossRial / 10 : p.stopLossRial) : ''}
+                            step={currencyUnit === 'rial' ? '1' : '0.1'}
+                            inputMode="decimal"
+                            placeholder={`SL (${priceUnitLabel(currencyUnit)})`}
+                            value={p.stopLossRial ? formatPriceInputValue(p.stopLossRial, currencyUnit) : ''}
                             onChange={(e) => {
-                              const v = Number(e.target.value);
-                              handleUpdatePaperPosition({ ...p, stopLossRial: v > 0 ? (currencyUnit === 'toman' ? v * 10 : v) : undefined });
+                              const v = parseLocalizedNumber(e.target.value);
+                              handleUpdatePaperPosition({ ...p, stopLossRial: v !== null && v > 0 ? toInternalRial(v, currencyUnit) : undefined });
                             }}
                             className="px-1.5 py-0.5 rounded bg-black/20 border border-rose-500/30 text-[10px] font-numeric"
                           />
                           <input
                             type="number"
-                            placeholder="TP (قابل درگ)"
-                            value={p.takeProfitRial ? Math.round(currencyUnit === 'toman' ? p.takeProfitRial / 10 : p.takeProfitRial) : ''}
+                            step={currencyUnit === 'rial' ? '1' : '0.1'}
+                            inputMode="decimal"
+                            placeholder={`TP (${priceUnitLabel(currencyUnit)})`}
+                            value={p.takeProfitRial ? formatPriceInputValue(p.takeProfitRial, currencyUnit) : ''}
                             onChange={(e) => {
-                              const v = Number(e.target.value);
-                              handleUpdatePaperPosition({ ...p, takeProfitRial: v > 0 ? (currencyUnit === 'toman' ? v * 10 : v) : undefined });
+                              const v = parseLocalizedNumber(e.target.value);
+                              handleUpdatePaperPosition({ ...p, takeProfitRial: v !== null && v > 0 ? toInternalRial(v, currencyUnit) : undefined });
                             }}
                             className="px-1.5 py-0.5 rounded bg-black/20 border border-emerald-500/30 text-[10px] font-numeric"
                           />
@@ -31307,16 +34672,31 @@ const OpenTickTerminal: React.FC<OpenTickTerminalProps> = ({
       </div>
 
       {showSessionStrip && displayBars.length > 0 && (
-        <div className="px-3 py-1 border-t border-white/10 bg-[var(--term-surface)] flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-numeric">
+        <div className="px-3 py-1.5 border-t border-white/10 bg-[var(--term-surface)] flex flex-wrap items-center justify-between gap-2 text-[11.5px] font-numeric">
           <span className="font-sans text-[var(--term-muted)]">
             آمار سشن ({stock.symbol}):
           </span>
-          <div className="flex flex-wrap items-center gap-3">
-            <span>تعداد کندل: <strong className="text-[var(--term-text)]">{formatNumber(displayBars.length, { decimals: 0, locale: digitLocale })}</strong></span>
-            <span>باز: <strong className="text-[var(--term-text)]">{formatDenomPrice(activeBar?.open, denomination, currencyUnit, digitLocale)}</strong></span>
-            <span>سقف: <strong className="text-[var(--term-positive)]">{formatDenomPrice(activeBar?.high, denomination, currencyUnit, digitLocale)}</strong></span>
-            <span>کف: <strong className="text-[var(--term-negative)]">{formatDenomPrice(activeBar?.low, denomination, currencyUnit, digitLocale)}</strong></span>
-            <span>حجم: <strong className="text-[var(--term-accent)]">{formatVolume(activeBar?.volume ?? 0, digitLocale)}</strong></span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <span className="font-sans text-[var(--term-muted)]">تعداد کندل:</span>
+              <bdi dir="ltr" className="font-bold tabular-nums text-[var(--term-text)]">{formatNumber(displayBars.length, { decimals: 0, locale: digitLocale })}</bdi>
+            </span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <span className="font-sans text-[var(--term-muted)]">باز:</span>
+              <bdi dir="ltr" className="font-bold tabular-nums text-[var(--term-text)]">{formatDenomPrice(activeBar?.open, denomination, currencyUnit, digitLocale)}</bdi>
+            </span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <span className="font-sans text-[var(--term-muted)]">سقف:</span>
+              <bdi dir="ltr" className="font-bold tabular-nums text-[var(--term-positive)]">{formatDenomPrice(activeBar?.high, denomination, currencyUnit, digitLocale)}</bdi>
+            </span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <span className="font-sans text-[var(--term-muted)]">کف:</span>
+              <bdi dir="ltr" className="font-bold tabular-nums text-[var(--term-negative)]">{formatDenomPrice(activeBar?.low, denomination, currencyUnit, digitLocale)}</bdi>
+            </span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <span className="font-sans text-[var(--term-muted)]">حجم:</span>
+              <bdi dir="ltr" className="font-bold tabular-nums text-[var(--term-accent)]">{formatVolume(activeBar?.volume ?? 0, digitLocale)}</bdi>
+            </span>
           </div>
         </div>
       )}
@@ -31475,17 +34855,47 @@ const OpenTickTerminal: React.FC<OpenTickTerminalProps> = ({
               </button>
             </div>
           </div>
-          <input
-            type="range"
-            min={0}
-            max={Math.max(0, aggregatedBars.length - 1)}
-            value={Math.min(replayIdx, Math.max(0, aggregatedBars.length - 1))}
-            onChange={(e) => {
-              setReplayPlaying(false);
-              setReplayIdx(Number(e.target.value));
-            }}
-            className="w-full accent-amber-400 h-1.5 cursor-pointer"
-          />
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-amber-200/90">شماره کندل بازپخش (ورود دستی):</span>
+            <div className="flex items-center gap-1.5" dir="ltr">
+              <button
+                type="button"
+                onClick={() => {
+                  setReplayPlaying(false);
+                  setReplayIdx(Math.max(0, replayIdx - 1));
+                }}
+                className="px-2 py-0.5 rounded border border-amber-400/40 text-amber-200 hover:bg-amber-400/15"
+              >
+                -
+              </button>
+              <input
+                type="number"
+                min={0}
+                max={Math.max(0, aggregatedBars.length - 1)}
+                step={1}
+                value={Math.min(replayIdx, Math.max(0, aggregatedBars.length - 1))}
+                onChange={(e) => {
+                  const maxIdx = Math.max(0, aggregatedBars.length - 1);
+                  const raw = Number(e.target.value);
+                  if (!Number.isFinite(raw)) return;
+                  setReplayPlaying(false);
+                  setReplayIdx(Math.max(0, Math.min(maxIdx, Math.round(raw))));
+                }}
+                className="w-24 px-2 py-1 text-xs font-numeric text-center rounded border border-amber-400/40 bg-black/40 text-amber-100 focus:outline-none focus:border-amber-300"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setReplayPlaying(false);
+                  setReplayIdx(Math.min(Math.max(0, aggregatedBars.length - 1), replayIdx + 1));
+                }}
+                className="px-2 py-0.5 rounded border border-amber-400/40 text-amber-200 hover:bg-amber-400/15"
+              >
+                +
+              </button>
+              <span className="font-numeric text-amber-300/75">/ {Math.max(0, aggregatedBars.length - 1)}</span>
+            </div>
+          </div>
         </div>
       )}
 
@@ -32108,6 +35518,9 @@ const FormulaStrip: React.FC<{ items: Array<{ label: string; formula: string }> 
 );
 
 /* ========================== 1. HORIZONTAL ANALYSIS ========================== */
+const HORIZ_EXPR_VARS = ['cagr', 'last_yoy', 'avg_yoy', 'std_yoy', 'median_yoy', 'accel', 'first', 'last', 'delta_pct'] as const;
+const VERT_EXPR_VARS = ['share', 'prev_share', 'delta_pp', 'avg_share', 'min_share', 'max_share'] as const;
+
 const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
   analysis,
   currencyUnit,
@@ -32115,15 +35528,107 @@ const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
 }) => {
   const c = useThemeColors();
   const [group, setGroup] = useState<'income' | 'balance' | 'cashflow'>('income');
-  const [mode, setMode] = useState<'yoyPct' | 'index100' | 'yoyDelta'>('yoyPct');
-
+  const [mode, setMode] = useState<'yoyPct' | 'index100' | 'yoyDelta' | 'cagr'>('yoyPct');
+  const [quickFilter, setQuickFilter] = useState<'all' | 'growing' | 'shrinking' | 'turn' | 'volatile'>('all');
   const [q, setQ] = useState('');
   const [minAbs, setMinAbs] = useState(0);
-  const rows = useMemo(
-    () => analysis.horizontalRows.filter((r) => r.group === group && r.label.includes(q.trim())
-      && (!minAbs || Math.abs(r.cells[r.cells.length - 1]?.yoyPct ?? 0) >= minAbs)),
-    [analysis.horizontalRows, group, q, minAbs],
-  );
+  const [expr, setExpr] = useState('');
+  const [selectedKey, setSelectedKey] = useState('revenue');
+
+  const enrichedRows = useMemo(() => analysis.horizontalRows.map((r) => {
+    const yoys = r.cells.map((cell) => cell.yoyPct).filter((v): v is number => v !== null && Number.isFinite(v));
+    const vals = r.cells.map((cell) => cell.value).filter((v): v is number => Number.isFinite(v));
+    const lastCell = r.cells[r.cells.length - 1];
+    const prevCell = r.cells.length >= 2 ? r.cells[r.cells.length - 2] : undefined;
+    const lastYoy = lastCell?.yoyPct ?? null;
+    const sortedYoy = [...yoys].sort((a, b) => a - b);
+    const medianYoy = sortedYoy.length
+      ? (sortedYoy[Math.floor((sortedYoy.length - 1) / 2)] + sortedYoy[Math.ceil((sortedYoy.length - 1) / 2)]) / 2
+      : null;
+    const avgYoy = yoys.length ? yoys.reduce((a, b) => a + b, 0) / yoys.length : null;
+    const stdYoy = yoys.length >= 2 && avgYoy !== null
+      ? Math.sqrt(yoys.reduce((a, b) => a + (b - avgYoy) ** 2, 0) / yoys.length)
+      : null;
+    const accel = lastYoy !== null && avgYoy !== null ? lastYoy - avgYoy : null;
+    const firstVal = vals.length ? vals[0] : null;
+    const lastVal = vals.length ? vals[vals.length - 1] : null;
+    const deltaPct = firstVal !== null && lastVal !== null && firstVal !== 0
+      ? ((lastVal - firstVal) / Math.abs(firstVal)) * 100
+      : null;
+    const signTurn = Boolean(prevCell && lastCell && ((prevCell.value < 0 && lastCell.value > 0) || (prevCell.value > 0 && lastCell.value < 0)));
+    const env: FEnv = {
+      cagr: r.cagrPct ?? null,
+      last_yoy: lastYoy,
+      avg_yoy: avgYoy,
+      std_yoy: stdYoy,
+      median_yoy: medianYoy,
+      accel,
+      first: firstVal,
+      last: lastVal,
+      delta_pct: deltaPct,
+    };
+    return { row: r, lastYoy, medianYoy, avgYoy, stdYoy, accel, deltaPct, signTurn, env };
+  }), [analysis.horizontalRows]);
+
+  const filtered = useMemo(() => {
+    let exprError = '';
+    let tester: ((e: FEnv) => FVal) | null = null;
+    if (expr.trim()) {
+      try {
+        tester = compileSafeExpr(expr, HORIZ_EXPR_VARS);
+      } catch (e) {
+        exprError = (e as Error).message;
+      }
+    }
+    const qTrim = q.trim();
+    const list = exprError ? [] : enrichedRows.filter((item) => {
+      if (item.row.group !== group) return false;
+      if (qTrim && !item.row.label.includes(qTrim)) return false;
+      if (minAbs && Math.abs(item.lastYoy ?? 0) < minAbs) return false;
+      if (quickFilter === 'growing' && !((item.row.cagrPct ?? item.lastYoy ?? -1) > 0)) return false;
+      if (quickFilter === 'shrinking' && !((item.row.cagrPct ?? item.lastYoy ?? 1) < 0)) return false;
+      if (quickFilter === 'turn' && !item.signTurn) return false;
+      if (quickFilter === 'volatile' && !((item.stdYoy ?? 0) >= 35)) return false;
+      if (tester) {
+        const res = tester(item.env);
+        if (res === null || res === 0) return false;
+      }
+      return true;
+    });
+    return { list, exprError };
+  }, [enrichedRows, group, q, minAbs, quickFilter, expr]);
+
+  const insight = useMemo(() => {
+    const byKey = (k: string) => enrichedRows.find((x) => x.row.key === k);
+    const rev = byKey('revenue');
+    const ebit = byKey('ebit');
+    const ni = byKey('netIncome');
+    const cfo = byKey('cfo');
+    const notes: string[] = [];
+    if (rev?.row.cagrPct != null && ebit?.row.cagrPct != null) {
+      const diff = ebit.row.cagrPct - rev.row.cagrPct;
+      if (diff >= 5) notes.push(`اهرم عملیاتی مثبت: رشد مرکب سود عملیاتی (${ebit.row.cagrPct.toFixed(1)}٪) از فروش (${rev.row.cagrPct.toFixed(1)}٪) پیشی گرفته است.`);
+      else if (diff <= -5) notes.push(`فشار بر حاشیه عملیاتی: رشد فروش (${rev.row.cagrPct.toFixed(1)}٪) سریع‌تر از سود عملیاتی (${ebit.row.cagrPct.toFixed(1)}٪) بوده است.`);
+    }
+    if (ni?.row.cagrPct != null && cfo?.row.cagrPct != null) {
+      const diff = cfo.row.cagrPct - ni.row.cagrPct;
+      if (diff >= 5) notes.push('کیفیت تبدیل سود به نقد در حال تقویت است (رشد CFO بالاتر از سود خالص).');
+      else if (diff <= -8) notes.push('هشدار نقدینگی: رشد جریان نقد عملیاتی از رشد سود خالص عقب مانده است.');
+    }
+    return notes;
+  }, [enrichedRows]);
+
+  const activeItem = enrichedRows.find((x) => x.row.key === selectedKey) ?? filtered.list[0] ?? enrichedRows[0];
+
+  const selectedChartData = useMemo(() => {
+    if (!activeItem) return [];
+    return analysis.years.map((year, idx) => ({
+      year,
+      value: Number(activeItem.row.cells[idx]?.value?.toFixed(1) ?? 0),
+      yoy: activeItem.row.cells[idx]?.yoyPct != null ? Number(activeItem.row.cells[idx].yoyPct!.toFixed(1)) : null,
+      index100: activeItem.row.cells[idx]?.index100 != null ? Number(activeItem.row.cells[idx].index100!.toFixed(1)) : null,
+    }));
+  }, [activeItem, analysis.years]);
 
   const indexChartData = useMemo(() => {
     const revRow = analysis.horizontalRows.find((r) => r.key === 'revenue');
@@ -32139,106 +35644,121 @@ const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
     }));
   }, [analysis]);
 
-  const yoyChartData = useMemo(() => {
-    const revRow = analysis.horizontalRows.find((r) => r.key === 'revenue');
-    const niRow = analysis.horizontalRows.find((r) => r.key === 'netIncome');
-    return analysis.years.map((year, idx) => ({
-      year,
-      'رشد فروش': revRow?.cells[idx]?.yoyPct != null ? Number(revRow!.cells[idx].yoyPct!.toFixed(1)) : null,
-      'رشد سود خالص': niRow?.cells[idx]?.yoyPct != null ? Number(niRow!.cells[idx].yoyPct!.toFixed(1)) : null,
-    }));
-  }, [analysis]);
+  const heatBg = (val: number | null) => {
+    if (val === null || !Number.isFinite(val) || Math.abs(val) < 1) return undefined;
+    const a = (0.06 + Math.min(Math.abs(val), 80) / 80 * 0.22).toFixed(2);
+    return val > 0 ? `rgba(16,185,129,${a})` : `rgba(239,68,68,${a})`;
+  };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#04151c] border border-transparent dark:border-[#0f2e38] rounded-lg">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="fw-chips">
           {([
             { id: 'income', label: 'سود و زیان' },
             { id: 'balance', label: 'ترازنامه' },
             { id: 'cashflow', label: 'جریان نقد' },
           ] as const).map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              onClick={() => setGroup(g.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${
-                group === g.id
-                  ? 'bg-white dark:bg-[#00e5ff] text-slate-900 dark:text-black font-semibold'
-                  : 'text-slate-600 dark:text-[#6e93a0] hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {g.label}
-            </button>
+            <button key={g.id} type="button" aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>{g.label}</button>
           ))}
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#04151c] border border-transparent dark:border-[#0f2e38] rounded-lg">
+        <div className="fw-chips">
           {([
-            { id: 'yoyPct', label: 'درصد رشد YoY' },
-            { id: 'index100', label: 'شاخص پایه ۱۰۰' },
-            { id: 'yoyDelta', label: `تغییر مقداری (${statementUnitLabel(currencyUnit)})` },
+            { id: 'yoyPct', label: 'درصد رشد YoY', tip: 'تغییر درصدی هر سال نسبت به سال قبل' },
+            { id: 'index100', label: 'شاخص پایه ۱۰۰', tip: 'سال اول = ۱۰۰ و سال‌های بعدی نسبت به آن سنجیده می‌شوند' },
+            { id: 'yoyDelta', label: `تغییر مقداری (${statementUnitLabel(currencyUnit)})`, tip: 'اختلاف عددی هر سال با سال قبل' },
+            { id: 'cagr', label: 'رشد کل و CAGR', tip: 'مقایسه رشد تجمعی کل دوره با نرخ رشد سالانه مرکب' },
           ] as const).map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => setMode(m.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                mode === m.id
-                  ? 'bg-white dark:bg-[#00e5ff] text-slate-900 dark:text-black font-semibold'
-                  : 'text-slate-600 dark:text-[#6e93a0] hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {m.label}
-            </button>
+            <button key={m.id} type="button" aria-pressed={mode === m.id} data-tip={m.tip} onClick={() => setMode(m.id)}>{m.label}</button>
           ))}
         </div>
       </div>
 
-      <div className="fw-chips ot-filterbar">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجوی قلم مالی" aria-label="جستجوی قلم مالی" />
-        {[0, 20, 50].map((v) => (
-          <button key={v} type="button" aria-pressed={minAbs === v} data-tip="فقط اقلامی که رشد سال آخرشان (مثبت یا منفی) از این حد بیشتر است" onClick={() => setMinAbs(v)}>
-            {v ? `تغییر بالای ${v}٪` : 'همه اقلام'}
-          </button>
-        ))}
+      {/* Filters & Expression Bar */}
+      <div className="ot-panel space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجوی قلم مالی…" aria-label="جستجوی قلم مالی" className="ot-input w-44" />
+          <div className="fw-chips">
+            {([
+              ['all', 'همه اقلام'],
+              ['growing', 'فقط رشدی'],
+              ['shrinking', 'فقط کاهشی'],
+              ['turn', 'تغییر علامت'],
+              ['volatile', 'نوسان شدید'],
+            ] as const).map(([id, label]) => (
+              <button key={id} type="button" aria-pressed={quickFilter === id} onClick={() => setQuickFilter(id)}>{label}</button>
+            ))}
+          </div>
+          {[0, 20, 50].map((v) => (
+            <button key={v} type="button" className="ot-btn" aria-pressed={minAbs === v} data-tip="فقط اقلامی که تغییر سال آخرشان از این حد بیشتر است" onClick={() => setMinAbs(v)}>
+              {v ? `|YoY| ≥ ${v}٪` : 'همه مقادیر'}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            dir="ltr"
+            value={expr}
+            onChange={(e) => setExpr(e.target.value)}
+            placeholder="فیلتر فرمولی… مثلاً: cagr > 30 and std_yoy < 50"
+            aria-label="فیلتر فرمولی تحلیل افقی"
+            className="ot-input flex-1 min-w-[260px] font-numeric"
+          />
+          {(['cagr > 25', 'last_yoy > avg_yoy', 'abs(last_yoy) >= 40', 'delta_pct > 100'] as const).map((preset) => (
+            <button key={preset} type="button" className="ot-btn text-[11px]" dir="ltr" onClick={() => setExpr(preset)}>{preset}</button>
+          ))}
+          {expr && <button type="button" className="ot-btn" onClick={() => setExpr('')}>پاک</button>}
+        </div>
+        {filtered.exprError && <p role="alert" className="text-xs" style={{ color: 'var(--term-negative)' }}>{filtered.exprError}</p>}
+        <p className="text-[11px]" style={{ color: 'var(--term-muted)' }}>
+          متغیرهای مجاز: <code dir="ltr">cagr, last_yoy, avg_yoy, median_yoy, std_yoy, accel, first, last, delta_pct</code> · توابع: <code dir="ltr">abs, min, max, avg, between, round, if</code>
+        </p>
       </div>
+
+      {insight.length > 0 && (
+        <div className="ot-panel text-xs space-y-1">
+          <div className="font-bold" style={{ color: 'var(--term-accent)' }}>برداشت تخصصی روندها</div>
+          {insight.map((line) => <p key={line} style={{ color: 'var(--term-text)' }}>· {line}</p>)}
+        </div>
+      )}
+
       {/* Horizontal Table */}
-      <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr className="bg-slate-50 dark:bg-[#04151c] border-b border-slate-200 dark:border-[#0f2e38]">
-                <th className="text-right px-4 py-3 font-semibold text-slate-700 dark:text-[#00e5ff] sticky right-0 bg-slate-50 dark:bg-[#04151c]">
-                  شرح قلم مالی
-                </th>
-                {analysis.years.map((yr) => (
-                  <th key={yr} className="text-left px-3 py-3 font-semibold text-slate-600 dark:text-[#b4d6de] whitespace-nowrap">
-                    {yr}
-                  </th>
-                ))}
-                <th className="text-left px-3 py-3 font-semibold text-amber-700 dark:text-[#00e5ff] whitespace-nowrap">
-                  CAGR دوره
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-[#0d2933]">
-              {rows.map((row) => (
-                <tr key={row.key} className="hover:bg-slate-50/70 dark:hover:bg-[#04151c]/60">
-                  <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-[#d8eef2] whitespace-nowrap sticky right-0 bg-white dark:bg-[#020c10]">
-                    {row.label}
+      <div className="fw-table overflow-x-auto rounded" style={{ borderColor: 'var(--term-border)' }}>
+        <table className="w-full text-xs border-collapse">
+          <thead>
+            <tr>
+              <th className="ot-sticky-col">شرح قلم مالی (کلیک برای نمودار)</th>
+              {analysis.years.map((yr) => (
+                <th key={yr} className="text-left whitespace-nowrap">{yr}</th>
+              ))}
+              <th className="text-left whitespace-nowrap" data-tip="نرخ رشد سالانه مرکب در کل دوره">CAGR</th>
+              <th className="text-left whitespace-nowrap" data-tip="میانه رشد سال‌به‌سال در دوره">میانه رشد</th>
+              <th className="text-left whitespace-nowrap" data-tip="انحراف معیار رشد سالانه؛ عدد کمتر یعنی رشد باثبات‌تر">نوسان (Std)</th>
+              <th className="text-left whitespace-nowrap" data-tip="شتاب = رشد سال آخر منهای میانگین دوره؛ مثبت یعنی روند در حال تندتر شدن است">شتاب</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.list.map(({ row, medianYoy, stdYoy, accel, deltaPct, signTurn }) => {
+              const isSelected = activeItem?.row.key === row.key;
+              return (
+                <tr key={row.key} style={isSelected ? { background: 'var(--term-accent-soft)' } : undefined}>
+                  <td className="ot-sticky-col whitespace-nowrap">
+                    <button type="button" onClick={() => setSelectedKey(row.key)} data-tip="برای نمایش نمودار روند چندساله این قلم کلیک کنید">
+                      {row.label}
+                      {signTurn && <span className="mr-1.5 text-[10px]" style={{ color: '#f59e0b' }}>تغییر علامت</span>}
+                    </button>
                   </td>
                   {row.cells.map((cell, idx) => {
                     if (mode === 'yoyPct') {
                       const val = cell.yoyPct;
-                      const color =
-                        val === null
-                          ? 'text-slate-400 dark:text-[#265c6b]'
-                          : val >= 0
-                            ? 'text-emerald-700 dark:text-[#00e676]'
-                            : 'text-rose-700 dark:text-[#ff4d4f]';
                       return (
-                        <td key={analysis.years[idx]} className={`px-3 py-2.5 text-left font-numeric font-medium whitespace-nowrap ${color}`}>
+                        <td
+                          key={analysis.years[idx]}
+                          className="text-left font-numeric font-medium whitespace-nowrap"
+                          style={{ background: heatBg(val), color: val === null ? 'var(--term-muted)' : val >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}
+                        >
                           {val !== null ? formatPercent(val, { decimals: 1, locale: digitLocale, signed: true }) : '—'}
                         </td>
                       );
@@ -32246,51 +35766,86 @@ const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
                     if (mode === 'index100') {
                       const val = cell.index100;
                       return (
-                        <td key={analysis.years[idx]} className="px-3 py-2.5 text-left font-numeric text-slate-800 dark:text-[#c8e4ea] whitespace-nowrap">
+                        <td key={analysis.years[idx]} className="text-left font-numeric whitespace-nowrap">
                           {val !== null ? formatNumber(val, { decimals: 1, locale: digitLocale }) : '—'}
                         </td>
                       );
                     }
+                    if (mode === 'cagr') {
+                      const val = cell.value;
+                      return (
+                        <td key={analysis.years[idx]} className="text-left font-numeric whitespace-nowrap">
+                          {formatCompactStatement(val, currencyUnit, digitLocale)}
+                        </td>
+                      );
+                    }
                     const val = cell.yoyDelta;
-                    const color =
-                      val === null
-                        ? 'text-slate-400 dark:text-[#265c6b]'
-                        : val >= 0
-                          ? 'text-emerald-700 dark:text-[#00e676]'
-                          : 'text-rose-700 dark:text-[#ff4d4f]';
                     return (
-                      <td key={analysis.years[idx]} className={`px-3 py-2.5 text-left font-numeric whitespace-nowrap ${color}`}>
+                      <td
+                        key={analysis.years[idx]}
+                        className="text-left font-numeric whitespace-nowrap"
+                        style={{ color: val === null ? 'var(--term-muted)' : val >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}
+                      >
                         {val !== null ? formatCompactStatement(val, currencyUnit, digitLocale) : '—'}
                       </td>
                     );
                   })}
-                  <td
-                    className={`px-3 py-2.5 text-left font-numeric font-bold whitespace-nowrap ${
-                      row.cagrPct === null
-                        ? 'text-slate-400 dark:text-[#265c6b]'
-                        : row.cagrPct >= 0
-                          ? 'text-emerald-700 dark:text-[#00e676]'
-                          : 'text-rose-700 dark:text-[#ff4d4f]'
-                    }`}
-                  >
-                    {row.cagrPct !== null
-                      ? formatPercent(row.cagrPct, { decimals: 1, locale: digitLocale, signed: true })
-                      : '—'}
+                  <td className="text-left font-numeric font-bold whitespace-nowrap" style={{ color: row.cagrPct === null ? 'var(--term-muted)' : row.cagrPct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                    {row.cagrPct !== null ? formatPercent(row.cagrPct, { decimals: 1, locale: digitLocale, signed: true }) : '—'}
+                    {mode === 'cagr' && deltaPct !== null && (
+                      <span className="block text-[10px] font-normal opacity-70">کل: {deltaPct >= 0 ? '+' : ''}{deltaPct.toFixed(0)}٪</span>
+                    )}
+                  </td>
+                  <td className="text-left font-numeric whitespace-nowrap opacity-85">
+                    {medianYoy !== null ? formatPercent(medianYoy, { decimals: 1, locale: digitLocale, signed: true }) : '—'}
+                  </td>
+                  <td className="text-left font-numeric whitespace-nowrap opacity-85" data-tip={stdYoy !== null && stdYoy >= 35 ? 'نوسان بالا' : 'روند نسبتاً پایدار'}>
+                    {stdYoy !== null ? `${formatNumber(stdYoy, { decimals: 1, locale: digitLocale })}٪` : '—'}
+                  </td>
+                  <td className="text-left font-numeric whitespace-nowrap" style={{ color: accel === null ? 'var(--term-muted)' : accel >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                    {accel !== null ? `${accel >= 0 ? '▲ ' : '▼ '}${formatNumber(Math.abs(accel), { decimals: 1, locale: digitLocale })}` : '—'}
                   </td>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              );
+            })}
+            {filtered.list.length === 0 && (
+              <tr><td colSpan={analysis.years.length + 5} className="text-center py-6 opacity-70">قلم مالی مطابق فیلتر پیدا نشد.</td></tr>
+            )}
+          </tbody>
+        </table>
       </div>
 
       {/* Horizontal Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4">
-          <h3 className="text-xs font-bold text-slate-900 dark:text-[#00e5ff] mb-1">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="ot-panel">
+          <h3 className="text-xs font-bold mb-1" style={{ color: 'var(--term-accent)' }}>
+            روند چندساله «{activeItem?.row.label ?? '—'}»
+          </h3>
+          <p className="text-[11px] mb-3" style={{ color: 'var(--term-muted)' }}>
+            ستون‌ها مقدار ({statementUnitLabel(currencyUnit)}) و خط درصد رشد سالانه (YoY%) را نشان می‌دهند. برای تغییر، روی هر ردیف جدول کلیک کنید.
+          </p>
+          <div className="h-[260px]" dir="ltr">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={selectedChartData}>
+                <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
+                <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
+                <YAxis yAxisId="left" tick={{ fill: c.axis, fontSize: 10 }} />
+                <YAxis yAxisId="right" orientation="right" tick={{ fill: c.axis, fontSize: 10 }} tickFormatter={(v: number) => `${v}%`} />
+                <ReferenceLine yAxisId="right" y={0} stroke={c.slate} strokeDasharray="3 3" />
+                <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Bar yAxisId="left" dataKey="value" name="مقدار" fill={c.cyan} radius={[2, 2, 0, 0]} />
+                <Line yAxisId="right" connectNulls type="monotone" dataKey="yoy" name="رشد YoY%" stroke={c.amber} strokeWidth={2.2} dot={{ r: 3 }} />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="ot-panel">
+          <h3 className="text-xs font-bold mb-1" style={{ color: 'var(--term-accent)' }}>
             نمودار شاخص رشد پایه ۱۰۰ ({analysis.years[0]} = 100)
           </h3>
-          <p className="text-[11px] text-slate-500 dark:text-[#5c7f8c] mb-3">
+          <p className="text-[11px] mb-3" style={{ color: 'var(--term-muted)' }}>
             مقایسه شتاب رشد فروش، سود عملیاتی، سود خالص و حقوق صاحبان سهام
           </p>
           <div className="h-[260px]" dir="ltr">
@@ -32300,43 +35855,13 @@ const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
                 <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
                 <YAxis tick={{ fill: c.axis, fontSize: 11 }} />
                 <ReferenceLine y={100} stroke={c.slate} strokeDasharray="4 4" />
-                <Tooltip
-                  contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }}
-                />
+                <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Line connectNulls type="monotone" dataKey="فروش" stroke={c.amber} strokeWidth={2.2} dot={{ r: 3 }} />
                 <Line connectNulls type="monotone" dataKey="EBIT" stroke={c.cyan} strokeWidth={2} dot={{ r: 3 }} />
                 <Line connectNulls type="monotone" dataKey="سود خالص" stroke={c.green} strokeWidth={2.2} dot={{ r: 3 }} />
                 <Line connectNulls type="monotone" dataKey="ح.ص.س" stroke={c.violet} strokeWidth={2} dot={{ r: 3 }} />
               </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4">
-          <h3 className="text-xs font-bold text-slate-900 dark:text-[#00e5ff] mb-1">
-            رشد سالانه (YoY%) فروش و سود خالص
-          </h3>
-          <p className="text-[11px] text-slate-500 dark:text-[#5c7f8c] mb-3">
-            {analysis.baseYearLabel
-              ? `سال ${analysis.baseYearLabel} برای محاسبه دقیق رشد سال اول استفاده شده است`
-              : 'مقایسه نرخ رشد سال‌به‌سال اقلام کلیدی'}
-          </p>
-          <div className="h-[260px]" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={yoyChartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
-                <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
-                <YAxis tick={{ fill: c.axis, fontSize: 11 }} tickFormatter={(v: number) => `${v}%`} />
-                <ReferenceLine y={0} stroke={c.slate} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }}
-                  formatter={(v: unknown) => [`${v}%`, '']}
-                />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="رشد فروش" fill={c.amber} radius={[3, 3, 0, 0]} />
-                <Bar dataKey="رشد سود خالص" fill={c.green} radius={[3, 3, 0, 0]} />
-              </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
@@ -32347,6 +35872,7 @@ const HorizontalAnalysisTab: React.FC<SharedChartProps> = ({
           { label: 'تغییر افقی (Δ)', formula: 'مقدار سال جاری − مقدار سال قبل' },
           { label: 'درصد رشد YoY', formula: '(سال جاری − سال قبل) ÷ |سال قبل| × ۱۰۰' },
           { label: 'نرخ رشد مرکب (CAGR)', formula: '(مقدار پایانی ÷ مقدار ابتدایی)^(1/n) − 1' },
+          { label: 'شتاب روند', formula: 'YoY سال آخر − میانگین YoY دوره' },
         ]}
       />
     </div>
@@ -32360,13 +35886,63 @@ const VerticalAnalysisTab: React.FC<SharedChartProps> = ({
 }) => {
   const c = useThemeColors();
   const [group, setGroup] = useState<'income' | 'balance' | 'cashflow'>('income');
-
   const [q, setQ] = useState('');
-  const allRows = useMemo(
-    () => analysis.verticalRows.filter((r) => r.group === group),
-    [analysis.verticalRows, group],
-  );
-  const rows = allRows.filter((r) => r.label.includes(q.trim()));
+  const [minShare, setMinShare] = useState(0);
+  const [minShift, setMinShift] = useState(0);
+  const [expr, setExpr] = useState('');
+
+  const enrichedRows = useMemo(() => analysis.verticalRows.map((row) => {
+    const valid = row.pctByYear.filter((v): v is number => v !== null && Number.isFinite(v));
+    const share = row.pctByYear[row.pctByYear.length - 1] ?? null;
+    const prevShare = row.pctByYear.length >= 2 ? (row.pctByYear[row.pctByYear.length - 2] ?? null) : null;
+    const deltaPp = share !== null && prevShare !== null ? share - prevShare : null;
+    const avgShare = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : null;
+    const minVal = valid.length ? Math.min(...valid) : null;
+    const maxVal = valid.length ? Math.max(...valid) : null;
+    const env: FEnv = {
+      share,
+      prev_share: prevShare,
+      delta_pp: deltaPp,
+      avg_share: avgShare,
+      min_share: minVal,
+      max_share: maxVal,
+    };
+    return { row, share, prevShare, deltaPp, avgShare, env };
+  }), [analysis.verticalRows]);
+
+  const filtered = useMemo(() => {
+    let exprError = '';
+    let tester: ((e: FEnv) => FVal) | null = null;
+    if (expr.trim()) {
+      try {
+        tester = compileSafeExpr(expr, VERT_EXPR_VARS);
+      } catch (e) {
+        exprError = (e as Error).message;
+      }
+    }
+    const qTrim = q.trim();
+    const list = exprError ? [] : enrichedRows.filter((item) => {
+      if (item.row.group !== group) return false;
+      if (qTrim && !item.row.label.includes(qTrim)) return false;
+      if (minShare && Math.abs(item.share ?? 0) < minShare) return false;
+      if (minShift && Math.abs(item.deltaPp ?? 0) < minShift) return false;
+      if (tester) {
+        const res = tester(item.env);
+        if (res === null || res === 0) return false;
+      }
+      return true;
+    });
+    return { list, exprError };
+  }, [enrichedRows, group, q, minShare, minShift, expr]);
+
+  const topShiftNote = useMemo(() => {
+    const withShift = enrichedRows
+      .filter((x) => x.row.group === group && x.deltaPp !== null && Math.abs(x.deltaPp) >= 1)
+      .sort((a, b) => Math.abs(b.deltaPp!) - Math.abs(a.deltaPp!));
+    if (!withShift.length) return '';
+    const t = withShift[0];
+    return `بزرگ‌ترین جابه‌جایی ساختاری سال آخر: «${t.row.label}» به میزان ${t.deltaPp! >= 0 ? '+' : ''}${t.deltaPp!.toFixed(1)} واحد درصد تغییر کرده است.`;
+  }, [enrichedRows, group]);
 
   const incomeCompData = useMemo(
     () =>
@@ -32399,133 +35975,185 @@ const VerticalAnalysisTab: React.FC<SharedChartProps> = ({
     [analysis],
   );
 
-  return (
-    <div className="space-y-5">
-      <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#04151c] border border-transparent dark:border-[#0f2e38] rounded-lg w-fit">
-        {([
-          { id: 'income', label: 'سود و زیان (% از فروش)' },
-          { id: 'balance', label: 'ترازنامه (% از دارایی)' },
-          { id: 'cashflow', label: 'جریان نقد (% از فروش)' },
-        ] as const).map((g) => (
-          <button
-            key={g.id}
-            type="button"
-            onClick={() => setGroup(g.id)}
-            className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-              group === g.id
-                ? 'bg-white dark:bg-[#00e5ff] text-slate-900 dark:text-black font-semibold'
-                : 'text-slate-600 dark:text-[#6e93a0] hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            {g.label}
-          </button>
-        ))}
-      </div>
+  const cashCompData = useMemo(
+    () =>
+      analysis.enrichedYears.map((y) => {
+        const r = Math.max(y.revenue, 1);
+        return {
+          year: y.year,
+          'جریان نقد عملیاتی/فروش': Number(((y.cfo / r) * 100).toFixed(1)),
+          'CapEx/فروش': Number(((Math.abs(y.capex) / r) * 100).toFixed(1)),
+          'جریان نقد آزاد/فروش': Number((((y.cfo - Math.abs(y.capex)) / r) * 100).toFixed(1)),
+        };
+      }),
+    [analysis],
+  );
 
-      <div className="fw-chips ot-filterbar"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجوی قلم مالی" aria-label="جستجوی قلم مالی" /></div>
-      <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr className="bg-slate-50 dark:bg-[#04151c] border-b border-slate-200 dark:border-[#0f2e38]">
-                <th className="text-right px-4 py-3 font-semibold text-slate-700 dark:text-[#00e5ff] sticky right-0 bg-slate-50 dark:bg-[#04151c]">
-                  قلم مالی
-                </th>
-                <th className="text-center px-3 py-3 font-semibold text-slate-500 dark:text-[#5c7f8c] whitespace-nowrap">
-                  مبنای مقایسه
-                </th>
-                {analysis.years.map((yr) => (
-                  <th key={yr} className="text-left px-3 py-3 font-semibold text-slate-600 dark:text-[#b4d6de] whitespace-nowrap">
-                    {yr}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-[#0d2933]">
-              {rows.map((row) => (
-                <tr key={row.key} className="hover:bg-slate-50/70 dark:hover:bg-[#04151c]/60">
-                  <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-[#d8eef2] whitespace-nowrap sticky right-0 bg-white dark:bg-[#020c10]">
-                    {row.label}
-                  </td>
-                  <td className="px-3 py-2.5 text-center text-[11px] text-slate-500 dark:text-[#4b6d7a] whitespace-nowrap">
-                    % {row.baseLabel}
-                  </td>
-                  {row.pctByYear.map((pct, idx) => (
-                    <td key={analysis.years[idx]} className="px-3 py-2.5 text-left font-numeric text-slate-800 dark:text-[#c8e4ea] whitespace-nowrap">
-                      {pct !== null ? (
-                        <div className="inline-flex items-center gap-2">
-                          <span className="w-12 h-1.5 rounded bg-slate-100 dark:bg-[#0d2933] overflow-hidden hidden sm:inline-block">
-                            <span
-                              className="block h-full bg-teal-600 dark:bg-[#00e5ff]"
-                              style={{ width: `${Math.min(Math.max(Math.abs(pct), 0), 100)}%` }}
-                            />
-                          </span>
-                          <span>{formatPercent(pct, { decimals: 1, locale: digitLocale })}</span>
-                        </div>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="fw-chips">
+          {([
+            { id: 'income', label: 'سود و زیان (% از فروش)' },
+            { id: 'balance', label: 'ترازنامه (% از دارایی)' },
+            { id: 'cashflow', label: 'جریان نقد (% از فروش)' },
+          ] as const).map((g) => (
+            <button key={g.id} type="button" aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>{g.label}</button>
+          ))}
         </div>
       </div>
 
+      {/* Filters & Expression Bar */}
+      <div className="ot-panel space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجوی قلم مالی…" aria-label="جستجوی قلم مالی" className="ot-input w-44" />
+          {[0, 10, 25].map((v) => (
+            <button key={v} type="button" className="ot-btn" aria-pressed={minShare === v} data-tip="فقط اقلامی که سهمشان در سال آخر حداقل این درصد است" onClick={() => setMinShare(v)}>
+              {v ? `سهم ≥ ${v}٪` : 'همه سهم‌ها'}
+            </button>
+          ))}
+          {[0, 3, 5].map((v) => (
+            <button key={v} type="button" className="ot-btn" aria-pressed={minShift === v} data-tip="فقط اقلامی که جابه‌جایی سهمشان نسبت به سال قبل حداقل این مقدار واحد درصد باشد" onClick={() => setMinShift(v)}>
+              {v ? `|Δ pp| ≥ ${v}` : 'همه تغییرات'}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            dir="ltr"
+            value={expr}
+            onChange={(e) => setExpr(e.target.value)}
+            placeholder="فیلتر فرمولی… مثلاً: abs(delta_pp) >= 3 and share >= 5"
+            aria-label="فیلتر فرمولی تحلیل عمودی"
+            className="ot-input flex-1 min-w-[260px] font-numeric"
+          />
+          {(['abs(delta_pp) >= 3', 'share >= 20', 'delta_pp > 0', 'share > avg_share'] as const).map((preset) => (
+            <button key={preset} type="button" className="ot-btn text-[11px]" dir="ltr" onClick={() => setExpr(preset)}>{preset}</button>
+          ))}
+          {expr && <button type="button" className="ot-btn" onClick={() => setExpr('')}>پاک</button>}
+        </div>
+        {filtered.exprError && <p role="alert" className="text-xs" style={{ color: 'var(--term-negative)' }}>{filtered.exprError}</p>}
+        <p className="text-[11px]" style={{ color: 'var(--term-muted)' }}>
+          متغیرهای مجاز: <code dir="ltr">share, prev_share, delta_pp, avg_share, min_share, max_share</code>
+        </p>
+      </div>
+
+      {topShiftNote && (
+        <div className="ot-panel text-xs" style={{ color: 'var(--term-text)' }}>
+          <strong className="ml-1.5" style={{ color: 'var(--term-accent)' }}>تغییر ساختاری:</strong>
+          {topShiftNote}
+        </div>
+      )}
+
+      <div className="fw-table overflow-x-auto rounded" style={{ borderColor: 'var(--term-border)' }}>
+        <table className="w-full text-xs border-collapse">
+          <thead>
+            <tr>
+              <th className="ot-sticky-col">قلم مالی</th>
+              <th className="text-center whitespace-nowrap">مبنای مقایسه</th>
+              {analysis.years.map((yr) => (
+                <th key={yr} className="text-left whitespace-nowrap">{yr}</th>
+              ))}
+              <th className="text-left whitespace-nowrap" data-tip="اختلاف سهم سال آخر نسبت به سال قبل بر حسب واحد درصد (percentage points)">Δ سال آخر</th>
+              <th className="text-left whitespace-nowrap" data-tip="میانگین سهم در تمام سال‌های موجود">میانگین</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.list.map(({ row, deltaPp, avgShare }) => (
+              <tr key={row.key}>
+                <td className="ot-sticky-col whitespace-nowrap font-medium">{row.label}</td>
+                <td className="text-center text-[11px] opacity-65 whitespace-nowrap">% {row.baseLabel}</td>
+                {row.pctByYear.map((pct, idx) => (
+                  <td key={analysis.years[idx]} className="text-left font-numeric whitespace-nowrap">
+                    {pct !== null ? (
+                      <div className="inline-flex items-center gap-2">
+                        <span className="w-12 h-1.5 rounded-xs overflow-hidden hidden sm:inline-block" style={{ background: 'var(--term-border)' }}>
+                          <span
+                            className="block h-full"
+                            style={{ width: `${Math.min(Math.max(Math.abs(pct), 0), 100)}%`, background: pct >= 0 ? 'var(--term-accent)' : 'var(--term-negative)' }}
+                          />
+                        </span>
+                        <span>{formatPercent(pct, { decimals: 1, locale: digitLocale })}</span>
+                      </div>
+                    ) : '—'}
+                  </td>
+                ))}
+                <td
+                  className="text-left font-numeric whitespace-nowrap font-semibold"
+                  style={{ color: deltaPp === null ? 'var(--term-muted)' : deltaPp >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}
+                >
+                  {deltaPp !== null ? `${deltaPp >= 0 ? '+' : ''}${formatNumber(deltaPp, { decimals: 1, locale: digitLocale })} pp` : '—'}
+                </td>
+                <td className="text-left font-numeric whitespace-nowrap opacity-80">
+                  {avgShare !== null ? formatPercent(avgShare, { decimals: 1, locale: digitLocale }) : '—'}
+                </td>
+              </tr>
+            ))}
+            {filtered.list.length === 0 && (
+              <tr><td colSpan={analysis.years.length + 4} className="text-center py-6 opacity-70">قلم مالی مطابق فیلتر پیدا نشد.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
       {/* Vertical Stacked Composition Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4">
-          <h3 className="text-xs font-bold text-slate-900 dark:text-[#00e5ff] mb-1">
-            ترکیب عمودی درآمد فروش (۵ ساله)
-          </h3>
-          <p className="text-[11px] text-slate-500 dark:text-[#5c7f8c] mb-3">
-            سهم بهای تمام‌شده، هزینه‌های عملیاتی، مالی/مالیات و حاشیه سود خالص از هر ۱۰۰ واحد فروش
-          </p>
+      <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
+        <div className="ot-panel">
+          <h3 className="text-xs font-bold mb-1" style={{ color: 'var(--term-accent)' }}>ترکیب عمودی فروش</h3>
+          <p className="text-[11px] mb-3" style={{ color: 'var(--term-muted)' }}>سهم بها، هزینه‌ها و سود خالص از هر ۱۰۰ واحد فروش</p>
           <div className="h-[260px]" dir="ltr">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={incomeCompData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
-                <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
-                <YAxis tick={{ fill: c.axis, fontSize: 11 }} tickFormatter={(v: number) => `${v}%`} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }}
-                  formatter={(v: unknown) => [`${v}%`, '']}
-                />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 10 }} />
+                <YAxis tick={{ fill: c.axis, fontSize: 10 }} tickFormatter={(v: number) => `${v}%`} />
+                <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} formatter={(v: unknown) => [`${v}%`, '']} />
+                <Legend wrapperStyle={{ fontSize: 10 }} />
                 <Bar dataKey="بهای تمام‌شده" stackId="a" fill={c.red} />
                 <Bar dataKey="هزینه عملیاتی" stackId="a" fill={c.amber} />
                 <Bar dataKey="هزینه مالی و مالیات" stackId="a" fill={c.slate} />
-                <Bar dataKey="سود خالص" stackId="a" fill={c.green} radius={[3, 3, 0, 0]} />
+                <Bar dataKey="سود خالص" stackId="a" fill={c.green} radius={[2, 2, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="bg-white dark:bg-[#020c10] border border-slate-200 dark:border-[#0f2e38] rounded-xl p-4">
-          <h3 className="text-xs font-bold text-slate-900 dark:text-[#00e5ff] mb-1">
-            ساختار عمودی دارایی‌ها در برابر تأمین مالی
-          </h3>
-          <p className="text-[11px] text-slate-500 dark:text-[#5c7f8c] mb-3">
-            مقایسه سهم دارایی‌های جاری/ثابت/بلندمدت (ستون اول) با بدهی و ح.ص.س (ستون دوم)
-          </p>
+        <div className="ot-panel">
+          <h3 className="text-xs font-bold mb-1" style={{ color: 'var(--term-accent)' }}>ساختار دارایی و تأمین مالی</h3>
+          <p className="text-[11px] mb-3" style={{ color: 'var(--term-muted)' }}>مقایسه ترکیب دارایی‌ها با بدهی و حقوق مالکانه</p>
           <div className="h-[260px]" dir="ltr">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={balanceCompData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
-                <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 11 }} />
-                <YAxis domain={[0, 100]} tick={{ fill: c.axis, fontSize: 11 }} tickFormatter={(v: number) => `${v}%`} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }}
-                  formatter={(v: unknown) => [`${v}%`, '']}
-                />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 10 }} />
+                <YAxis domain={[0, 100]} tick={{ fill: c.axis, fontSize: 10 }} tickFormatter={(v: number) => `${v}%`} />
+                <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} formatter={(v: unknown) => [`${v}%`, '']} />
+                <Legend wrapperStyle={{ fontSize: 10 }} />
                 <Bar dataKey="دارایی جاری" stackId="assets" fill={c.cyan} />
                 <Bar dataKey="دارایی ثابت" stackId="assets" fill={c.amber} />
-                <Bar dataKey="سرمایه‌گذاری بلندمدت" stackId="assets" fill={c.violet} radius={[3, 3, 0, 0]} />
+                <Bar dataKey="سرمایه‌گذاری بلندمدت" stackId="assets" fill={c.violet} radius={[2, 2, 0, 0]} />
                 <Bar dataKey="بدهی‌ها" stackId="liab" fill={c.red} />
-                <Bar dataKey="ح.ص.س" stackId="liab" fill={c.green} radius={[3, 3, 0, 0]} />
+                <Bar dataKey="ح.ص.س" stackId="liab" fill={c.green} radius={[2, 2, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="ot-panel">
+          <h3 className="text-xs font-bold mb-1" style={{ color: 'var(--term-accent)' }}>تبدیل فروش به نقد (جریان نقد)</h3>
+          <p className="text-[11px] mb-3" style={{ color: 'var(--term-muted)' }}>CFO، CapEx و جریان نقد آزاد به درصد از فروش</p>
+          <div className="h-[260px]" dir="ltr">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={cashCompData}>
+                <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
+                <XAxis dataKey="year" tick={{ fill: c.axis, fontSize: 10 }} />
+                <YAxis tick={{ fill: c.axis, fontSize: 10 }} tickFormatter={(v: number) => `${v}%`} />
+                <ReferenceLine y={0} stroke={c.slate} />
+                <Tooltip contentStyle={{ backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} formatter={(v: unknown) => [`${v}%`, '']} />
+                <Legend wrapperStyle={{ fontSize: 10 }} />
+                <Bar dataKey="جریان نقد عملیاتی/فروش" fill={c.cyan} radius={[2, 2, 0, 0]} />
+                <Bar dataKey="CapEx/فروش" fill={c.red} radius={[2, 2, 0, 0]} />
+                <Bar dataKey="جریان نقد آزاد/فروش" fill={c.green} radius={[2, 2, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -32735,8 +36363,8 @@ const CapitalStructureTab: React.FC<SharedChartProps> = ({
         'D/E': row.liabilitiesToEquity !== null ? Number(row.liabilitiesToEquity.toFixed(2)) : null,
         'Debt Ratio (%)': row.debtRatioPct !== null ? Number(row.debtRatioPct.toFixed(1)) : null,
         'Interest Coverage': row.interestCoverage !== null ? Number(row.interestCoverage.toFixed(2)) : null,
-        'بدهی': Number(convertBillionRial(row.totalLiabilities, currencyUnit).toFixed(0)),
-        'حقوق صاحبان سهام': Number(convertBillionRial(row.equity, currencyUnit).toFixed(0)),
+        'بدهی': roundForChart(row.totalLiabilities, currencyUnit),
+        'حقوق صاحبان سهام': roundForChart(row.equity, currencyUnit),
       })),
     [analysis.capitalStructure, currencyUnit],
   );
@@ -32915,7 +36543,7 @@ const WorkingCapitalTab: React.FC<SharedChartProps> = ({
     () =>
       analysis.workingCapital.map((w) => ({
         year: w.year,
-        'سرمایه در گردش': Number(convertBillionRial(w.workingCapital, currencyUnit).toFixed(0)),
+        'سرمایه در گردش': roundForChart(w.workingCapital, currencyUnit),
         'نسبت جاری': w.currentRatio !== null ? Number(w.currentRatio.toFixed(2)) : null,
         DSO: w.dsoDays !== null ? Number(w.dsoDays.toFixed(1)) : null,
         DIO: w.dioDays !== null ? Number(w.dioDays.toFixed(1)) : null,
@@ -33097,9 +36725,9 @@ const InvestmentStrategyTab: React.FC<SharedChartProps> = ({
     () =>
       analysis.investment.map((inv) => ({
         year: inv.year,
-        'CapEx محاسباتی': inv.computedCapex !== null ? Number(convertBillionRial(inv.computedCapex, currencyUnit).toFixed(0)) : null,
-        'CapEx جریان نقد': Number(convertBillionRial(inv.cashFlowCapex, currencyUnit).toFixed(0)),
-        'استهلاک (D&A)': Number(convertBillionRial(inv.depreciation, currencyUnit).toFixed(0)),
+        'CapEx محاسباتی': inv.computedCapex !== null ? roundForChart(inv.computedCapex, currencyUnit) : null,
+        'CapEx جریان نقد': roundForChart(inv.cashFlowCapex, currencyUnit),
+        'استهلاک (D&A)': roundForChart(inv.depreciation, currencyUnit),
         'CapEx / D&A': inv.capexToDepreciation !== null ? Number(inv.capexToDepreciation.toFixed(2)) : null,
         'CapEx / فروش (%)': inv.capexToRevenuePct !== null ? Number(inv.capexToRevenuePct.toFixed(1)) : null,
       })),
@@ -33277,10 +36905,10 @@ interface FinancialStrategiesViewProps {
   onCleanAndRefetch?: () => void;
   multiYearBusy?: boolean;
   multiYearCoverage?: MultiYearCoverageItem[];
-  onOpenDebugMapping?: () => void;
 }
 
-type StrategyTab = 'common' |
+type StrategyTab =
+  | 'common'
   | 'overview'
   | 'horizontal'
   | 'vertical'
@@ -33289,118 +36917,549 @@ type StrategyTab = 'common' |
   | 'working'
   | 'investment';
 
+const CS_DIRECTION: Partial<Record<keyof FinancialYearData, 'up' | 'down' | 'neutral'>> = {
+  revenue: 'up',
+  grossProfit: 'up',
+  ebit: 'up',
+  netIncome: 'up',
+  cash: 'up',
+  equity: 'up',
+  cfo: 'up',
+  currentAssets: 'up',
+  cogs: 'down',
+  operatingExpenses: 'down',
+  financialExpenses: 'down',
+  tax: 'down',
+  currentLiabilities: 'down',
+  totalDebt: 'down',
+  totalLiabilities: 'down',
+  depreciation: 'neutral',
+  receivables: 'neutral',
+  inventory: 'neutral',
+  fixedAssets: 'neutral',
+  longTermInvestments: 'neutral',
+  capex: 'neutral',
+};
+
+const CS_PALETTE = ['#f59e0b', '#38bdf8', '#10b981', '#a78bfa', '#f43f5e', '#2dd4bf', '#fb923c', '#94a3b8'];
+
 const CommonSizeCompare: React.FC<{ stocks: StockProfile[]; activeSymbol: string }> = ({ stocks, activeSymbol }) => {
-  const usable = stocks.filter((x) => x.financials?.length);
-  const [picked, setPicked] = useState<string[]>(() => [activeSymbol]);
-  const [q, setQ] = useState('');
-  const [chartKey, setChartKey] = useState('');
-  const cols = usable.filter((x) => picked.includes(x.symbol)).map((x) => {
-    const y = [...x.financials].sort((a, b) => String(a.year).localeCompare(String(b.year))).pop()!;
-    return { symbol: x.symbol, sector: x.sector, year: y.year, y };
+  const c = useThemeColors();
+  const usable = useMemo(() => stocks.filter((x) => x.financials?.length), [stocks]);
+  const [picked, setPicked] = useState<string[]>(() => {
+    const active = usable.find((x) => x.symbol === activeSymbol);
+    if (!active) return usable.slice(0, 3).map((x) => x.symbol);
+    const peers = usable.filter((x) => x.symbol !== active.symbol && x.sector && x.sector === active.sector).slice(0, 2);
+    return [active.symbol, ...peers.map((p) => p.symbol)];
   });
-  const rows = VERTICAL_SPEC.filter((r) => r.label.includes(q.trim())).map((r) => {
-    const values = cols.map(({ y }) => {
-      const base = Number(y[r.baseKey]), v = Number(y[r.key]);
-      return base > 0 && Number.isFinite(v) && v !== 0 ? (v / base) * 100 : null;
+  const [symQuery, setSymQuery] = useState('');
+  const [rowQuery, setRowQuery] = useState('');
+  const [group, setGroup] = useState<'income' | 'balance' | 'cashflow' | 'all'>('income');
+  const [yearMode, setYearMode] = useState<'aligned' | 'latest'>('aligned');
+  const [minSpread, setMinSpread] = useState(0);
+  const [chartKey, setChartKey] = useState('netIncome');
+
+  const selectedStocks = useMemo(
+    () => usable.filter((x) => picked.includes(x.symbol)),
+    [usable, picked],
+  );
+
+  const commonYear = useMemo(() => {
+    if (selectedStocks.length < 2) return null;
+    const yearSets = selectedStocks.map((s) => new Set(s.financials.map((f) => String(f.year))));
+    const shared = [...yearSets[0]].filter((yr) => yearSets.every((st) => st.has(yr))).sort((a, b) => b.localeCompare(a));
+    return shared[0] ?? null;
+  }, [selectedStocks]);
+
+  const cols = useMemo(() => selectedStocks.map((x) => {
+    const sorted = [...x.financials].sort((a, b) => String(a.year).localeCompare(String(b.year)));
+    const match = yearMode === 'aligned' && commonYear ? sorted.find((f) => String(f.year) === commonYear) : null;
+    const y = match ?? sorted[sorted.length - 1]!;
+    return { symbol: x.symbol, sector: x.sector || 'نامشخص', year: String(y.year), y };
+  }), [selectedStocks, yearMode, commonYear]);
+
+  const pickPeers = () => {
+    const active = usable.find((x) => x.symbol === activeSymbol) ?? selectedStocks[0];
+    if (!active) return;
+    const peers = usable.filter((x) => x.symbol !== active.symbol && x.sector && x.sector === active.sector).slice(0, 7);
+    if (peers.length) setPicked([active.symbol, ...peers.map((p) => p.symbol)]);
+  };
+
+  const rows = useMemo(() => {
+    const q = rowQuery.trim();
+    return VERTICAL_SPEC
+      .filter((r) => (group === 'all' || r.group === group) && (!q || r.label.includes(q)))
+      .map((r) => {
+        const values = cols.map(({ y }) => {
+          const base = Number(y[r.baseKey]);
+          const v = Number(y[r.key]);
+          return base > 0 && Number.isFinite(v) ? (v / base) * 100 : null;
+        });
+        const known = values.filter((v): v is number => v !== null).sort((a, b) => a - b);
+        const median = known.length
+          ? (known[Math.floor((known.length - 1) / 2)] + known[Math.ceil((known.length - 1) / 2)]) / 2
+          : null;
+        const mean = known.length ? known.reduce((a, b) => a + b, 0) / known.length : null;
+        const min = known.length ? known[0] : null;
+        const max = known.length ? known[known.length - 1] : null;
+        const spread = min !== null && max !== null ? max - min : 0;
+        const dir = CS_DIRECTION[r.key] ?? 'neutral';
+        const ranks = values.map((v) => {
+          if (v === null || known.length < 2) return null;
+          if (dir === 'down') return known.indexOf(v) + 1;
+          return known.length - known.lastIndexOf(v);
+        });
+        return { ...r, values, median, mean, min, max, spread, dir, ranks };
+      })
+      .filter((r) => !minSpread || r.spread >= minSpread);
+  }, [cols, group, rowQuery, minSpread]);
+
+  const activeChart = rows.find((r) => String(r.key) === chartKey) ?? rows[0];
+
+  const radarData = useMemo(() => {
+    if (cols.length < 2) return [];
+    const pickPct = (y: FinancialYearData, key: keyof FinancialYearData, baseKey: 'revenue' | 'totalAssets') => {
+      const b = Number(y[baseKey]);
+      const v = Number(y[key]);
+      return b > 0 && Number.isFinite(v) ? Number(((v / b) * 100).toFixed(1)) : 0;
+    };
+    const axes: Array<{ label: string; key: keyof FinancialYearData; base: 'revenue' | 'totalAssets' }> = [
+      { label: 'حاشیه ناخالص', key: 'grossProfit', base: 'revenue' },
+      { label: 'حاشیه عملیاتی', key: 'ebit', base: 'revenue' },
+      { label: 'حاشیه خالص', key: 'netIncome', base: 'revenue' },
+      { label: 'نقد عملیاتی/فروش', key: 'cfo', base: 'revenue' },
+      { label: 'نقد/دارایی', key: 'cash', base: 'totalAssets' },
+      { label: 'ح.ص.س/دارایی', key: 'equity', base: 'totalAssets' },
+    ];
+    return axes.map((a) => {
+      const entry: Record<string, string | number> = { metric: a.label };
+      cols.slice(0, 4).forEach((col) => { entry[col.symbol] = pickPct(col.y, a.key, a.base); });
+      return entry;
     });
-    const known = values.filter((v): v is number => v !== null).sort((a, b) => a - b);
-    const median = known.length ? (known[Math.floor((known.length - 1) / 2)] + known[Math.ceil((known.length - 1) / 2)]) / 2 : null;
-    return { ...r, values, median };
-  });
-  const chart = rows.find((r) => String(r.key) === chartKey) ?? rows[0];
-  const pct = (v: number | null) => (v === null ? '—' : `${v.toLocaleString('fa-IR', { maximumFractionDigits: 1 })}٪`);
-  const mixed = new Set(cols.map((x) => x.sector)).size > 1 || new Set(cols.map((x) => String(x.year))).size > 1;
+  }, [cols]);
+
+  const filteredUsable = useMemo(() => {
+    const q = normalizeFaText(fixKeyboardLayout(symQuery)).replace(/\s+/g, '');
+    if (!q) return usable;
+    return usable.filter((s) => normalizeFaText(`${s.symbol}${s.name}${s.sector}`).replace(/\s+/g, '').includes(q));
+  }, [usable, symQuery]);
+
+  const pct = (v: number | null, signed = false) =>
+    v === null ? '—' : `${signed && v > 0 ? '+' : ''}${v.toLocaleString('fa-IR', { maximumFractionDigits: 1 })}٪`;
+
+  const sectorCount = new Set(cols.map((x) => x.sector)).size;
+  const yearCount = new Set(cols.map((x) => x.year)).size;
+
+  const exportExcel = () => {
+    const book = XLSX.utils.book_new();
+    const sheetRows = rows.map((r) => {
+      const obj: Record<string, string | number | null> = { 'قلم مالی': r.label, 'مبنا': `% از ${r.baseLabel}` };
+      cols.forEach((col, i) => { obj[`${col.symbol} (${col.year})`] = r.values[i] === null ? null : Number(r.values[i]!.toFixed(2)); });
+      obj['میانه'] = r.median === null ? null : Number(r.median.toFixed(2));
+      obj['میانگین'] = r.mean === null ? null : Number(r.mean.toFixed(2));
+      obj['کمینه'] = r.min === null ? null : Number(r.min.toFixed(2));
+      obj['بیشینه'] = r.max === null ? null : Number(r.max.toFixed(2));
+      obj['دامنه اختلاف'] = Number(r.spread.toFixed(2));
+      return obj;
+    });
+    XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(sheetRows), 'common_size');
+    XLSX.writeFile(book, `common-size-${cols.map((x) => x.symbol).join('-')}.xlsx`);
+  };
+
   return (
-    <section className="fw">
-      <p>هر قلم سود و زیان و جریان نقد به درصدی از فروش، و هر قلم ترازنامه به درصدی از کل دارایی تبدیل می‌شود تا شرکت‌های کوچک و بزرگ قابل مقایسه شوند.</p>
-      <div className="fw-chips">
-        {usable.map((x) => (
-          <button key={x.symbol} type="button" aria-pressed={picked.includes(x.symbol)} onClick={() => setPicked((p) => (p.includes(x.symbol) ? p.filter((v) => v !== x.symbol) : [...p, x.symbol].slice(-6)))}>{x.symbol}</button>
+    <section className="fw space-y-4">
+      <div className="ot-panel space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold" style={{ color: 'var(--term-text)' }}>مقایسه هم‌اندازه (کامان‌سایز) چند شرکت</h3>
+            <p className="text-[11px]" style={{ color: 'var(--term-muted)' }}>
+              تبدیل اقلام سود و زیان و جریان نقد به درصدی از فروش، و اقلام ترازنامه به درصدی از کل دارایی برای مقایسه منصفانه شرکت‌های کوچک و بزرگ.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="ot-btn" data-tip="تمام شرکت‌های هم‌صنعتی نماد فعال را یک‌جا انتخاب می‌کند" onClick={pickPeers}>انتخاب هم‌صنعتی‌ها</button>
+            <button type="button" className="ot-btn" data-tip="لیست انتخاب فعلی را پاک می‌کند" onClick={() => setPicked([])}>پاک کردن</button>
+            <button type="button" className="ot-btn" disabled={cols.length < 2 || !rows.length} data-tip="دانلود جدول کامل مقایسه با آمار میانه، میانگین و دامنه در قالب اکسل" onClick={exportExcel}>خروجی اکسل</button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input value={symQuery} onChange={(e) => setSymQuery(e.target.value)} placeholder="جستجوی نماد یا صنعت…" aria-label="جستجوی نماد یا صنعت" className="w-48" />
+          <span className="text-[11px]" style={{ color: 'var(--term-muted)' }}>
+            انتخاب‌شده: <strong style={{ color: 'var(--term-accent)' }}>{cols.length.toLocaleString('fa-IR')}</strong> از ۸
+          </span>
+        </div>
+
+        <div className="fw-chips">
+          {filteredUsable.map((x) => {
+            const on = picked.includes(x.symbol);
+            return (
+              <button
+                key={x.symbol}
+                type="button"
+                aria-pressed={on}
+                data-tip={`${x.name} · صنعت: ${x.sector || 'نامشخص'} · ${x.financials.length} سال داده`}
+                onClick={() => setPicked((p) => (p.includes(x.symbol) ? p.filter((v) => v !== x.symbol) : [...p, x.symbol].slice(-8)))}
+              >
+                {x.symbol}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--term-border)' }}>
+          <div className="fw-chips">
+            {([
+              { id: 'income', label: 'سود و زیان (% فروش)' },
+              { id: 'balance', label: 'ترازنامه (% دارایی)' },
+              { id: 'cashflow', label: 'جریان نقد (% فروش)' },
+              { id: 'all', label: 'همه اقلام' },
+            ] as const).map((g) => (
+              <button key={g.id} type="button" aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>{g.label}</button>
+            ))}
+          </div>
+
+          <div className="fw-chips items-center">
+            <button
+              type="button"
+              aria-pressed={yearMode === 'aligned'}
+              data-tip="در صورت وجود سال مالی مشترک بین همه شرکت‌های انتخاب‌شده، همان سال را مقایسه می‌کند تا تورم مقایسه را منحرف نکند"
+              onClick={() => setYearMode('aligned')}
+            >
+              سال مشترک {commonYear ? `(${commonYear})` : ''}
+            </button>
+            <button
+              type="button"
+              aria-pressed={yearMode === 'latest'}
+              data-tip="آخرین صورت مالی موجود برای هر شرکت را نمایش می‌دهد"
+              onClick={() => setYearMode('latest')}
+            >
+              آخرین سال هر شرکت
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {cols.length < 2 && (
+        <div className="ot-panel text-xs" style={{ color: 'var(--term-muted)' }}>
+          برای مقایسه حداقل دو شرکت دارای صورت مالی انتخاب کنید (حداکثر ۸ شرکت). اگر نماد موردنظرتان در فهرست نیست، ابتدا فایل اکسل یا PDF کدال آن را بارگذاری کنید یا همگام‌سازی کدال را بزنید.
+        </div>
+      )}
+
+      {cols.length >= 2 && (sectorCount > 1 || yearCount > 1) && (
+        <div className="ot-notice-warn text-xs">
+          {sectorCount > 1 ? 'شرکت‌های انتخاب‌شده از صنایع متفاوت هستند؛ ساختار بهای تمام‌شده و اهرم ممکن است ذاتاً فرق داشته باشد. ' : ''}
+          {yearCount > 1 ? 'سال مالی شرکت‌ها هم‌تراز نیست؛ مقایسه در شرایط تورمی می‌تواند گمراه‌کننده باشد.' : ''}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <input value={rowQuery} onChange={(e) => setRowQuery(e.target.value)} placeholder="جستجوی قلم مالی…" aria-label="جستجوی قلم مالی" />
+        {[0, 5, 10].map((v) => (
+          <button
+            key={v}
+            type="button"
+            className="ot-btn"
+            aria-pressed={minSpread === v}
+            data-tip="فقط اقلامی که اختلاف کمترین و بیشترین شرکت انتخاب‌شده حداقل این مقدار واحد درصد باشد"
+            onClick={() => setMinSpread(v)}
+          >
+            {v === 0 ? 'همه اختلاف‌ها' : `دامنه اختلاف ≥ ${v}٪`}
+          </button>
         ))}
       </div>
-      {cols.length < 2 && <p>برای مقایسه حداقل دو شرکت انتخاب کنید (حداکثر ۶). فقط نمادهایی دیده می‌شوند که صورت مالی آن‌ها دریافت شده است.</p>}
-      {mixed && <p className="fw-error">شرکت‌ها از صنعت یا سال مالی متفاوت‌اند؛ در نتیجه‌گیری احتیاط کنید.</p>}
-      <div className="fw-chips"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجوی قلم مالی" aria-label="جستجوی قلم مالی" /></div>
-      <div className="fw-table overflow-x-auto">
+
+      <div className="fw-table overflow-x-auto rounded" style={{ borderColor: 'var(--term-border)' }}>
         <table>
-          <thead><tr><th>قلم مالی</th>{cols.map((x) => <th key={x.symbol}>{x.symbol} ({x.year})</th>)}<th data-tip="مقدار وسط شرکت‌های انتخاب‌شده؛ معیار مقایسه">میانه</th></tr></thead>
+          <thead>
+            <tr>
+              <th className="ot-sticky-col">قلم مالی</th>
+              {cols.map((x, idx) => (
+                <th key={x.symbol} data-tip={`${x.symbol} · صنعت: ${x.sector} · سال مالی ${x.year}`}>
+                  <span className="inline-block w-2 h-2 rounded-full ml-1.5" style={{ background: CS_PALETTE[idx % CS_PALETTE.length] }} />
+                  {x.symbol} <span className="opacity-65 font-normal">({x.year})</span>
+                </th>
+              ))}
+              <th data-tip="مقدار وسط شرکت‌های انتخاب‌شده؛ در برابر داده‌های پرت مقاوم‌تر از میانگین است">میانه</th>
+              <th data-tip="میانگین حسابی شرکت‌های انتخاب‌شده">میانگین</th>
+              <th data-tip="فاصله کمترین تا بیشترین مقدار در بین شرکت‌های انتخاب‌شده (واحد درصد)">دامنه</th>
+            </tr>
+          </thead>
           <tbody>
-            {rows.map((r) => (
-              <tr key={String(r.key)}>
-                <td><button type="button" data-tip={`${r.label} به‌صورت درصدی از ${r.baseLabel}. برای دیدن نمودار بزنید.`} onClick={() => setChartKey(String(r.key))}>{r.label}</button></td>
-                {r.values.map((v, i) => <td key={cols[i].symbol}>{pct(v)}{v !== null && r.median !== null && Math.abs(v - r.median) >= 5 ? (v > r.median ? ' ▲' : ' ▼') : ''}</td>)}
-                <td>{pct(r.median)}</td>
-              </tr>
-            ))}
+            {rows.map((r) => {
+              const isSelected = activeChart && String(activeChart.key) === String(r.key);
+              return (
+                <tr key={String(r.key)} style={isSelected ? { background: 'var(--term-accent-soft)' } : undefined}>
+                  <td className="ot-sticky-col">
+                    <button
+                      type="button"
+                      data-tip={`${r.label} به‌صورت درصدی از ${r.baseLabel}. برای رسم نمودار مقایسه‌ای این قلم کلیک کنید.`}
+                      onClick={() => setChartKey(String(r.key))}
+                    >
+                      {r.label}
+                      <span className="mr-1.5 text-[10px] font-normal opacity-60">(% {r.baseLabel})</span>
+                    </button>
+                  </td>
+                  {r.values.map((v, i) => {
+                    const diff = v !== null && r.median !== null ? v - r.median : null;
+                    const notable = diff !== null && Math.abs(diff) >= 5;
+                    const isGood = r.dir === 'neutral' ? null : diff !== null && ((r.dir === 'up' && diff > 0) || (r.dir === 'down' && diff < 0));
+                    const color = !notable || isGood === null
+                      ? 'var(--term-text)'
+                      : isGood ? 'var(--term-positive)' : 'var(--term-negative)';
+                    return (
+                      <td
+                        key={cols[i].symbol}
+                        className="font-numeric"
+                        style={{ color }}
+                        data-tip={diff === null ? 'داده موجود نیست' : `اختلاف از میانه: ${diff >= 0 ? '+' : ''}${diff.toFixed(1)} واحد درصد${r.ranks[i] ? ` · رتبه ${r.ranks[i]} از ${cols.length}` : ''}`}
+                      >
+                        {pct(v)}
+                        {notable && <span className="mr-1 text-[10px]">{diff! > 0 ? '▲' : '▼'}</span>}
+                        {r.ranks[i] === 1 && cols.length > 1 && r.dir !== 'neutral' && (
+                          <span className="mr-1 text-[10px] opacity-70">#1</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className="font-numeric font-semibold">{pct(r.median)}</td>
+                  <td className="font-numeric opacity-80">{pct(r.mean)}</td>
+                  <td className="font-numeric opacity-80" data-tip={r.min !== null && r.max !== null ? `از ${pct(r.min)} تا ${pct(r.max)}` : ''}>
+                    {r.min !== null && r.max !== null ? pct(r.spread) : '—'}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
-      <p>▲ و ▼ یعنی دست‌کم ۵ واحد درصد بالاتر یا پایین‌تر از میانه. بالاتر بودن در حاشیه سود خوب است، ولی در هزینه و بدهی خوب نیست.</p>
-      {chart && cols.length > 1 && (
-        <div dir="ltr" style={{ height: 300 }}>
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={cols.map((x, i) => ({ name: x.symbol, [chart.label]: chart.values[i] === null ? null : Number(chart.values[i]!.toFixed(1)) }))}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--term-border)" />
-              <XAxis dataKey="name" tick={{ fill: 'var(--term-muted)', fontSize: 11 }} />
-              <YAxis unit="%" tick={{ fill: 'var(--term-muted)', fontSize: 11 }} />
-              <Tooltip contentStyle={{ background: 'var(--term-panel)', borderColor: 'var(--term-border)' }} />
-              <Legend />
-              <Bar dataKey={chart.label} fill="var(--term-accent)" />
-            </BarChart>
-          </ResponsiveContainer>
+
+      <p className="text-[11px]" style={{ color: 'var(--term-muted)' }}>
+        ▲ و ▼ یعنی دست‌کم ۵ واحد درصد بالاتر یا پایین‌تر از میانه. رنگ سبز نشان‌دهنده برتری (مثلاً حاشیه سود بالاتر یا هزینه و بدهی پایین‌تر) و قرمز نشانه ضعف نسبت به گروه است.
+      </p>
+
+      {cols.length >= 2 && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {activeChart && (
+            <div className="ot-panel">
+              <h4 className="text-xs font-bold mb-1" style={{ color: 'var(--term-accent)' }}>
+                مقایسه «{activeChart.label}» (% از {activeChart.baseLabel})
+              </h4>
+              <p className="text-[11px] mb-3" style={{ color: 'var(--term-muted)' }}>
+                خط چین افقی نشان‌دهنده میانه گروه ({pct(activeChart.median)}) است. برای تغییر قلم، روی نام آن در جدول کلیک کنید.
+              </p>
+              <div dir="ltr" style={{ height: 280 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={cols.map((x, i) => ({ name: x.symbol, value: activeChart.values[i] === null ? null : Number(activeChart.values[i]!.toFixed(1)) }))}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
+                    <XAxis dataKey="name" tick={{ fill: c.axis, fontSize: 11 }} />
+                    <YAxis unit="%" tick={{ fill: c.axis, fontSize: 11 }} />
+                    <Tooltip
+                      contentStyle={{ background: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }}
+                      formatter={(v: unknown) => [`${v}%`, activeChart.label]}
+                    />
+                    {activeChart.median !== null && (
+                      <ReferenceLine y={Number(activeChart.median.toFixed(1))} stroke={c.amber} strokeDasharray="4 4" label={{ value: 'میانه', fill: c.amber, fontSize: 10, position: 'insideTopRight' }} />
+                    )}
+                    <Bar dataKey="value" name={activeChart.label} radius={[2, 2, 0, 0]}>
+                      {cols.map((x, i) => <Cell key={x.symbol} fill={CS_PALETTE[i % CS_PALETTE.length]} />)}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
+
+          {radarData.length > 0 && (
+            <div className="ot-panel">
+              <h4 className="text-xs font-bold mb-1" style={{ color: 'var(--term-accent)' }}>
+                پروفایل راداری ساختار مالی (حداکثر ۴ شرکت اول)
+              </h4>
+              <p className="text-[11px] mb-3" style={{ color: 'var(--term-muted)' }}>
+                مقایسه هم‌زمان سودآوری، تبدیل فروش به نقد و اتکا به حقوق صاحبان سهام
+              </p>
+              <div dir="ltr" style={{ height: 280 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <RadarChart data={radarData}>
+                    <PolarGrid stroke={c.grid} />
+                    <PolarAngleAxis dataKey="metric" tick={{ fill: c.axis, fontSize: 10 }} />
+                    <PolarRadiusAxis tick={{ fill: c.axis, fontSize: 9 }} />
+                    <Tooltip contentStyle={{ background: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} />
+                    <Legend wrapperStyle={{ fontSize: 11 }} />
+                    {cols.slice(0, 4).map((col, idx) => (
+                      <Radar
+                        key={col.symbol}
+                        name={col.symbol}
+                        dataKey={col.symbol}
+                        stroke={CS_PALETTE[idx % CS_PALETTE.length]}
+                        fill={CS_PALETTE[idx % CS_PALETTE.length]}
+                        fillOpacity={0.14}
+                      />
+                    ))}
+                  </RadarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </section>
   );
 };
 
-// راهنمای سراسری برای کاربر تازه‌کار
+// راهنمای جامع و قابل خاموش/روشن برای کاربر تازه‌کار
 const BEGINNER_TIPS: Array<[RegExp, string]> = [
-  [/P\/E/i, 'قیمت سهم تقسیم بر سود هر سهم؛ کمتر بودن نسبت به صنعت می‌تواند نشانه ارزانی باشد.'],
-  [/P\/B/i, 'قیمت نسبت به ارزش دفتری هر سهم.'],
-  [/DCF|تنزیل/, 'ارزش امروزِ پول‌هایی که شرکت در آینده می‌سازد.'],
-  [/NAV/, 'ارزش روز دارایی‌ها منهای بدهی‌ها، به ازای هر سهم.'],
-  [/RSI/, 'سرعت رشد یا ریزش قیمت؛ بالای ۷۰ داغ و زیر ۳۰ سرد.'],
-  [/MACD/, 'مقایسه دو میانگین قیمت برای دیدن تغییر روند.'],
-  [/VWAP/, 'میانگین قیمت معاملات با وزن حجم.'],
-  [/CAGR/, 'نرخ رشد سالانه مرکب در کل دوره.'],
-  [/ROE/, 'سود خالص نسبت به سرمایه سهامداران.'],
-  [/ROA/, 'سود خالص نسبت به کل دارایی‌ها.'],
-  [/افقی/, 'تغییر هر قلم مالی در طول سال‌ها.'],
-  [/عمودی/, 'سهم هر قلم از فروش یا کل دارایی در همان سال.'],
-  [/کامان/, 'مقایسه درصدی چند شرکت با اندازه‌های متفاوت.'],
-  [/فیلتر/, 'شرط بنویسید تا فقط نمادهای مطابق نمایش داده شوند.'],
-  [/مونت/, 'هزاران مسیر تصادفی قیمت برای برآورد بازه احتمالی آینده؛ پیش‌بینی قطعی نیست.'],
-  [/CAPM|بتا/, 'بتا حساسیت سهم به بازار است و CAPM بازده مورد انتظار را از آن می‌سازد.'],
-  [/عمق بازار/, 'سفارش‌های خرید و فروش منتظر در صف.'],
-  [/سرمایه در گردش/, 'پول لازم برای چرخاندن کار روزمره شرکت.'],
-  [/ساختار سرمایه/, 'ترکیب بدهی و سرمایه سهامداران.'],
+  [/Beneish|بنیش|M-Score/i, 'امتیاز M بنیش (۸ متغیره): احتمال دستکاری یا مدیریت تهاجمی سود را از طریق رشد مطالبات، حاشیه سود، کیفیت دارایی و اقلام تعهدی می‌سنجد. در بازار آمریکا بالای ۱.۷۸− هشدار است؛ در تورم ایران با احتیاط تفسیر شود.'],
+  [/Altman|آلتمن/i, 'مدل ورشکستگی آلتمن (Z / Z′ / Z″): ترکیب ۵ نسبت سرمایه در گردش، سود انباشته، EBIT، ارزش حقوق مالکانه و فروش برای ارزیابی فاصله تا نکول مالی.'],
+  [/Ohlson|اولسون|Zmijewski|زمیجوسکی|Springate|اسپرینگیت|Taffler|تافلر/i, 'مدل‌های کلاسیک پیش‌بینی درماندگی مالی: هرکدام با وزن‌دهی به سودآوری، نقدینگی و اهرم مالی احتمال نکول را می‌سنجند.'],
+  [/Merton|مرتون|Distance.?to.?Default/i, 'مدل ساختاری مرتون: سهام را به‌عنوان اختیار خرید روی دارایی‌های شرکت می‌بیند و فاصله ارزش دارایی‌ها تا سررسید بدهی را بر حسب انحراف معیار محاسبه می‌کند.'],
+  [/Sloan|اسلون|اقلام تعهدی/i, 'نسبت اقلام تعهدی اسلون = (سود خالص − جریان نقد عملیاتی) ÷ میانگین دارایی‌ها. مقادیر مثبت بزرگ نشانه وابستگی سود به اقلام غیرنقدی است.'],
+  [/Modified Jones|مادیفاید جونز|Dechow|دچو/i, 'مدل‌های تخصصی تفکیک اقلام تعهدی اختیاری (مدیریتی) از غیراختیاری و سنجش کیفیت تبدیل سرمایه در گردش به جریان نقد.'],
+  [/Hamada|هامادا/i, 'معادله هامادا: اثر بدهی شرکت را از بتای اهرمی حذف می‌کند (بتای بدون اهرم) تا بتوانیم بتا را برای ساختار سرمایه هدف دوباره محاسبه کنیم.'],
+  [/APV/i, 'ارزش فعلی تعدیل‌شده (APV): ابتدا شرکت را بدون بدهی ارزش‌گذاری می‌کند و سپس ارزش سپر مالیاتی بدهی را جداگانه اضافه می‌نماید.'],
+  [/RIM|درآمد باقیمانده/i, 'مدل درآمد باقیمانده: ارزش حقوق مالکانه = ارزش دفتری فعلی + ارزش فعلی سودهای مازاد بر هزینه سرمایه (Ke). بسیار مناسب برای بانک‌ها و بیمه‌ها.'],
+  [/H-Model|DDM/i, 'مدل تنزیل سود تقسیمی: ارزش سهم را از محل جریان نقدی سودهای تقسیمی آینده محاسبه می‌کند؛ مناسب شرکت‌های بالغ با تقسیم سود منظم.'],
+  [/EVA|MVA/i, 'ارزش افزوده اقتصادی = NOPAT − (WACC × سرمایه به‌کارگرفته). اگر مثبت باشد شرکت واقعاً ارزش می‌سازد.'],
+  [/SOTP|جمع اجزا/i, 'روش جمع اجزا (Sum of the Parts): برای هلدینگ‌ها و شرکت‌های چندکسب‌وکاره، ارزش هر زیرمجموعه جدا محاسبه و با کسر بدهی خالص جمع می‌شود.'],
+  [/Black-Scholes|بلک|Binomial|دوجمله‌ای/i, 'مدل‌های اختیار معامله حقیقی: ارزش انعطاف‌پذیری مدیریتی در پروژه‌های توسعه‌ای یا معادن را مانند یک اختیار خرید محاسبه می‌کنند.'],
+  [/Robust Z|RZ/i, 'نمره Z مقاوم = (مقدار − میانه) ÷ (1.4826 × MAD). بر خلاف Z معمولی، تحت تأثیر داده‌های پرت شدید بورس ایران قرار نمی‌گیرد.'],
+  [/VIF/i, 'عامل تورم واریانس (VIF): هم‌خطی چندگانه بین متغیرهای مستقل رگرسیون را می‌سنجد؛ بالای ۵ یا ۱۰ نشانه هم‌پوشانی شدید است.'],
+  [/Durbin|دوربین/i, 'آماره دوربین-واتسون: خودهمبستگی پسماندهای رگرسیون را می‌سنجد؛ نزدیک ۲ نشانه نبود خودهمبستگی است.'],
+  [/Breusch|بروئش/i, 'آزمون بروئش-پاگان: ناهمسانی واریانس پسماندها را بررسی می‌کند؛ مقدار p پایین‌تر از ۰.۰۵ یعنی واریانس خطا ثابت نیست.'],
+  [/ADF|دیکی/i, 'آزمون ریشه واحد ADF: ایستایی (Stationarity) یک سری زمانی را برای مدل‌سازی اقتصادسنجی می‌سنجد.'],
+  [/GARCH/i, 'مدل گارچ (1,1): خوشه‌بندی نوسانات بازار را مدل می‌کند تا نوسان‌پذیری شرطی فعلی سهم دقیق‌تر برآورد شود.'],
+  [/Risk Parity|برابری ریسک/i, 'تخصیص سرمایه برابری ریسک: وزن سهام را طوری تنظیم می‌کند که هر سهم سهم مساوی در کل ریسک پرتفوی داشته باشد.'],
+  [/Walk-Forward/i, 'اعتبارسنجی گام‌به‌گام بدون نشت آینده: مدل فقط با داده‌های گذشته آموزش می‌بیند و روی آینده آزموده می‌شود تا بیش‌برازش لو برود.'],
+  [/P\/E\s*TTM|P\/E/i, 'نسبت قیمت به سود (Price ÷ EPS). نشان می‌دهد چند سال سود فعلی برای بازگشت قیمت سهم لازم است؛ کمتر از میانه صنعت معمولاً به معنای ارزانی نسبی است.'],
+  [/P\/B/i, 'قیمت بازار تقسیم بر ارزش دفتری هر سهم. برای بانک‌ها، بیمه‌ها و شرکت‌های دارایی‌محور معیار کلیدی است.'],
+  [/P\/S/i, 'ارزش بازار تقسیم بر فروش سالانه. وقتی شرکت سود ناپایدار دارد برای مقایسه ارزانی کاربرد دارد.'],
+  [/EV\/EBITDA/i, 'ارزش کل بنگاه (با لحاظ بدهی و نقد) تقسیم بر سود عملیاتی قبل از استهلاک؛ مقایسه منصفانه‌تر از P/E برای شرکت‌های بدهکار.'],
+  [/DCF|تنزیل/, 'ارزش‌گذاری تنزیل جریان نقد آزاد: همه پول‌هایی که شرکت در سال‌های آینده می‌سازد را با نرخ تنزیل به ارزش امروز برمی‌گرداند.'],
+  [/NAV/, 'خالص ارزش دارایی‌ها: ارزش روز پرتفوی و دارایی‌ها منهای بدهی‌ها تقسیم بر تعداد سهام؛ روش اصلی ارزش‌گذاری هلدینگ‌ها و صندوق‌ها.'],
+  [/ROE/, 'بازده حقوق صاحبان سهام = سود خالص ÷ حقوق مالکانه. نشان می‌دهد شرکت به ازای هر ۱۰۰ تومان پول سهامداران چقدر سود می‌سازد؛ بالاتر بهتر است.'],
+  [/ROA/, 'بازده کل دارایی‌ها = سود خالص ÷ کل دارایی‌ها. کارایی استفاده از کل منابع شرکت را می‌سنجد؛ بالاتر بهتر است.'],
+  [/ROIC/, 'بازده سرمایه به‌کارگرفته‌شده؛ اگر بالاتر از هزینه سرمایه (WACC) باشد، شرکت در حال خلق ارزش واقعی است.'],
+  [/WACC/, 'میانگین موزون هزینه تأمین مالی (ترکیب هزینه بدهی پس از مالیات و بازده مورد انتظار سهامداران).'],
+  [/CAGR/, 'نرخ رشد سالانه مرکب: اگر رشد طی چند سال ثابت بود هر سال چند درصد رشد می‌کرد؛ فرمول: (پایان ÷ ابتدا)^(1/n) − 1.'],
+  [/YoY/, 'رشد سال‌به‌سال: درصد تغییر نسبت به سال قبل؛ فرمول: (امسال − پارسال) ÷ |پارسال| × 100.'],
+  [/RSI/, 'شاخص قدرت نسبی (۰ تا ۱۰۰): شتاب رشد یا ریزش قیمت. بالای ۷۰ محدوده اشباع خرید و زیر ۳۰ اشباع فروش تلقی می‌شود.'],
+  [/MACD/, 'تفاوت دو میانگین متحرک قیمت (۱۲ و ۲۶)؛ عبور خط مکدی از بالای سیگنال نشانه تقویت مومنتوم صعودی است.'],
+  [/VWAP/, 'میانگین قیمت معاملات با وزن حجم؛ نشان می‌دهد عمده پول واقعی در چه قیمتی وارد سهم شده است.'],
+  [/ATR/, 'میانگین محدوده نوسان واقعی؛ بزرگی نوسانات روزانه سهم را برای مدیریت ریسک می‌سنجد.'],
+  [/CCC|چرخه تبدیل نقد/, 'تعداد روزهایی که پول در چرخه خرید مواد → فروش → وصول مطالبات قفل می‌ماند؛ کمتر یا منفی بودن عالی است.'],
+  [/DSO/, 'دوره وصول مطالبات (روز): به‌طور متوسط چند روز طول می‌کشد تا پول فروش‌های نسیه وصول شود؛ پایین‌تر بهتر است.'],
+  [/DIO/, 'دوره نگهداری موجودی کالا (روز): چند روز کالا در انبار می‌ماند تا فروخته شود؛ پایین‌تر یعنی فروش روان‌تر.'],
+  [/DPO/, 'دوره پرداخت به تأمین‌کنندگان (روز): چقدر مهلت پرداخت داریم؛ بالاتر تا حد معقول به نقدینگی کمک می‌کند.'],
+  [/CapEx|مخارج سرمایه‌ای/, 'پول خرج‌شده برای خرید ماشین‌آلات، تجهیزات و توسعه کارخانه؛ اگر بیشتر از استهلاک باشد شرکت در حال توسعه است.'],
+  [/استهلاک|D&A/, 'کاهش تدریجی ارزش دفتری دارایی‌های ثابت در طول عمر مفید؛ هزینه غیرنقدی است.'],
+  [/EBIT/, 'سود عملیاتی قبل از بهره و مالیات: سود خالص حاصل از فعالیت اصلی شرکت بدون اثر وام و مالیات.'],
+  [/EBITDA/, 'سود عملیاتی قبل از بهره، مالیات و استهلاک؛ نزدیک‌ترین معیار سودآوری به نقدینگی عملیاتی.'],
+  [/CFO/, 'جریان نقد عملیاتی: پول واقعی که از کسب‌وکار اصلی وارد حساب شرکت شده؛ اگر کمتر از سود خالص باشد کیفیت سود پایین است.'],
+  [/FCF/, 'جریان نقد آزاد = CFO − CapEx. پولی که پس از حفظ و توسعه دارایی‌ها برای تقسیم سود یا کاهش بدهی باقی می‌ماند.'],
+  [/قدرت خریدار/, 'نسبت سرانه خرید حقیقی به سرانه فروش حقیقی. بالای ۱ نشان می‌دهد خریداران پول درشت‌تر و مصمم‌تری نسبت به فروشندگان دارند.'],
+  [/سرانه خرید/, 'متوسط ارزش خرید هر کد حقیقی (میلیون تومان) = ارزش خرید حقیقی ÷ تعداد خریداران حقیقی.'],
+  [/سرانه فروش/, 'متوسط ارزش فروش هر کد حقیقی (میلیون تومان).'],
+  [/ورود پول حقیقی|پول حقیقی/, 'تفاوت ارزش خرید و فروش کدهای حقیقی (میلیارد تومان). مثبت یعنی ورود نقدینگی از حقوقی به حقیقی.'],
+  [/صف خرید/, 'قفل شدن قیمت در سقف مجاز روزانه همراه با تقاضای بدون فروشنده.'],
+  [/صف فروش/, 'قفل شدن قیمت در کف مجاز روزانه همراه با عرضه بدون خریدار.'],
+  [/ارزش بازار|همت/, 'تعداد کل سهام × قیمت روز. یک همت برابر ۱۰۰۰ میلیارد تومان (۱۰ هزار میلیارد ریال) است.'],
+  [/گردش|حجم مبنا/, 'نسبت حجم یا ارزش معاملات به حجم مبنا یا ارزش بازار؛ معیار نقدشوندگی و تحرک سهم.'],
+  [/پهنای بازار|مثبت.*منفی/, 'تعداد نمادهای مثبت در برابر منفی؛ نشان می‌دهد رشد شاخص واقعی و فراگیر است یا فقط چند سهم بزرگ بالا رفته‌اند.'],
+  [/بازده هم‌وزن/, 'میانگین ساده بازده همه نمادها بدون توجه به اندازه شرکت؛ دماسنج واقعی حال‌وهوای کل سهام بازار.'],
+  [/بازده وزنی/, 'میانگین بازده نمادها با وزن ارزش بازار؛ سهم‌های بزرگ اثر بیشتری روی این عدد دارند.'],
+  [/نقشهٔ? بازار|Treemap/i, 'نمایش گرافیکی کل بازار یا یک صنعت؛ اندازه هر مربع نشان‌دهنده ارزش بازار یا معاملات و رنگ آن بر اساس معیار انتخابی است.'],
+  [/صنعت‌ها|چرخش/, 'مقایسه صنایع برای کشف اینکه نقدینگی جدید به کدام گروه وارد و از کدام گروه خارج می‌شود.'],
+  [/تحلیل افقی|افقی/, 'بررسی رشد یا افت هر قلم مالی در طول سال‌ها (YoY، پایه ۱۰۰ و CAGR) برای کشف روندهای شرکت.'],
+  [/تحلیل عمودی|عمودی/, 'سهم درصدی هر قلم از فروش (سود و زیان/جریان نقد) یا کل دارایی (ترازنامه) در هر سال.'],
+  [/کامان/, 'مقایسه هم‌اندازه چند شرکت کوچک و بزرگ بر حسب درصد از فروش یا کل دارایی تا اثر مقیاس حذف شود.'],
+  [/فیلتر/, 'نوشتن شرط‌های عددی و منطقی (مثل power > 1.5 and chg > 0) برای غربال کل بازار یا اقلام صورت مالی.'],
+  [/مونت/, 'شبیه‌سازی مونت‌کارلو: هزاران مسیر تصادفی بر اساس بازده و نوسان تاریخی برای برآورد بازه احتمالی قیمت؛ پیش‌بینی قطعی نیست.'],
+  [/CAPM|بتا/, 'بتا میزان حساسیت سهم به نوسان کل بازار است و مدل CAPM بازده مورد انتظار سهامدار را محاسبه می‌کند.'],
+  [/عمق بازار/, 'دفتر سفارش‌های خرید و فروش منتظر در ۵ سطح قیمتی برتر برای سنجش عرضه و تقاضای لحظه‌ای.'],
+  [/سرمایه در گردش/, 'تفاوت دارایی جاری و بدهی جاری؛ نقدینگی لازم برای چرخاندن فعالیت روزمره شرکت.'],
+  [/ساختار سرمایه/, 'ترکیب تأمین مالی شرکت از محل بدهی‌ها و سرمایه سهامداران؛ بدهی بالا ریسک مالی را زیاد می‌کند.'],
+  [/سود تقسیمی|DPS/, 'مبلغ سود نقدی مصوب مجمع به ازای هر سهم. نسبت DPS به EPS درصد تقسیم سود (Payout) است.'],
+  [/Piotroski|پیوتروسکی/, 'امتیاز ۰ تا ۹ برای سلامت بنیادی شرکت (سودآوری، اهرم و کارایی)؛ ۷ به بالا قوی محسوب می‌شود.'],
+  [/Altman|آلتمن/, 'مدل آماری برآورد ریسک ورشکستگی مالی؛ در محدوده سبز کم‌خطر و در محدوده قرمز پرریسک است.'],
+  [/ترازنامه/, 'گزارش وضعیت دارایی‌ها، بدهی‌ها و حقوق صاحبان سهام در یک تاریخ مشخص (دارایی = بدهی + حقوق مالکانه).'],
+  [/سود و زیان/, 'گزارش درآمدها، هزینه‌ها و سود یا زیان شرکت طی یک دوره مالی مشخص.'],
+  [/جریان نقد/, 'گزارش ورود و خروج واقعی پول نقد در سه بخش عملیاتی، سرمایه‌گذاری و تأمین مالی.'],
+  [/میانه/, 'مقدار وسط داده‌های مرتب‌شده؛ برعکس میانگین، یک عدد بسیار بزرگ یا کوچک آن را منحرف نمی‌کند.'],
+  [/انحراف|نوسان/, 'میزان پراکندگی یا بی‌ثباتی اعداد؛ مقدار کمتر یعنی روند پایدارتر و قابل پیش‌بینی‌تر.'],
+  [/شتاب/, 'تفاوت نرخ رشد سال آخر با میانگین کل دوره؛ مثبت یعنی رشد شرکت در حال تندتر شدن است.'],
+  [/تازه‌سازی/, 'دریافت مجدد آخرین اطلاعات زنده از سرور و سایت‌های مرجع.'],
+  [/بررسی مجدد/, 'اجرای دوباره تست اتصال زنده به تک‌تک سایت‌های متصل در تنظیمات.'],
+  [/خروجی اکسل/, 'ذخیره داده‌های همین جدول به‌صورت فایل Excel (.xlsx) برای بررسی یا آرشیو آفلاین.'],
+  [/راهنما|آموزشی/, 'روشن یا خاموش کردن تول‌تیپ‌های آموزشی روی دکمه‌ها، ستون‌ها، شاخص‌ها و نمودارها.'],
+  [/Datagrid|جدول داده‌محور/, 'جدول پیوت قابل مرتب‌سازی و جستجو با نوار مقایسه عددی درون‌سلولی و نمایش هم‌تراز ارقام (Tabular).'],
+  [/Y Bar|ستونی عمودی/, 'نمودار میله‌ای عمودی برای مقایسه مقادیر بین سال‌های مالی، مدل‌های ارزش‌گذاری یا نمادها.'],
+  [/X Bar|ستونی افقی/, 'نمودار میله‌ای افقی؛ بهترین گزینه برای رتبه‌بندی نام‌های طولانی مثل مدل‌های ارزش‌گذاری (Football Field).'],
+  [/Y Area|مساحتی/, 'نمودار مساحتی برای دیدن روند انباشته دارایی‌ها، بدهی‌ها، حقوق مالکانه یا حاشیه سود در طول زمان.'],
+  [/Y Line|خطی زمانی/, 'نمودار خطی چندسری برای مقایسه مسیر رشد، حاشیه‌ها یا نسبت‌های سودآوری در چند سال مالی.'],
+  [/X\/Y Line|خطی دو‌متغیره/, 'نمودار خطی روی دو محور عددی (X و Y)؛ برای بررسی منحنی حساسیت یا رابطه ترتیبی دو شاخص واقعی.'],
+  [/X\/Y Scatter|پراکندگی/, 'نمودار پراکندگی حبابی برای شناسایی شرکت‌های ارزان و باکیفیت (مثلاً مقایسه Value در برابر Quality یا ROE).'],
+  [/Candlestick|شمعی/, 'نمودار شمعی استاندارد روی داده‌های واقعی باز/بالاترین/پایین‌ترین/پایانی قیمت روزانه همراه با حجم معاملات و MA20.'],
+  [/OHLC|میله‌ای قیمت/, 'نمودار میله‌ای OHLC دقیق قیمت واقعی؛ خط چپ قیمت باز و خط راست قیمت پایانی هر روز معاملاتی را نشان می‌دهد.'],
+  [/Heatmap|نقشه حرارتی/, 'ماتریس رنگی واگرا (سبز/خنثی/قرمز) برای مقایسه سریع امتیاز فاکتورها، رشد YoY یا همبستگی واقعی بین نمادها.'],
+  [/Treemap|نقشه درختی/, 'مستطیل‌های تو‌در‌تو که سهم واقعی هر بخش از ترازنامه، صورت سود و زیان یا ارزش بازار صنایع را نمایش می‌دهد.'],
+  [/Sunburst|خورشیدی/, 'نمودار دایره‌ای چندحلقه برای بررسی ساختار سلسله‌مراتبی واقعی (حلقه داخلی کل، حلقه‌های بیرونی اجزای جزئی).'],
+  [/Box Plot|جعبه‌ای/, 'نمودار جعبه‌ای پنج‌عددی (کمینه، Q1، میانه، Q3، بیشینه و نقاط پرت) برای دیدن پراکندگی واقعی هم‌گروهان یا تست استرس.'],
+  [/نمای چندگانه/, 'نمایش هم‌زمان ۴ نمودار کلیدی (Treemap، Sunburst، Heatmap و شمعی/پراکندگی) در یک صفحه تحلیلی یکپارچه.'],
+  [/تک‌نمودار/, 'نمایش یک نمودار در ابعاد بزرگ با انتخاب‌گر کامل محورها، فیلتر بازه زمانی و تول‌تیپ دقیق.'],
+  [/خروجی CSV/, 'دانلود دقیق داده‌های جدول/نمودار فعال در فرمت CSV سازگار با اکسل و پایتون.'],
 ];
 
-function GlobalTips() {
+function GlobalTips({ enabled = true }: { enabled?: boolean }) {
   const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null);
+
   useEffect(() => {
+    document.documentElement.dataset.edu = enabled ? 'on' : 'off';
+    if (!enabled) {
+      setTip(null);
+      return;
+    }
     let timer = 0;
     const show = (ev: Event) => {
       window.clearTimeout(timer);
       setTip(null);
-      const el = (ev.target as Element | null)?.closest?.('[data-tip],button,th,td:first-child,label') as HTMLElement | null;
+      const target = ev.target as Element | null;
+      const el = target?.closest?.('[data-tip],button,th,td:first-child,label,summary') as HTMLElement | null;
       if (!el || el.hasAttribute('title')) return;
       const label = (el.getAttribute('aria-label') ?? el.textContent ?? '').trim();
-      const text = el.dataset.tip ?? (label.length < 60 ? BEGINNER_TIPS.find(([re]) => re.test(label))?.[1] : undefined);
+      const text = el.dataset.tip ?? (label.length > 0 && label.length < 70 ? BEGINNER_TIPS.find(([re]) => re.test(label))?.[1] : undefined);
       if (!text) return;
       timer = window.setTimeout(() => {
         const r = el.getBoundingClientRect();
-        setTip({ text, x: Math.max(8, Math.min(r.left, window.innerWidth - 268)), y: r.bottom + 70 > window.innerHeight ? r.top - 66 : r.bottom + 6 });
-      }, 250);
+        const maxW = 310;
+        const left = Math.max(8, Math.min(r.left + r.width / 2 - maxW / 2, window.innerWidth - maxW - 8));
+        const below = r.bottom + 96 <= window.innerHeight;
+        const top = below ? r.bottom + 8 : Math.max(8, r.top - 88);
+        setTip({ text, x: left, y: top });
+      }, 190);
     };
     const hide = () => { window.clearTimeout(timer); setTip(null); };
     document.addEventListener('pointerover', show);
+    document.addEventListener('pointerleave', hide, true);
     document.addEventListener('focusin', show);
+    document.addEventListener('focusout', hide);
+    document.addEventListener('pointerdown', hide);
     window.addEventListener('scroll', hide, true);
-    return () => { hide(); document.removeEventListener('pointerover', show); document.removeEventListener('focusin', show); window.removeEventListener('scroll', hide, true); };
-  }, []);
-  return tip ? <div role="tooltip" dir="rtl" className="ot-tip" style={{ left: tip.x, top: tip.y }}>{tip.text}</div> : null;
+    return () => {
+      hide();
+      document.removeEventListener('pointerover', show);
+      document.removeEventListener('pointerleave', hide, true);
+      document.removeEventListener('focusin', show);
+      document.removeEventListener('focusout', hide);
+      document.removeEventListener('pointerdown', hide);
+      window.removeEventListener('scroll', hide, true);
+    };
+  }, [enabled]);
+
+  return enabled && tip ? (
+    <div role="tooltip" dir="rtl" className="ot-tip" style={{ left: tip.x, top: tip.y }}>
+      {tip.text}
+    </div>
+  ) : null;
 }
 
 const TABS: Array<{ id: StrategyTab; label: string }> = [
@@ -33426,7 +37485,6 @@ const FinancialStrategiesView: React.FC<FinancialStrategiesViewProps> = ({
   onCleanAndRefetch,
   multiYearBusy = false,
   multiYearCoverage = [],
-  onOpenDebugMapping,
 }) => {
   const [windowMode, setWindowMode] = useState<StrategyWindow>('1400_1404');
   const [activeTab, setActiveTab] = useState<StrategyTab>('overview');
@@ -33636,18 +37694,6 @@ const FinancialStrategiesView: React.FC<FinancialStrategiesViewProps> = ({
               </button>
             )}
 
-            {onOpenDebugMapping && (
-              <button
-                type="button"
-                onClick={onOpenDebugMapping}
-                title="مشاهده تطبیق سطرهای اکسل کدال با اقلام مالی در دیباگ"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-800 dark:text-[#f5c542] bg-amber-50 dark:bg-[#211a06] border border-amber-200 dark:border-[#f5c542]/40 hover:bg-amber-100 dark:hover:bg-[#2e2408] rounded-lg transition-colors whitespace-nowrap"
-              >
-                <SearchCheck className="w-3.5 h-3.5" />
-                <span>ممیزی Mapping</span>
-              </button>
-            )}
-
             <button
               type="button"
               onClick={() => setEditorOpen(true)}
@@ -33717,16 +37763,6 @@ const FinancialStrategiesView: React.FC<FinancialStrategiesViewProps> = ({
                 </div>
               </div>
             </div>
-            {onOpenDebugMapping && (
-              <button
-                type="button"
-                onClick={onOpenDebugMapping}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded border border-amber-400 dark:border-[#f5c542]/60 hover:bg-amber-100 dark:hover:bg-[#382608] whitespace-nowrap shrink-0"
-              >
-                <SearchCheck className="w-3.5 h-3.5" />
-                مشاهده Mapping
-              </button>
-            )}
           </div>
         )}
       </section>
@@ -34325,11 +38361,11 @@ const HoldingsNavPeersTab: React.FC<HoldingsNavPeersTabProps> = ({
           symbol: item.symbol,
           market:
             barMode === 'total'
-              ? Math.round(convertBillionRial(item.marketCap, currencyUnit))
+              ? roundForChart(item.marketCap, currencyUnit)
               : Math.round(convertPrice(item.closePrice, currencyUnit)),
           nav:
             barMode === 'total'
-              ? Math.round(convertBillionRial(item.totalNav, currencyUnit))
+              ? roundForChart(item.totalNav, currencyUnit)
               : Math.round(convertPrice(item.navPerShare, currencyUnit)),
         })),
     [filtered, barMode, currencyUnit],
@@ -38200,9 +42236,9 @@ const DcfModelView: React.FC<DcfModelViewProps> = ({
     () =>
       result.projections.map((p) => ({
         year: p.yearLabel,
-        fcff: Math.round(convertBillionRial(p.fcff, currencyUnit)),
-        pvFcff: Math.round(convertBillionRial(p.pvFcff, currencyUnit)),
-        ebitda: Math.round(convertBillionRial(p.ebitda, currencyUnit)),
+        fcff: roundForChart(p.fcff, currencyUnit),
+        pvFcff: roundForChart(p.pvFcff, currencyUnit),
+        ebitda: roundForChart(p.ebitda, currencyUnit),
       })),
     [result.projections, currencyUnit],
   );
@@ -38211,27 +42247,27 @@ const DcfModelView: React.FC<DcfModelViewProps> = ({
     () => [
       {
         label: 'PV جریان‌های نقدی',
-        value: Math.round(convertBillionRial(result.sumPvFcff, currencyUnit)),
+        value: roundForChart(result.sumPvFcff, currencyUnit),
         fill: '#38bdf8',
       },
       {
         label: 'PV ارزش پایانی',
-        value: Math.round(convertBillionRial(result.pvTerminalValue, currencyUnit)),
+        value: roundForChart(result.pvTerminalValue, currencyUnit),
         fill: '#00e5ff',
       },
       {
         label: 'ارزش شرکت (EV)',
-        value: Math.round(convertBillionRial(result.enterpriseValue, currencyUnit)),
+        value: roundForChart(result.enterpriseValue, currencyUnit),
         fill: '#265c6b',
       },
       {
         label: 'خالص بدهی (-)',
-        value: Math.round(convertBillionRial(-result.netDebtBillionRial, currencyUnit)),
+        value: roundForChart(-result.netDebtBillionRial, currencyUnit),
         fill: result.netDebtBillionRial > 0 ? '#ff4d4f' : '#00e676',
       },
       {
         label: 'ارزش حقوق صاحبان سهام',
-        value: Math.round(convertBillionRial(result.equityValue, currencyUnit)),
+        value: roundForChart(result.equityValue, currencyUnit),
         fill: '#00e676',
       },
     ],
@@ -38778,7 +42814,7 @@ const DcfModelView: React.FC<DcfModelViewProps> = ({
                     <td className="px-4 py-2 text-slate-700 dark:text-[#c8e4ea]">درآمد عملیاتی</td>
                     {result.projections.map((p) => (
                       <td key={p.yearLabel} className="px-3 py-2 text-left font-numeric">
-                        {formatNumber(convertBillionRial(p.revenue, currencyUnit), { decimals: 0, locale: digitLocale })}
+                        {formatNumber(convertBillionRial(p.revenue, currencyUnit), { decimals: statementDisplayDecimals(currencyUnit, p.revenue), locale: digitLocale })}
                       </td>
                     ))}
                   </tr>
@@ -38786,7 +42822,7 @@ const DcfModelView: React.FC<DcfModelViewProps> = ({
                     <td className="px-4 py-2 text-slate-700 dark:text-[#c8e4ea]">سود عملیاتی (EBIT)</td>
                     {result.projections.map((p) => (
                       <td key={p.yearLabel} className="px-3 py-2 text-left font-numeric">
-                        {formatNumber(convertBillionRial(p.ebit, currencyUnit), { decimals: 0, locale: digitLocale })}
+                        {formatNumber(convertBillionRial(p.ebit, currencyUnit), { decimals: statementDisplayDecimals(currencyUnit, p.ebit), locale: digitLocale })}
                       </td>
                     ))}
                   </tr>
@@ -38794,7 +42830,7 @@ const DcfModelView: React.FC<DcfModelViewProps> = ({
                     <td className="px-4 py-2 text-slate-700 dark:text-[#c8e4ea]">NOPAT</td>
                     {result.projections.map((p) => (
                       <td key={p.yearLabel} className="px-3 py-2 text-left font-numeric">
-                        {formatNumber(convertBillionRial(p.nopat, currencyUnit), { decimals: 0, locale: digitLocale })}
+                        {formatNumber(convertBillionRial(p.nopat, currencyUnit), { decimals: statementDisplayDecimals(currencyUnit, p.nopat), locale: digitLocale })}
                       </td>
                     ))}
                   </tr>
@@ -38802,7 +42838,7 @@ const DcfModelView: React.FC<DcfModelViewProps> = ({
                     <td className="px-4 py-2 text-slate-700 dark:text-[#c8e4ea]">(+) استهلاک و D&A</td>
                     {result.projections.map((p) => (
                       <td key={p.yearLabel} className="px-3 py-2 text-left font-numeric">
-                        {formatNumber(convertBillionRial(p.depreciation, currencyUnit), { decimals: 0, locale: digitLocale })}
+                        {formatNumber(convertBillionRial(p.depreciation, currencyUnit), { decimals: statementDisplayDecimals(currencyUnit, p.depreciation), locale: digitLocale })}
                       </td>
                     ))}
                   </tr>
@@ -38810,7 +42846,7 @@ const DcfModelView: React.FC<DcfModelViewProps> = ({
                     <td className="px-4 py-2 text-slate-700 dark:text-[#c8e4ea]">(-) مخارج سرمایه‌ای CapEx</td>
                     {result.projections.map((p) => (
                       <td key={p.yearLabel} className="px-3 py-2 text-left font-numeric text-rose-700 dark:text-[#ff4d4f]">
-                        -{formatNumber(convertBillionRial(p.capex, currencyUnit), { decimals: 0, locale: digitLocale })}
+                        -{formatNumber(convertBillionRial(p.capex, currencyUnit), { decimals: statementDisplayDecimals(currencyUnit, p.capex), locale: digitLocale })}
                       </td>
                     ))}
                   </tr>
@@ -38818,7 +42854,7 @@ const DcfModelView: React.FC<DcfModelViewProps> = ({
                     <td className="px-4 py-2 text-slate-700 dark:text-[#c8e4ea]">(-) تغییر سرمایه در گردش</td>
                     {result.projections.map((p) => (
                       <td key={p.yearLabel} className="px-3 py-2 text-left font-numeric text-rose-700 dark:text-[#ff4d4f]">
-                        -{formatNumber(convertBillionRial(p.deltaWc, currencyUnit), { decimals: 0, locale: digitLocale })}
+                        -{formatNumber(convertBillionRial(p.deltaWc, currencyUnit), { decimals: statementDisplayDecimals(currencyUnit, p.deltaWc), locale: digitLocale })}
                       </td>
                     ))}
                   </tr>
@@ -38826,7 +42862,7 @@ const DcfModelView: React.FC<DcfModelViewProps> = ({
                     <td className="px-4 py-2.5 text-slate-900 dark:text-[#d8eef2]">جریان نقد آزاد (FCFF)</td>
                     {result.projections.map((p) => (
                       <td key={p.yearLabel} className="px-3 py-2.5 text-left font-numeric text-teal-800 dark:text-[#00e676]">
-                        {formatNumber(convertBillionRial(p.fcff, currencyUnit), { decimals: 0, locale: digitLocale })}
+                        {formatNumber(convertBillionRial(p.fcff, currencyUnit), { decimals: statementDisplayDecimals(currencyUnit, p.fcff), locale: digitLocale })}
                       </td>
                     ))}
                   </tr>
@@ -38834,7 +42870,7 @@ const DcfModelView: React.FC<DcfModelViewProps> = ({
                     <td className="px-4 py-2 text-slate-700 dark:text-[#c8e4ea]">ارزش فعلی FCFF (PV)</td>
                     {result.projections.map((p) => (
                       <td key={p.yearLabel} className="px-3 py-2 text-left font-numeric text-sky-800 dark:text-[#38bdf8]">
-                        {formatNumber(convertBillionRial(p.pvFcff, currencyUnit), { decimals: 0, locale: digitLocale })}
+                        {formatNumber(convertBillionRial(p.pvFcff, currencyUnit), { decimals: statementDisplayDecimals(currencyUnit, p.pvFcff), locale: digitLocale })}
                       </td>
                     ))}
                   </tr>
@@ -38992,8 +43028,8 @@ const NavModelView: React.FC<NavModelViewProps> = ({
         .slice(0, 7)
         .map((h) => ({
           name: h.symbol !== '—' ? h.symbol : h.name.slice(0, 14),
-          book: Math.round(convertBillionRial(h.bookValueBillionRial, currencyUnit)),
-          market: Math.round(convertBillionRial(h.stressedMarketValueBillionRial, currencyUnit)),
+          book: roundForChart(h.bookValueBillionRial, currencyUnit),
+          market: roundForChart(h.stressedMarketValueBillionRial, currencyUnit),
         })),
     [result.holdings, currencyUnit],
   );
@@ -39002,7 +43038,7 @@ const NavModelView: React.FC<NavModelViewProps> = ({
     () =>
       result.sectorBreakdown.map((s) => ({
         name: s.sector,
-        value: Math.round(convertBillionRial(s.value, currencyUnit)),
+        value: roundForChart(s.value, currencyUnit),
         sharePct: s.sharePct,
       })),
     [result.sectorBreakdown, currencyUnit],
@@ -39019,18 +43055,16 @@ const NavModelView: React.FC<NavModelViewProps> = ({
       );
       return;
     }
-    const parsed = Number(rawVal);
-    if (!Number.isFinite(parsed) || parsed < 0) return;
+    const parsed = parseLocalizedNumber(rawVal);
+    if (parsed === null || parsed < 0) return;
 
     const updated = holdings.map((h) => {
       if (h.id !== id) return h;
       if (field === 'bookValueBillionRial' || field === 'fairValueOverrideBillionRial') {
-        const billionRialVal = currencyUnit === 'toman' ? parsed * 10 : parsed;
-        return { ...h, [field]: billionRialVal };
+        return { ...h, [field]: toInternalBillionRial(parsed, currencyUnit) };
       }
       if (field === 'marketPriceRial') {
-        const priceRial = currencyUnit === 'toman' ? parsed * 10 : parsed;
-        return { ...h, marketPriceRial: priceRial };
+        return { ...h, marketPriceRial: toInternalRial(parsed, currencyUnit) };
       }
       return { ...h, [field]: parsed };
     });
@@ -39043,13 +43077,8 @@ const NavModelView: React.FC<NavModelViewProps> = ({
     if (!name) return;
 
     const safeNonNeg = (raw: string) => {
-      const n = Number(
-        raw
-          .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-          .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-          .replace(/[٬,]/g, ''),
-      );
-      return Number.isFinite(n) && n > 0 ? n : 0;
+      const n = parseLocalizedNumber(raw);
+      return n !== null && n > 0 ? n : 0;
     };
     const bookNum = safeNonNeg(newItemBook);
     const sharesNum = safeNonNeg(newItemShares);
@@ -39062,10 +43091,10 @@ const NavModelView: React.FC<NavModelViewProps> = ({
       category: newItemCategory,
       sector: newItemSector.trim() || 'سایر',
       sharesMillions: newItemCategory === 'listed' ? sharesNum : 0,
-      marketPriceRial: newItemCategory === 'listed' ? (currencyUnit === 'toman' ? priceNum * 10 : priceNum) : 0,
-      bookValueBillionRial: currencyUnit === 'toman' ? bookNum * 10 : bookNum,
+      marketPriceRial: newItemCategory === 'listed' ? toInternalRial(priceNum, currencyUnit) : 0,
+      bookValueBillionRial: toInternalBillionRial(bookNum, currencyUnit),
       fairValueOverrideBillionRial:
-        newItemCategory === 'unlisted' ? (currencyUnit === 'toman' ? bookNum * 10 : bookNum) : undefined,
+        newItemCategory === 'unlisted' ? toInternalBillionRial(bookNum, currencyUnit) : undefined,
       ownershipPct: 10,
     };
 
@@ -39078,13 +43107,14 @@ const NavModelView: React.FC<NavModelViewProps> = ({
     onChangeHoldings(holdings.filter((h) => h.id !== id));
   };
 
-  const handleAdjustmentChange = (key: keyof NavAdjustments, rawVal: number) => {
-    if (!Number.isFinite(rawVal)) return;
+  const handleAdjustmentChange = (key: keyof NavAdjustments, rawVal: string) => {
+    const parsed = parseLocalizedNumber(rawVal);
+    if (parsed === null) return;
     if (key === 'portfolioShockPct') {
-      onChangeAdjustments({ ...adjustments, portfolioShockPct: rawVal });
+      onChangeAdjustments({ ...adjustments, portfolioShockPct: parsed });
       return;
     }
-    const billionRialVal = currencyUnit === 'toman' ? rawVal * 10 : rawVal;
+    const billionRialVal = toInternalBillionRial(parsed, currencyUnit);
     onChangeAdjustments({ ...adjustments, [key]: Math.max(billionRialVal, 0) });
   };
 
@@ -39178,22 +43208,32 @@ const NavModelView: React.FC<NavModelViewProps> = ({
             تغییر همزمان قیمت شرکت‌های بورسی زیرمجموعه را شبیه‌سازی کنید و اثر آن بر NAV و P/NAV را ببینید
           </p>
         </div>
-        <div className="flex items-center gap-4 min-w-[260px] md:min-w-[340px]">
-          <span className="text-xs font-numeric text-rose-700 dark:text-[#ff4d4f]">-30%</span>
-          <input
-            type="range"
-            min={-30}
-            max={30}
-            step={1}
-            value={adjustments.portfolioShockPct}
-            onChange={(e) => handleAdjustmentChange('portfolioShockPct', Number(e.target.value))}
-            className="flex-1 h-1.5 bg-slate-200 dark:bg-[#0f2e38] rounded-lg appearance-none cursor-pointer accent-teal-700 dark:accent-[#00e5ff]"
-          />
-          <span className="text-xs font-numeric text-emerald-700 dark:text-[#00e676]">+30%</span>
-          <span className="w-16 text-center text-sm font-numeric font-bold text-slate-900 dark:text-[#00e5ff]">
-            {adjustments.portfolioShockPct > 0 ? '+' : ''}
-            {formatPercent(adjustments.portfolioShockPct, { decimals: 0, locale: digitLocale })}
-          </span>
+        <div className="flex flex-wrap items-center gap-3 min-w-[240px]">
+          <label className="text-xs text-slate-600 dark:text-[#8fb8c2] whitespace-nowrap">درصد شوک پرتفوی (-30 تا +30):</label>
+          <div className="flex items-center gap-1.5" dir="ltr">
+            <input
+              type="number"
+              min={-30}
+              max={30}
+              step={1}
+              value={adjustments.portfolioShockPct}
+              onChange={(e) => {
+                const raw = Number(e.target.value);
+                if (!Number.isFinite(raw)) return;
+                const clamped = Math.max(-30, Math.min(30, raw));
+                handleAdjustmentChange('portfolioShockPct', String(clamped));
+              }}
+              className="w-24 px-2.5 py-1.5 text-sm font-numeric font-bold text-center rounded-md border border-slate-300 dark:border-[#1c4b59] bg-slate-50 dark:bg-[#04151c] text-slate-900 dark:text-[#00e5ff] focus:outline-none focus:border-[#00e5ff]"
+            />
+            <span className="text-xs font-numeric font-bold text-slate-500 dark:text-[#8fb8c2]">%</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleAdjustmentChange('portfolioShockPct', '0')}
+            className="px-2 py-1 text-xs rounded border border-slate-300 dark:border-[#1c4b59] text-slate-600 dark:text-[#8fb8c2] hover:border-[#00e5ff]"
+          >
+            صفر
+          </button>
         </div>
       </section>
 
@@ -39363,7 +43403,10 @@ const NavModelView: React.FC<NavModelViewProps> = ({
                     {h.category === 'listed' ? (
                       <input
                         type="number"
-                        value={Math.round(currencyUnit === 'toman' ? h.marketPriceRial / 10 : h.marketPriceRial)}
+                        step="any"
+                        inputMode="decimal"
+                        value={formatPriceInputValue(h.marketPriceRial, currencyUnit)}
+                        title={`قیمت واحد: ${priceUnitLabel(currencyUnit)} · معادل: ${formatPriceCrossCheck(h.marketPriceRial, currencyUnit, digitLocale)}`}
                         onChange={(e) => handleHoldingField(h.id, 'marketPriceRial', e.target.value)}
                         className="w-24 text-left px-2 py-1 font-numeric bg-slate-50 dark:bg-[#01080a] border border-slate-200 dark:border-[#153d4a] rounded focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-[#00e5ff]"
                       />
@@ -39374,7 +43417,10 @@ const NavModelView: React.FC<NavModelViewProps> = ({
                   <td className="px-3 py-2 text-left">
                     <input
                       type="number"
-                      value={Math.round(convertBillionRial(h.bookValueBillionRial, currencyUnit))}
+                      step="any"
+                      inputMode="decimal"
+                      value={formatStatementInputValue(h.bookValueBillionRial, currencyUnit)}
+                      title={`بهای تمام‌شده (${statementUnitLabel(currencyUnit)}) · معادل: ${formatUnitCrossCheck(h.bookValueBillionRial, currencyUnit, digitLocale)}`}
                       onChange={(e) => handleHoldingField(h.id, 'bookValueBillionRial', e.target.value)}
                       className="w-24 text-left px-2 py-1 font-numeric bg-slate-50 dark:bg-[#01080a] border border-slate-200 dark:border-[#153d4a] rounded focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-[#00e5ff]"
                     />
@@ -39383,18 +43429,16 @@ const NavModelView: React.FC<NavModelViewProps> = ({
                     {h.category === 'unlisted' ? (
                       <input
                         type="number"
-                        value={Math.round(
-                          convertBillionRial(
-                            h.fairValueOverrideBillionRial ?? h.bookValueBillionRial,
-                            currencyUnit,
-                          ),
-                        )}
+                        step="any"
+                        inputMode="decimal"
+                        value={formatStatementInputValue(h.fairValueOverrideBillionRial ?? h.bookValueBillionRial, currencyUnit)}
+                        title={`ارزش برآوردی (${statementUnitLabel(currencyUnit)}) · معادل: ${formatUnitCrossCheck(h.fairValueOverrideBillionRial ?? h.bookValueBillionRial, currencyUnit, digitLocale)}`}
                         onChange={(e) => handleHoldingField(h.id, 'fairValueOverrideBillionRial', e.target.value)}
                         className="w-24 text-left px-2 py-1 font-numeric bg-slate-50 dark:bg-[#01080a] border border-slate-200 dark:border-[#153d4a] rounded focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-[#00e5ff]"
                       />
                     ) : (
                       formatNumber(convertBillionRial(h.stressedMarketValueBillionRial, currencyUnit), {
-                        decimals: 0,
+                        decimals: statementDisplayDecimals(currencyUnit, h.stressedMarketValueBillionRial),
                         locale: digitLocale,
                       })
                     )}
@@ -39407,7 +43451,7 @@ const NavModelView: React.FC<NavModelViewProps> = ({
                     }`}
                   >
                     {formatNumber(convertBillionRial(h.addedValueBillionRial, currencyUnit), {
-                      decimals: 0,
+                      decimals: statementDisplayDecimals(currencyUnit, h.addedValueBillionRial),
                       locale: digitLocale,
                       signed: true,
                     })}
@@ -39543,10 +43587,15 @@ const NavModelView: React.FC<NavModelViewProps> = ({
                 </label>
                 <input
                   type="number"
-                  value={Math.round(convertBillionRial(adjustments[field.key], currencyUnit))}
-                  onChange={(e) => handleAdjustmentChange(field.key, Number(e.target.value))}
+                  step="any"
+                  inputMode="decimal"
+                  value={formatStatementInputValue(adjustments[field.key], currencyUnit)}
+                  onChange={(e) => handleAdjustmentChange(field.key, e.target.value)}
                   className="w-full px-3 py-2 text-xs font-numeric bg-slate-50 dark:bg-[#01080a] border border-slate-200 dark:border-[#153d4a] rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-[#00e5ff]"
                 />
+                <div className="text-[11px] text-slate-500 dark:text-[#8fb8c2] font-numeric">
+                  معادل: {formatUnitCrossCheck(adjustments[field.key], currencyUnit, digitLocale)}
+                </div>
               </div>
             ))}
           </div>
@@ -39623,7 +43672,6 @@ interface CodalStatementsViewProps {
   multiYearBusy?: boolean;
   multiYearCoverage?: MultiYearCoverageItem[];
   parseDiagnostics?: CodalParseDiagnostics | null;
-  onOpenDebugMapping?: () => void;
   onImportMultipleFiles?: (files: FileList | File[]) => void;
   onFetchMonthlySales?: (force?: boolean) => void;
   monthlySalesLoading?: boolean;
@@ -39692,7 +43740,6 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
   multiYearBusy = false,
   multiYearCoverage = [],
   parseDiagnostics = null,
-  onOpenDebugMapping,
   onImportMultipleFiles,
   onFetchMonthlySales,
   monthlySalesLoading = false,
@@ -39716,12 +43763,12 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
     () =>
       stock.financials.map((f) => ({
         year: f.year,
-        revenue: Math.round(convertBillionRial(f.revenue, currencyUnit)),
-        ebit: Math.round(convertBillionRial(f.ebit, currencyUnit)),
-        netIncome: Math.round(convertBillionRial(f.netIncome, currencyUnit)),
-        cfo: Math.round(convertBillionRial(f.cfo, currencyUnit)),
-        capex: Math.round(convertBillionRial(f.capex, currencyUnit)),
-        fcffApprox: Math.round(convertBillionRial(f.cfo - f.capex, currencyUnit)),
+        revenue: roundForChart(f.revenue, currencyUnit),
+        ebit: roundForChart(f.ebit, currencyUnit),
+        netIncome: roundForChart(f.netIncome, currencyUnit),
+        cfo: roundForChart(f.cfo, currencyUnit),
+        capex: roundForChart(f.capex, currencyUnit),
+        fcffApprox: roundForChart(f.cfo - f.capex, currencyUnit),
       })),
     [stock.financials, currencyUnit],
   );
@@ -39733,8 +43780,8 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
         const { prev, cur } = getMonthlySaleValues(m);
         return {
           month: m.month,
-          prevVal: Math.round(convertBillionRial(prev, currencyUnit)),
-          curVal: Math.round(convertBillionRial(cur, currencyUnit)),
+          prevVal: roundForChart(prev, currencyUnit),
+          curVal: roundForChart(cur, currencyUnit),
           growthPct: prev > 0 ? ((cur - prev) / prev) * 100 : 0,
         };
       }),
@@ -39742,16 +43789,11 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
   );
 
   const handleCellEdit = (yearIdx: number, key: keyof FinancialYearData, rawValue: string) => {
-    const cleaned = rawValue
-      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-      .replace(/[−–—]/g, '-')
-      .replace(/[٬,]/g, '');
-    const parsed = Number(cleaned);
-    if (!Number.isFinite(parsed)) return;
+    const parsed = parseLocalizedNumber(rawValue);
+    if (parsed === null) return;
 
-    // Convert input value back to Billion Rials for consistent internal storage
-    const billionRialVal = currencyUnit === 'toman' ? parsed * 10 : parsed;
+    // Convert input value symmetrically back to canonical Billion Rials (handles rial, toman, and hemat)
+    const billionRialVal = toInternalBillionRial(parsed, currencyUnit);
 
     const updated = stock.financials.map((row, idx) => {
       if (idx !== yearIdx) return row;
@@ -39921,17 +43963,6 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                 پاکسازی و بازخوانی از صفر
               </button>
             )}
-            {onOpenDebugMapping && (
-              <button
-                type="button"
-                onClick={onOpenDebugMapping}
-                title="باز کردن تب تطبیق سطرهای اکسل با اقلام مالی (Mapping) در کنسول دیباگ"
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-amber-800 dark:text-[#f5c542] bg-amber-50 dark:bg-[#211a06] border border-amber-200 dark:border-[#f5c542]/40 hover:bg-amber-100 dark:hover:bg-[#2e2408] rounded-lg transition-colors whitespace-nowrap shrink-0"
-              >
-                <SearchCheck className="w-3.5 h-3.5" />
-                ممیزی Mapping{parseDiagnostics?.mappings?.length ? ` (${parseDiagnostics.mappings.length})` : ''}
-              </button>
-            )}
             <input
               ref={fileInputRef}
               type="file"
@@ -40005,7 +44036,7 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                     <span key={f.year} className="inline-block ml-3">
                       سال {f.year}: اختلاف{' '}
                       {formatNumber(convertBillionRial(f.balanceDiff ?? 0, currencyUnit), {
-                        decimals: 0,
+                        decimals: statementDisplayDecimals(currencyUnit, f.balanceDiff ?? 0),
                         locale: digitLocale,
                       })}{' '}
                       {statementUnitLabel(currencyUnit)} ({formatPercent(Math.abs(f.balanceDiffPct ?? 0), { decimals: 2, locale: digitLocale })})
@@ -40014,16 +44045,6 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                 </div>
               </div>
             </div>
-            {onOpenDebugMapping && (
-              <button
-                type="button"
-                onClick={onOpenDebugMapping}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded border border-amber-400 dark:border-[#f5c542]/60 hover:bg-amber-100 dark:hover:bg-[#382608] whitespace-nowrap shrink-0"
-              >
-                <SearchCheck className="w-3.5 h-3.5" />
-                بررسی سطرهای اکسل
-              </button>
-            )}
           </div>
         )}
 
@@ -40261,15 +44282,23 @@ const CodalStatementsView: React.FC<CodalStatementsViewProps> = ({
                             }`}
                           >
                             {editMode && rowDef.editable ? (
-                              <input
-                                key={`${rowDef.key}-${yearData.year}-${currencyUnit}`}
-                                type="number"
-                                defaultValue={Math.round(dispVal)}
-                                onBlur={(e) => handleCellEdit(yIdx, rowDef.key, e.target.value)}
-                                className="w-28 text-left px-2 py-1 text-xs bg-white dark:bg-[#01080a] border border-amber-400 dark:border-[#00e5ff] rounded focus:outline-none focus:ring-2 focus:ring-teal-500 dark:focus:ring-[#00e5ff]"
-                              />
+                              <div className="flex flex-col items-end gap-0.5">
+                                <input
+                                  key={`${rowDef.key}-${yearData.year}-${currencyUnit}-${rawVal}`}
+                                  type="number"
+                                  step="any"
+                                  inputMode="decimal"
+                                  defaultValue={formatStatementInputValue(rawVal, currencyUnit)}
+                                  title={`واحد ثبت: ${statementUnitLabel(currencyUnit)} · معادل: ${formatUnitCrossCheck(rawVal, currencyUnit, digitLocale)}`}
+                                  onBlur={(e) => handleCellEdit(yIdx, rowDef.key, e.target.value)}
+                                  className="w-32 text-left px-2 py-1 text-xs bg-white dark:bg-[#01080a] border border-amber-400 dark:border-[#00e5ff] rounded focus:outline-none focus:ring-2 focus:ring-teal-500 dark:focus:ring-[#00e5ff]"
+                                />
+                                <span className="text-[11px] text-slate-500 dark:text-[#8fb8c2]">
+                                  {formatUnitCrossCheck(rawVal, currencyUnit, digitLocale)}
+                                </span>
+                              </div>
                             ) : (
-                              formatNumber(dispVal, { decimals: 0, locale: digitLocale })
+                              formatNumber(dispVal, { decimals: statementDisplayDecimals(currencyUnit, rawVal), locale: digitLocale })
                             )}
                           </td>
                         );
@@ -41782,9 +45811,32 @@ interface MarketRow {
   insCode: string; symbol: string; name: string; sector: string;
   marketValue: number; tradeValue: number; price: number; changePct: number; pe: number | null;
   buyVolI: number | null; sellVolI: number | null; buyCountI: number | null; sellCountI: number | null;
+  first?: number; last?: number; high?: number; low?: number;
+  volume?: number; baseVol?: number; trades?: number; tmax?: number; tmin?: number;
 }
-interface SectorRow { sector: string; count: number; marketValue: number; tradeValue: number; changePct: number; pe: number | null; netMoney: number | null; power: number | null }
+interface SectorRow {
+  sector: string; count: number; marketValue: number; tradeValue: number;
+  changePct: number; eqChangePct: number; turnoverPct: number;
+  pe: number | null; netMoney: number | null; netMoneyPct: number | null;
+  power: number | null; upCount: number; downCount: number;
+  buyQueueCount: number; sellQueueCount: number;
+}
 const NAMED_LISTS_KEY = 'boursnegar_named_watchlists_v1';
+
+const isBuyQueueRow = (r: MarketRow) => Boolean(r.tmax && r.tmax > 0 && (r.last ?? r.price) >= r.tmax * 0.999);
+const isSellQueueRow = (r: MarketRow) => Boolean(r.tmin && r.tmin > 0 && (r.last ?? r.price) <= r.tmin * 1.001);
+
+function computeRowPower(r: MarketRow): number | null {
+  if (r.buyVolI === null || r.sellVolI === null || !r.buyCountI || !r.sellCountI) return null;
+  const buyPer = r.buyVolI / r.buyCountI;
+  const sellPer = r.sellVolI / r.sellCountI;
+  return buyPer > 0 && sellPer > 0 ? buyPer / sellPer : null;
+}
+
+function computeRowNetMoney(r: MarketRow): number | null {
+  if (r.buyVolI === null || r.sellVolI === null || !(r.price > 0)) return null;
+  return (r.buyVolI - r.sellVolI) * r.price;
+}
 
 function sectorSummaries(rows: MarketRow[]): SectorRow[] {
   const groups = new Map<string, MarketRow[]>();
@@ -41792,34 +45844,582 @@ function sectorSummaries(rows: MarketRow[]): SectorRow[] {
   return [...groups].map(([sector, list]) => {
     const sum = (f: (r: MarketRow) => number) => list.reduce((a, r) => a + f(r), 0);
     const marketValue = sum((r) => r.marketValue);
+    const tradeValue = sum((r) => r.tradeValue);
     const pes = list.map((r) => r.pe).filter((v): v is number => v !== null && v > 0).sort((a, b) => a - b);
     const flows = list.filter((r) => r.buyVolI !== null && r.sellVolI !== null);
     const counted = flows.filter((r) => r.buyCountI !== null && r.sellCountI !== null);
     const total = (k: 'buyVolI' | 'sellVolI' | 'buyCountI' | 'sellCountI') => counted.reduce((a, r) => a + (r[k] ?? 0), 0);
     const buyPer = total('buyCountI') > 0 ? total('buyVolI') / total('buyCountI') : 0;
     const sellPer = total('sellCountI') > 0 ? total('sellVolI') / total('sellCountI') : 0;
+    const netMoney = flows.length ? flows.reduce((a, r) => a + ((r.buyVolI ?? 0) - (r.sellVolI ?? 0)) * r.price, 0) : null;
+    const eqChangePct = list.length ? sum((r) => r.changePct) / list.length : 0;
     return {
       sector,
       count: list.length,
       marketValue,
-      tradeValue: sum((r) => r.tradeValue),
-      changePct: marketValue > 0 ? sum((r) => r.marketValue * r.changePct) / marketValue : 0,
+      tradeValue,
+      changePct: marketValue > 0 ? sum((r) => r.marketValue * r.changePct) / marketValue : eqChangePct,
+      eqChangePct,
+      turnoverPct: marketValue > 0 ? (tradeValue / marketValue) * 100 : 0,
       pe: pes.length ? (pes[Math.floor((pes.length - 1) / 2)] + pes[Math.ceil((pes.length - 1) / 2)]) / 2 : null,
-      netMoney: flows.length ? flows.reduce((a, r) => a + ((r.buyVolI ?? 0) - (r.sellVolI ?? 0)) * r.price, 0) : null,
+      netMoney,
+      netMoneyPct: netMoney !== null && tradeValue > 0 ? (netMoney / tradeValue) * 100 : null,
       power: buyPer > 0 && sellPer > 0 ? buyPer / sellPer : null,
+      upCount: list.filter((r) => r.changePct > 0.05).length,
+      downCount: list.filter((r) => r.changePct < -0.05).length,
+      buyQueueCount: list.filter(isBuyQueueRow).length,
+      sellQueueCount: list.filter(isSellQueueRow).length,
     };
   }).sort((a, b) => b.marketValue - a.marketValue);
 }
 
-const mapColor = (pct: number) => {
-  const alpha = (0.18 + Math.min(Math.abs(pct), 4) / 4 * 0.62).toFixed(2);
-  return pct > 0.05 ? `rgba(16,185,129,${alpha})` : pct < -0.05 ? `rgba(239,68,68,${alpha})` : 'rgba(148,163,184,.25)';
+type MapColorMetric = 'chg' | 'netflow' | 'power' | 'pe_diff';
+type MapSizeMetric = 'mcap' | 'value';
+
+const mapColorScale = (val: number | null, metric: MapColorMetric): string => {
+  if (val === null || !Number.isFinite(val)) return 'rgba(100,116,139,0.28)';
+  if (metric === 'chg') {
+    const t = Math.min(Math.abs(val), 4) / 4;
+    const a = (0.24 + t * 0.64).toFixed(2);
+    return val > 0.05 ? `rgba(16,185,129,${a})` : val < -0.05 ? `rgba(239,68,68,${a})` : 'rgba(100,116,139,0.28)';
+  }
+  if (metric === 'netflow') {
+    const t = Math.min(Math.abs(val), 25) / 25;
+    const a = (0.24 + t * 0.64).toFixed(2);
+    return val > 0.01 ? `rgba(16,185,129,${a})` : val < -0.01 ? `rgba(239,68,68,${a})` : 'rgba(100,116,139,0.28)';
+  }
+  if (metric === 'power') {
+    const delta = val - 1;
+    const t = Math.min(Math.abs(delta), 1.5) / 1.5;
+    const a = (0.24 + t * 0.64).toFixed(2);
+    return delta > 0.05 ? `rgba(16,185,129,${a})` : delta < -0.05 ? `rgba(239,68,68,${a})` : 'rgba(100,116,139,0.28)';
+  }
+  // pe_diff: negative means cheaper than sector median (green!)
+  const t = Math.min(Math.abs(val), 50) / 50;
+  const a = (0.24 + t * 0.64).toFixed(2);
+  return val < -2 ? `rgba(16,185,129,${a})` : val > 2 ? `rgba(239,68,68,${a})` : 'rgba(100,116,139,0.28)';
+};
+
+interface TmNodeProps {
+  x?: number; y?: number; width?: number; height?: number; depth?: number;
+  name?: string; metricText?: string; tileFill?: string; subText?: string;
+  onTileClick?: (name: string) => void;
+}
+
+/** Split a Persian label into at most 2 balanced lines that fit roughly inside maxChars per line. */
+function wrapMarketLabel(raw: string, maxChars: number): string[] {
+  const clean = raw.trim();
+  if (!clean) return [];
+  if (clean.length <= maxChars) return [clean];
+  const words = clean.split(/\s+/);
+  if (words.length === 1) return [`${clean.slice(0, Math.max(2, maxChars - 1))}…`];
+  const lines: string[] = [];
+  let cur = '';
+  for (let idx = 0; idx < words.length; idx++) {
+    const w = words[idx];
+    const next = cur ? `${cur} ${w}` : w;
+    if (next.length <= maxChars) {
+      cur = next;
+    } else {
+      if (cur) lines.push(cur);
+      if (lines.length === 1) {
+        const rest = words.slice(idx).join(' ');
+        lines.push(rest.length > maxChars ? `${rest.slice(0, Math.max(2, maxChars - 1))}…` : rest);
+        return lines;
+      }
+      cur = w;
+    }
+  }
+  if (cur && lines.length < 2) lines.push(cur.length > maxChars ? `${cur.slice(0, Math.max(2, maxChars - 1))}…` : cur);
+  return lines;
+}
+
+const TreemapTile: React.FC<TmNodeProps> = ({ x = 0, y = 0, width = 0, height = 0, depth = 0, name = '', metricText = '', tileFill = 'rgba(100,116,139,0.28)', subText = '', onTileClick }) => {
+  if (depth < 1 || width < 6 || height < 6) return null;
+  const rx = x + 1.5;
+  const ry = y + 1.5;
+  const rw = Math.max(width - 3, 1);
+  const rh = Math.max(height - 3, 1);
+  const clipId = `tm-clip-${Math.round(x)}-${Math.round(y)}-${Math.round(width)}-${Math.round(height)}`;
+  const showTitle = rw >= 40 && rh >= 26;
+  const showMetric = rw >= 54 && rh >= 44;
+  const showSub = rw >= 102 && rh >= 68 && Boolean(subText);
+  const titleSize = Math.max(10.5, Math.min(14.5, Math.min(rw / 6.5, rh / 3.4)));
+  const maxChars = Math.max(4, Math.floor((rw - 12) / (titleSize * 0.58)));
+  const allowTwoLines = rh >= (showMetric ? 62 : 42) && name.length > maxChars;
+  const lines = allowTwoLines ? wrapMarketLabel(name, maxChars) : [name.length > maxChars ? `${name.slice(0, Math.max(2, maxChars - 1))}…` : name];
+  const lineGap = titleSize * 1.24;
+  const centerY = ry + rh / 2;
+  const blockShift = (showMetric ? 7 : 0) + (showSub ? 6 : 0) + (lines.length > 1 ? lineGap * 0.38 : 0);
+  const titleStartY = centerY - blockShift;
+  return (
+    <g
+      className="ot-tm-tile"
+      onClick={() => name && onTileClick?.(name)}
+      style={{ cursor: 'pointer' }}
+    >
+      <defs>
+        <clipPath id={clipId}>
+          <rect x={rx + 2} y={ry + 2} width={Math.max(rw - 4, 1)} height={Math.max(rh - 4, 1)} rx={3} />
+        </clipPath>
+      </defs>
+      <rect
+        x={rx}
+        y={ry}
+        width={rw}
+        height={rh}
+        rx={4}
+        fill={tileFill}
+        stroke="var(--term-bg)"
+        strokeWidth={1.5}
+      />
+      <g clipPath={`url(#${clipId})`}>
+        {showTitle && lines.map((line, i) => (
+          <text
+            key={i}
+            x={rx + rw / 2}
+            y={titleStartY + i * lineGap}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="#F8FAFC"
+            fontSize={titleSize}
+            fontWeight={700}
+            style={{ pointerEvents: 'none', fontFamily: 'Vazirmatn, Tahoma, sans-serif', paintOrder: 'stroke', stroke: 'rgba(2,6,23,0.45)', strokeWidth: 2 }}
+          >
+            {line}
+          </text>
+        ))}
+        {showMetric && (
+          <text
+            x={rx + rw / 2}
+            y={titleStartY + lines.length * lineGap + 3}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="#E2E8F0"
+            fontSize={Math.max(10, Math.min(12.5, titleSize - 1.2))}
+            fontWeight={600}
+            style={{ pointerEvents: 'none', fontFamily: 'IBM Plex Mono, Vazirmatn, monospace', paintOrder: 'stroke', stroke: 'rgba(2,6,23,0.45)', strokeWidth: 2 }}
+          >
+            {metricText}
+          </text>
+        )}
+        {showSub && (
+          <text
+            x={rx + rw / 2}
+            y={titleStartY + lines.length * lineGap + 18}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="rgba(241,245,249,0.9)"
+            fontSize={10.5}
+            style={{ pointerEvents: 'none', fontFamily: 'Vazirmatn, Tahoma, sans-serif' }}
+          >
+            {subText}
+          </text>
+        )}
+      </g>
+    </g>
+  );
+};
+
+interface MarketBubbleDatum {
+  name: string;
+  size: number;
+  tileFill: string;
+  metricText: string;
+  subText: string;
+  rawMarketValue: number;
+  rawTradeValue: number;
+  rawChange: number;
+  rawNetMoney: number | null;
+  rawPower: number | null;
+  rawPe: number | null;
+  fullName: string;
+}
+
+/** Display-refresh-rate synced HiDPI force-packed interactive bubble map for Market Hub. */
+const MarketBubbleCanvas: React.FC<{
+  data: MarketBubbleDatum[];
+  isSectorView: boolean;
+  onSelect: (name: string) => void;
+  num: (v: number | null | undefined, d?: number) => string;
+  pct: (v: number | null | undefined) => string;
+}> = ({ data, isSectorView, onSelect, num, pct }) => {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [hoverInfo, setHoverInfo] = useState<{ item: MarketBubbleDatum; x: number; y: number } | null>(null);
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const canvas = canvasRef.current;
+    if (!wrap || !canvas) return;
+    const ctx = canvas.getContext('2d', { alpha: true });
+    if (!ctx) return;
+
+    const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const cores = Math.max(2, navigator.hardwareConcurrency || 4);
+    const maxDpr = cores >= 6 ? 2 : 1.5;
+
+    let W = Math.max(300, wrap.clientWidth);
+    let H = Math.max(360, wrap.clientHeight);
+    let dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+
+    type Node = {
+      d: MarketBubbleDatum;
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      r: number;
+      targetR: number;
+      phase: number;
+      hoverAmt: number;
+    };
+
+    const resize = () => {
+      W = Math.max(280, wrap.clientWidth);
+      H = Math.max(360, wrap.clientHeight);
+      dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+      canvas.style.width = `${W}px`;
+      canvas.style.height = `${H}px`;
+      computeRadii();
+    };
+
+    let nodes: Node[] = [];
+    const computeRadii = () => {
+      if (!data.length) return;
+      const area = W * H * 0.56;
+      const totalWeight = data.reduce((acc, item) => acc + Math.max(item.size, 0.01), 0) || 1;
+      const minR = W < 540 ? 22 : 28;
+      const maxR = Math.min(W, H) * (W < 540 ? 0.21 : 0.19);
+      const rawR = data.map((item) => Math.sqrt((Math.max(item.size, 0.01) / totalWeight) * (area / Math.PI)));
+      const clampedR = rawR.map((r) => Math.max(minR, Math.min(maxR, r)));
+      const packedArea = clampedR.reduce((s, r) => s + Math.PI * r * r, 0) || 1;
+      const scale = packedArea > W * H * 0.62 ? Math.sqrt((W * H * 0.62) / packedArea) : 1;
+      if (nodes.length !== data.length) {
+        nodes = data.map((d, idx) => {
+          const ang = idx * 2.39996;
+          const dist = 24 + Math.sqrt(idx + 1) * 28;
+          return {
+            d,
+            x: W / 2 + Math.cos(ang) * dist,
+            y: H / 2 + Math.sin(ang) * dist * 0.72,
+            vx: 0,
+            vy: 0,
+            r: Math.max(14, clampedR[idx] * scale * 0.25),
+            targetR: Math.max(18, clampedR[idx] * scale),
+            phase: idx * 0.9,
+            hoverAmt: 0,
+          };
+        });
+      } else {
+        nodes.forEach((n, idx) => {
+          n.d = data[idx];
+          n.targetR = Math.max(18, clampedR[idx] * scale);
+        });
+      }
+    };
+
+    resize();
+    const ro = new ResizeObserver(() => resize());
+    ro.observe(wrap);
+
+    // Pre-settle physics so bubbles appear in balanced positions instantly on reduced-motion or first frame
+    const stepPhysics = (dt: number, elapsed: number) => {
+      const cx = W / 2;
+      const cy = H / 2;
+      const aspectX = H / Math.max(W, 1);
+      const grav = 0.095;
+      const subSteps = cores >= 6 ? 2 : 1;
+      const h = dt / subSteps;
+
+      for (let s = 0; s < subSteps; s++) {
+        for (const n of nodes) {
+          if (dragNode === n) continue;
+          n.r += (n.targetR - n.r) * Math.min(1, h * 9);
+          const driftX = prefersReduced ? 0 : Math.sin(elapsed * 0.65 + n.phase) * 0.04;
+          const driftY = prefersReduced ? 0 : Math.cos(elapsed * 0.55 + n.phase * 1.3) * 0.04;
+          n.vx += ((cx - n.x) * grav * aspectX + driftX) * h * 18;
+          n.vy += ((cy - n.y) * grav + driftY) * h * 18;
+        }
+        // Pairwise collision separation
+        for (let i = 0; i < nodes.length; i++) {
+          const a = nodes[i];
+          for (let j = i + 1; j < nodes.length; j++) {
+            const b = nodes[j];
+            let dx = b.x - a.x;
+            let dy = b.y - a.y;
+            let distSq = dx * dx + dy * dy;
+            const minDist = a.r + b.r + 5;
+            if (distSq < minDist * minDist) {
+              if (distSq < 0.01) { dx = 0.5; dy = 0.5; distSq = 0.5; }
+              const dist = Math.sqrt(distSq);
+              const overlap = (minDist - dist) * 0.5;
+              const nx = dx / dist;
+              const ny = dy / dist;
+              const wA = dragNode === a ? 0 : b.r / (a.r + b.r);
+              const wB = dragNode === b ? 0 : a.r / (a.r + b.r);
+              a.x -= nx * overlap * wA * 1.05;
+              a.y -= ny * overlap * wA * 1.05;
+              b.x += nx * overlap * wB * 1.05;
+              b.y += ny * overlap * wB * 1.05;
+              const rvx = b.vx - a.vx;
+              const rvy = b.vy - a.vy;
+              const sepVel = rvx * nx + rvy * ny;
+              if (sepVel < 0) {
+                const imp = -sepVel * 0.35;
+                if (dragNode !== a) { a.vx -= nx * imp * wA; a.vy -= ny * imp * wA; }
+                if (dragNode !== b) { b.vx += nx * imp * wB; b.vy += ny * imp * wB; }
+              }
+            }
+          }
+        }
+        for (const n of nodes) {
+          if (dragNode !== n) {
+            const damp = Math.pow(0.08, h);
+            n.vx *= damp;
+            n.vy *= damp;
+            n.x += n.vx * h * 60;
+            n.y += n.vy * h * 60;
+          }
+          const pad = n.r + 6;
+          if (n.x < pad) { n.x = pad; n.vx = Math.abs(n.vx) * 0.25; }
+          if (n.x > W - pad) { n.x = W - pad; n.vx = -Math.abs(n.vx) * 0.25; }
+          if (n.y < pad) { n.y = pad; n.vy = Math.abs(n.vy) * 0.25; }
+          if (n.y > H - pad) { n.y = H - pad; n.vy = -Math.abs(n.vy) * 0.25; }
+          const targetHover = n === hoveredNode ? 1 : 0;
+          n.hoverAmt += (targetHover - n.hoverAmt) * Math.min(1, h * 14);
+        }
+      }
+    };
+
+    let hoveredNode: Node | null = null;
+    let dragNode: Node | null = null;
+    let dragMoved = 0;
+    let dragOffX = 0;
+    let dragOffY = 0;
+    let pointerDownPos: { x: number; y: number } | null = null;
+
+    const getPos = (e: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    };
+    const hitTest = (px: number, py: number): Node | null => {
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        const n = nodes[i];
+        const dx = px - n.x;
+        const dy = py - n.y;
+        if (dx * dx + dy * dy <= n.r * n.r) return n;
+      }
+      return null;
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const p = getPos(e);
+      if (dragNode && pointerDownPos) {
+        dragMoved += Math.hypot(p.x - pointerDownPos.x, p.y - pointerDownPos.y);
+        pointerDownPos = p;
+        dragNode.x = p.x + dragOffX;
+        dragNode.y = p.y + dragOffY;
+        dragNode.vx = 0;
+        dragNode.vy = 0;
+        hoveredNode = dragNode;
+        setHoverInfo({ item: dragNode.d, x: p.x, y: p.y });
+        return;
+      }
+      const hit = hitTest(p.x, p.y);
+      hoveredNode = hit;
+      canvas.style.cursor = hit ? 'pointer' : 'grab';
+      setHoverInfo(hit ? { item: hit.d, x: p.x, y: p.y } : null);
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      const p = getPos(e);
+      const hit = hitTest(p.x, p.y);
+      if (!hit) return;
+      dragNode = hit;
+      dragMoved = 0;
+      pointerDownPos = p;
+      dragOffX = hit.x - p.x;
+      dragOffY = hit.y - p.y;
+      canvas.setPointerCapture?.(e.pointerId);
+      canvas.style.cursor = 'grabbing';
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (dragNode && dragMoved < 8) {
+        onSelectRef.current(dragNode.d.name);
+      }
+      dragNode = null;
+      pointerDownPos = null;
+      canvas.releasePointerCapture?.(e.pointerId);
+      canvas.style.cursor = hoveredNode ? 'pointer' : 'default';
+    };
+
+    const onPointerLeave = () => {
+      if (!dragNode) {
+        hoveredNode = null;
+        setHoverInfo(null);
+      }
+    };
+
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointerleave', onPointerLeave);
+
+    for (let k = 0; k < (prefersReduced ? 90 : 28); k++) stepPhysics(1 / 60, 0);
+
+    const isDark = () => document.documentElement.classList.contains('dark');
+    const draw = () => {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      const dark = isDark();
+
+      // Subtle atmospheric backdrop dots
+      ctx.fillStyle = dark ? 'rgba(148,163,184,0.06)' : 'rgba(15,23,42,0.04)';
+      for (let gx = 28; gx < W; gx += 44) {
+        for (let gy = 28; gy < H; gy += 44) {
+          ctx.fillRect(gx, gy, 1.5, 1.5);
+        }
+      }
+
+      const ordered = hoveredNode ? [...nodes.filter((n) => n !== hoveredNode), hoveredNode] : nodes;
+      for (const n of ordered) {
+        const rr = n.r * (1 + n.hoverAmt * 0.065);
+        ctx.save();
+        if (n.hoverAmt > 0.02) {
+          ctx.shadowColor = dark ? 'rgba(0,229,255,0.45)' : 'rgba(15,23,42,0.28)';
+          ctx.shadowBlur = 18 * n.hoverAmt;
+        }
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, rr, 0, Math.PI * 2);
+        ctx.fillStyle = n.d.tileFill;
+        ctx.fill();
+
+        // Soft top-light specular gradient inside circle for depth without plastic gloss
+        const grad = ctx.createRadialGradient(n.x - rr * 0.28, n.y - rr * 0.3, rr * 0.1, n.x, n.y, rr);
+        grad.addColorStop(0, 'rgba(255,255,255,0.20)');
+        grad.addColorStop(0.55, 'rgba(255,255,255,0.02)');
+        grad.addColorStop(1, 'rgba(0,0,0,0.24)');
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        ctx.shadowBlur = 0;
+        ctx.lineWidth = n.hoverAmt > 0.05 ? 2.4 : 1.25;
+        ctx.strokeStyle = n.hoverAmt > 0.05 ? '#F8FAFC' : dark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.18)';
+        ctx.stroke();
+
+        // Strict circular clip so NO Persian label can ever spill outside the bubble
+        ctx.clip();
+        if (rr >= 24) {
+          const fontSize = Math.max(10.5, Math.min(15, rr / 3.2));
+          const maxChars = Math.max(4, Math.floor((rr * 1.62) / (fontSize * 0.56)));
+          const showMetric = rr >= 33;
+          const allowTwo = rr >= 46 && n.d.name.length > maxChars;
+          const lines = allowTwo
+            ? wrapMarketLabel(n.d.name, maxChars)
+            : [n.d.name.length > maxChars ? `${n.d.name.slice(0, Math.max(2, maxChars - 1))}…` : n.d.name];
+          const gap = fontSize * 1.22;
+          const startY = n.y - (showMetric ? gap * 0.45 : 0) - ((lines.length - 1) * gap) / 2;
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = `700 ${fontSize}px Vazirmatn, Tahoma, sans-serif`;
+          ctx.fillStyle = '#F8FAFC';
+          ctx.strokeStyle = 'rgba(2,6,23,0.48)';
+          ctx.lineWidth = 2.6;
+          lines.forEach((line, idx) => {
+            const ly = startY + idx * gap;
+            ctx.strokeText(line, n.x, ly);
+            ctx.fillText(line, n.x, ly);
+          });
+
+          if (showMetric) {
+            const mSize = Math.max(10, Math.min(12.5, fontSize - 1.2));
+            const my = startY + lines.length * gap + 1.5;
+            ctx.font = `600 ${mSize}px "IBM Plex Mono", Vazirmatn, monospace`;
+            ctx.fillStyle = '#E2E8F0';
+            ctx.strokeText(n.d.metricText, n.x, my);
+            ctx.fillText(n.d.metricText, n.x, my);
+          }
+        }
+        ctx.restore();
+      }
+    };
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    let elapsed = 0;
+    const loop = (now: number) => {
+      if (document.hidden) {
+        lastTs = now;
+        rafId = window.requestAnimationFrame(loop);
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      elapsed += dt;
+      stepPhysics(dt, elapsed);
+      draw();
+      rafId = window.requestAnimationFrame(loop);
+    };
+    draw();
+    rafId = window.requestAnimationFrame(loop);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointerleave', onPointerLeave);
+    };
+  }, [data]);
+
+  const tipLeft = hoverInfo ? Math.min(Math.max(12, hoverInfo.x + 14), Math.max(12, (wrapRef.current?.clientWidth ?? 400) - 240)) : 12;
+  const tipTop = hoverInfo ? Math.min(Math.max(12, hoverInfo.y + 14), Math.max(12, (wrapRef.current?.clientHeight ?? 420) - 180)) : 12;
+
+  return (
+    <div ref={wrapRef} className="relative w-full overflow-hidden rounded-md select-none touch-none" style={{ height: 'clamp(380px, 60vh, 560px)', background: 'var(--term-bg)' }}>
+      <canvas ref={canvasRef} className="block w-full h-full" />
+      {hoverInfo && (
+        <div
+          dir="rtl"
+          className="ot-tip-static text-xs space-y-1 pointer-events-none absolute z-10 max-w-[230px]"
+          style={{ left: tipLeft, top: tipTop, transition: 'transform 0.08s linear' }}
+        >
+          <div className="font-bold leading-snug" style={{ color: 'var(--term-accent)' }}>
+            {hoverInfo.item.name}
+            {hoverInfo.item.fullName && hoverInfo.item.fullName !== hoverInfo.item.name ? ` · ${hoverInfo.item.fullName}` : ''}
+          </div>
+          <div>تغییر: <strong className="font-numeric" style={{ color: hoverInfo.item.rawChange >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>{pct(hoverInfo.item.rawChange)}</strong></div>
+          <div>ارزش بازار: <strong className="font-numeric">{num(hoverInfo.item.rawMarketValue / 1e13, 2)} همت</strong></div>
+          <div>معاملات: <strong className="font-numeric">{num(hoverInfo.item.rawTradeValue / 1e10, 1)} م.ت</strong></div>
+          {hoverInfo.item.rawNetMoney !== null && (
+            <div>پول حقیقی: <strong className="font-numeric" style={{ color: hoverInfo.item.rawNetMoney >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>{hoverInfo.item.rawNetMoney >= 0 ? '+' : ''}{num(hoverInfo.item.rawNetMoney / 1e10, 1)} م.ت</strong></div>
+          )}
+          {hoverInfo.item.rawPower !== null && (
+            <div>قدرت خریدار: <strong className="font-numeric">{num(hoverInfo.item.rawPower, 2)}×</strong></div>
+          )}
+          {hoverInfo.item.rawPe !== null && (
+            <div>P/E: <strong className="font-numeric">{num(hoverInfo.item.rawPe, 1)}</strong></div>
+          )}
+          <div className="text-[11px] opacity-75 pt-0.5">{isSectorView ? 'کلیک برای ورود به سهم‌های این صنعت · می‌توانید حباب را بکشید' : 'کلیک برای بازکردن تحلیل نماد'}</div>
+        </div>
+      )}
+    </div>
+  );
 };
 
 const MarketHubPanel: React.FC<{
   stocks: StockProfile[]; activeSymbol: string; digitLocale: DigitLocale;
   onOpen: (row: MarketRow) => void; tab: 'map' | 'sectors';
 }> = ({ stocks, activeSymbol, digitLocale, onOpen, tab }) => {
+  const c = useThemeColors();
   const [remote, setRemote] = useState<MarketRow[] | null>(null);
   const [fetchedAt, setFetchedAt] = useState('');
   const [note, setNote] = useState('');
@@ -41829,6 +46429,18 @@ const MarketHubPanel: React.FC<{
   const [listName, setListName] = useState('');
   const [newName, setNewName] = useState('');
   const [query, setQuery] = useState('');
+  const [colorMetric, setColorMetric] = useState<MapColorMetric>('chg');
+  const [sizeMetric, setSizeMetric] = useState<MapSizeMetric>('mcap');
+  const [mapViewMode, setMapViewMode] = useState<'treemap' | 'bubbles'>(() => {
+    try { return safeStorage.get('boursnegar_market_map_mode_v1') === 'bubbles' ? 'bubbles' : 'treemap'; } catch { return 'treemap'; }
+  });
+  const handleMapModeChange = (mode: 'treemap' | 'bubbles') => {
+    setMapViewMode(mode);
+    try { safeStorage.set('boursnegar_market_map_mode_v1', mode); } catch { /* ignore */ }
+  };
+  const [sectorChartMetric, setSectorChartMetric] = useState<'netMoney' | 'changePct' | 'eqChangePct' | 'power' | 'turnoverPct'>('netMoney');
+  const [sectorSort, setSectorSort] = useState<{ key: keyof SectorRow; dir: number }>({ key: 'marketValue', dir: -1 });
+  const [stockSort, setStockSort] = useState<{ key: 'marketValue' | 'tradeValue' | 'changePct' | 'pe' | 'power' | 'netMoney'; dir: number }>({ key: 'marketValue', dir: -1 });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -41846,6 +46458,7 @@ const MarketHubPanel: React.FC<{
       setLoading(false);
     }
   }, []);
+
   useEffect(() => {
     void load();
     const timer = window.setInterval(() => { if (isTehranMarketOpenClient()) void load(); }, 60_000);
@@ -41861,6 +46474,7 @@ const MarketHubPanel: React.FC<{
     pe: s.financials?.length && !s.isHolding ? computeKeyRatios(s).peTtm : null,
     buyVolI: null, sellVolI: null, buyCountI: null, sellCountI: null,
   })), [stocks]);
+
   const all = remote ?? local;
   const members = listName ? lists[listName] : undefined;
   const rows = useMemo(() => {
@@ -41868,10 +46482,50 @@ const MarketHubPanel: React.FC<{
     return all.filter((r) => (!members || members.includes(canonicalSymbolKey(r.symbol)))
       && (!q || normalizeFaText(`${r.symbol}${r.name}${r.sector}`).replace(/\s+/g, '').includes(q)));
   }, [all, members, query]);
-  const up = rows.filter((r) => r.changePct > 0.05).length;
-  const down = rows.filter((r) => r.changePct < -0.05).length;
+
   const sectors = useMemo(() => sectorSummaries(rows), [rows]);
-  const inSector = sector ? rows.filter((r) => r.sector === sector).sort((a, b) => b.marketValue - a.marketValue) : [];
+  const sectorPeMap = useMemo(() => new Map(sectors.map((s) => [s.sector, s.pe])), [sectors]);
+
+  const pulse = useMemo(() => {
+    const total = rows.length;
+    const up = rows.filter((r) => r.changePct > 0.05).length;
+    const down = rows.filter((r) => r.changePct < -0.05).length;
+    const flat = total - up - down;
+    const mcap = rows.reduce((a, r) => a + r.marketValue, 0);
+    const val = rows.reduce((a, r) => a + r.tradeValue, 0);
+    const weightedChg = mcap > 0 ? rows.reduce((a, r) => a + r.marketValue * r.changePct, 0) / mcap : 0;
+    const eqChg = total > 0 ? rows.reduce((a, r) => a + r.changePct, 0) / total : 0;
+    const flowRows = rows.map(computeRowNetMoney).filter((v): v is number => v !== null);
+    const netMoney = flowRows.length ? flowRows.reduce((a, b) => a + b, 0) : null;
+    const buyQ = rows.filter(isBuyQueueRow).length;
+    const sellQ = rows.filter(isSellQueueRow).length;
+    return { total, up, down, flat, mcap, val, weightedChg, eqChg, netMoney, buyQ, sellQ };
+  }, [rows]);
+
+  const inSector = useMemo(() => {
+    if (!sector) return [];
+    const list = rows.filter((r) => r.sector === sector);
+    const valOf = (r: MarketRow) => {
+      switch (stockSort.key) {
+        case 'tradeValue': return r.tradeValue;
+        case 'changePct': return r.changePct;
+        case 'pe': return r.pe ?? -Infinity;
+        case 'power': return computeRowPower(r) ?? -Infinity;
+        case 'netMoney': return computeRowNetMoney(r) ?? -Infinity;
+        default: return r.marketValue;
+      }
+    };
+    return [...list].sort((a, b) => (valOf(a) > valOf(b) ? 1 : -1) * stockSort.dir);
+  }, [rows, sector, stockSort]);
+
+  const sortedSectors = useMemo(() => [...sectors].sort((a, b) => {
+    const av = a[sectorSort.key];
+    const bv = b[sectorSort.key];
+    if (sectorSort.key === 'sector') return String(av).localeCompare(String(bv), 'fa') * sectorSort.dir;
+    const an = typeof av === 'number' && Number.isFinite(av) ? av : -Infinity;
+    const bn = typeof bv === 'number' && Number.isFinite(bv) ? bv : -Infinity;
+    return (an > bn ? 1 : an < bn ? -1 : 0) * sectorSort.dir;
+  }), [sectors, sectorSort]);
 
   const saveLists = (next: Record<string, string[]>) => {
     setLists(next);
@@ -41884,128 +46538,554 @@ const MarketHubPanel: React.FC<{
     saveLists({ ...lists, [listName]: cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key] });
   };
   const inList = (symbol: string) => Boolean(members?.includes(canonicalSymbolKey(symbol)));
-  const num = (v: number | null, decimals = 0) => formatNumber(v, { decimals, locale: digitLocale });
-  const pct = (v: number) => formatPercent(v, { locale: digitLocale, signed: true });
-  const chip = (on: boolean): React.CSSProperties => ({ padding: '4px 10px', borderRadius: 8, border: '1px solid rgba(148,163,184,.35)', fontWeight: on ? 700 : 400 });
+  const num = (v: number | null | undefined, decimals = 0) => formatNumber(v ?? null, { decimals, locale: digitLocale });
+  const pct = (v: number | null | undefined, signed = true) => (v === null || v === undefined ? '—' : formatPercent(v, { locale: digitLocale, signed }));
 
-  const toBars = (value: (s: SectorRow) => number | null) => sectors
-    .flatMap((s) => { const v = value(s); return v === null ? [] : [{ sector: s.sector, v: Math.round(v * 100) / 100 }]; })
-    .sort((a, b) => Math.abs(b.v) - Math.abs(a.v)).slice(0, 12).sort((a, b) => b.v - a.v);
-  const barChart = (title: string, data: Array<{ sector: string; v: number }>) => (
-    <div style={{ flex: '1 1 340px', minWidth: 0 }}>
-      <h4 style={{ fontWeight: 700, margin: '8px 0' }}>{title}</h4>
-      {data.length === 0 ? <div style={{ opacity: 0.65 }}>داده‌ای نیست.</div> : (
-        <div dir="ltr" style={{ height: 40 + data.length * 24 }}>
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data} layout="vertical" margin={{ left: 8, right: 16 }}>
-              <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-              <XAxis type="number" tick={{ fontSize: 10 }} />
-              <YAxis type="category" dataKey="sector" width={120} tick={{ fontSize: 10 }} />
-              <Tooltip formatter={(v) => num(Number(v), 2)} />
-              <ReferenceLine x={0} stroke="#64748b" />
-              <Bar dataKey="v" name={title} onClick={(d: { sector?: string }) => setSector(d.sector ?? '')}>
-                {data.map((d) => <Cell key={d.sector} fill={d.v >= 0 ? '#10b981' : '#ef4444'} />)}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      )}
-    </div>
-  );
+  const treemapData = useMemo(() => {
+    const metricLabelOf = (val: number | null, m: MapColorMetric) => {
+      if (val === null || !Number.isFinite(val)) return '—';
+      if (m === 'chg' || m === 'pe_diff') return `${val > 0 ? '+' : ''}${val.toFixed(1)}%`;
+      if (m === 'netflow') return `${val > 0 ? '+' : ''}${val.toFixed(1)} همت/م`;
+      return `${val.toFixed(2)}×`;
+    };
+    if (sector) {
+      return inSector.slice(0, 80).map((r) => {
+        const netB = computeRowNetMoney(r);
+        const secPe = sectorPeMap.get(r.sector) ?? null;
+        const peDiff = r.pe && r.pe > 0 && secPe && secPe > 0 ? ((r.pe - secPe) / secPe) * 100 : null;
+        const rawColor = colorMetric === 'chg' ? r.changePct
+          : colorMetric === 'netflow' ? (netB !== null ? netB / 1e10 : null)
+            : colorMetric === 'power' ? computeRowPower(r)
+              : peDiff;
+        const rawSize = sizeMetric === 'value' ? Math.max(r.tradeValue, 1) : Math.max(r.marketValue, 1);
+        return {
+          name: r.symbol,
+          size: Math.max(Math.pow(rawSize, 0.72), 1),
+          tileFill: mapColorScale(rawColor, colorMetric),
+          metricText: colorMetric === 'netflow' && netB !== null
+            ? `${netB >= 0 ? '+' : ''}${(netB / 1e10).toFixed(1)} م`
+            : metricLabelOf(rawColor, colorMetric),
+          subText: isBuyQueueRow(r) ? 'صف خرید' : isSellQueueRow(r) ? 'صف فروش' : '',
+          rawMarketValue: r.marketValue,
+          rawTradeValue: r.tradeValue,
+          rawChange: r.changePct,
+          rawNetMoney: netB,
+          rawPower: computeRowPower(r),
+          rawPe: r.pe,
+          fullName: r.name,
+        };
+      });
+    }
+    return sectors.slice(0, 36).map((s) => {
+      const rawColor = colorMetric === 'chg' ? s.changePct
+        : colorMetric === 'netflow' ? (s.netMoney !== null ? s.netMoney / 1e11 : null)
+          : colorMetric === 'power' ? s.power
+            : s.pe !== null && s.pe > 0 ? ((s.pe - 8) / 8) * 100 : null;
+      const rawSize = sizeMetric === 'value' ? Math.max(s.tradeValue, 1) : Math.max(s.marketValue, 1);
+      return {
+        name: s.sector,
+        size: Math.max(Math.pow(rawSize, 0.68), 1),
+        tileFill: mapColorScale(rawColor, colorMetric),
+        metricText: colorMetric === 'netflow' && s.netMoney !== null
+          ? `${s.netMoney >= 0 ? '+' : ''}${(s.netMoney / 1e10).toFixed(0)} م`
+          : colorMetric === 'pe_diff'
+            ? (s.pe ? `P/E ${s.pe.toFixed(1)}` : '—')
+            : metricLabelOf(rawColor, colorMetric),
+        subText: `${num(s.count)} نماد`,
+        rawMarketValue: s.marketValue,
+        rawTradeValue: s.tradeValue,
+        rawChange: s.changePct,
+        rawNetMoney: s.netMoney,
+        rawPower: s.power,
+        rawPe: s.pe,
+        fullName: s.sector,
+      };
+    });
+  }, [sector, inSector, sectors, colorMetric, sizeMetric, sectorPeMap]);
 
-  // اندازهٔ کاشی با ارزش بازار (ریشهٔ دوم تا کوچک‌ها هم دیده شوند)
-  const tiles = sector
-    ? inSector.map((r) => ({ key: r.insCode || r.symbol, title: r.symbol, value: r.marketValue, change: r.changePct, click: () => onOpen(r) }))
-    : sectors.map((s) => ({ key: s.sector, title: s.sector, value: s.marketValue, change: s.changePct, click: () => setSector(s.sector) }));
+  const handleTileClick = (name: string) => {
+    if (sector) {
+      const found = inSector.find((r) => r.symbol === name);
+      if (found) onOpen(found);
+    } else {
+      setSector(name);
+    }
+  };
+
+  const quadrantData = useMemo(() => sectors
+    .filter((s) => s.netMoney !== null && Number.isFinite(s.changePct))
+    .slice(0, 28)
+    .map((s) => ({
+      sector: s.sector,
+      x: Number(s.changePct.toFixed(2)),
+      y: Number(((s.netMoney ?? 0) / 1e10).toFixed(1)),
+      z: Math.max(10, Math.round(s.tradeValue / 1e10)),
+      power: s.power,
+      count: s.count,
+    })), [sectors]);
+
+  const sectorBarMeta: Record<typeof sectorChartMetric, { title: string; unit: string; get: (s: SectorRow) => number | null }> = {
+    netMoney: { title: 'خالص ورود پول حقیقی صنایع (میلیارد تومان)', unit: ' م', get: (s) => (s.netMoney === null ? null : s.netMoney / 1e10) },
+    changePct: { title: 'بازده وزنی صنایع (درصد)', unit: '%', get: (s) => s.changePct },
+    eqChangePct: { title: 'بازده هم‌وزن صنایع (درصد)', unit: '%', get: (s) => s.eqChangePct },
+    power: { title: 'قدرت خریدار حقیقی صنایع (برابر)', unit: '×', get: (s) => (s.power === null ? null : s.power) },
+    turnoverPct: { title: 'نسبت گردش معاملات به ارزش بازار (درصد)', unit: '%', get: (s) => s.turnoverPct },
+  };
+
+  const barData = useMemo(() => {
+    const m = sectorBarMeta[sectorChartMetric];
+    return sectors
+      .flatMap((s) => { const v = m.get(s); return v === null || !Number.isFinite(v) ? [] : [{ sector: s.sector, v: Math.round(v * 100) / 100 }]; })
+      .sort((a, b) => (sectorChartMetric === 'power' ? Math.abs(b.v - 1) - Math.abs(a.v - 1) : Math.abs(b.v) - Math.abs(a.v)))
+      .slice(0, 14)
+      .sort((a, b) => b.v - a.v);
+  }, [sectors, sectorChartMetric]);
+
+  const toggleSectorSort = (key: keyof SectorRow) =>
+    setSectorSort((s) => ({ key, dir: s.key === key ? -s.dir : (key === 'sector' ? 1 : -1) }));
+
+  const toggleStockSort = (key: typeof stockSort.key) =>
+    setStockSort((s) => ({ key, dir: s.key === key ? -s.dir : -1 }));
 
   return (
-    <section dir="rtl" style={{ border: '1px solid rgba(148,163,184,.3)', borderRadius: 16, padding: 16, marginBottom: 16, fontSize: 13 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-        <select value={listName} onChange={(e) => { setListName(e.target.value); setSector(''); }} style={{ background: 'transparent', ...chip(false) }} aria-label="دیده‌بان">
-          <option value="">{remote ? 'کل بازار سهام' : 'نمادهای بارگذاری‌شده'}</option>
-          {Object.keys(lists).map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="نام دیده‌بان جدید" style={{ background: 'transparent', ...chip(false) }} />
-        <button type="button" style={chip(false)} onClick={() => {
-          const n = newName.trim();
-          if (!n) return;
-          saveLists({ ...lists, [n]: lists[n] ?? [] });
-          setListName(n); setNewName(''); setSector('');
-        }}>ساختن</button>
-        {listName && <button type="button" style={chip(false)} onClick={() => toggle(activeSymbol)}>{inList(activeSymbol) ? `حذف ${activeSymbol}` : `افزودن ${activeSymbol}`}</button>}
-        {listName && <button type="button" style={chip(false)} onClick={() => { const next = { ...lists }; delete next[listName]; saveLists(next); setListName(''); }}>حذف دیده‌بان</button>}
-        <button type="button" style={chip(false)} onClick={() => void load()} disabled={loading}>{loading ? '…' : 'تازه‌سازی'}</button>
-      </div>
-      <div style={{ opacity: 0.65, margin: '8px 0' }}>
-        {remote ? `منبع: TSETMC · دریافت: ${formatFaDateTime(fetchedAt)}` : 'منبع: فقط نمادهای بارگذاری‌شده'}
-        {note && ` · ${note}`}
-      </div>
-      <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setSector(''); }} aria-label="جست‌وجوی نماد یا صنعت" placeholder="جست‌وجوی نماد، شرکت یا صنعت"
-        className="w-full rounded-lg border border-slate-500/30 bg-transparent px-3 py-2 mb-2 text-xs" />
-      {rows.length > 0 && (
-        <div className="mb-2">
-          <div className="flex justify-between text-xs mb-1">
-            <span className="text-emerald-600 dark:text-emerald-400">مثبت {num(up)}</span>
-            <span className="opacity-60">بدون تغییر {num(rows.length - up - down)}</span>
-            <span className="text-red-600 dark:text-red-400">منفی {num(down)}</span>
+    <section dir="rtl" className="space-y-3">
+      {/* Market Pulse KPI Strip */}
+      <div className="ot-kpi-strip">
+        <div className="ot-kpi-cell" data-tip="پهنای بازار: نسبت تعداد نمادهای مثبت به منفی نشان می‌دهد رشد بازار فراگیر است یا فقط چند سهم بزرگ حرکت کرده‌اند">
+          <span className="ot-kpi-label">پهنای بازار ({num(pulse.total)} نماد)</span>
+          <div className="flex items-center gap-2 text-xs font-numeric font-bold mt-0.5">
+            <span style={{ color: 'var(--term-positive)' }}>{num(pulse.up)} ▲</span>
+            <span style={{ color: 'var(--term-muted)' }}>{num(pulse.flat)}</span>
+            <span style={{ color: 'var(--term-negative)' }}>{num(pulse.down)} ▼</span>
           </div>
-          <div className="flex h-2 overflow-hidden rounded-full bg-slate-500/25" aria-hidden="true">
-            <div className="bg-emerald-500" style={{ width: `${(up / rows.length) * 100}%` }} />
-            <div className="flex-1" />
-            <div className="bg-red-500" style={{ width: `${(down / rows.length) * 100}%` }} />
+          {pulse.total > 0 && (
+            <div className="flex h-1.5 mt-1.5 rounded-sm overflow-hidden" style={{ background: 'var(--term-border)' }}>
+              <div style={{ width: `${(pulse.up / pulse.total) * 100}%`, background: 'var(--term-positive)' }} />
+              <div style={{ flex: 1 }} />
+              <div style={{ width: `${(pulse.down / pulse.total) * 100}%`, background: 'var(--term-negative)' }} />
+            </div>
+          )}
+        </div>
+        <div className="ot-kpi-cell" data-tip="مقایسه میانگین وزنی (متأثر از شرکت‌های بزرگ) با میانگین هم‌وزن (حال‌وهوای کل بازار)">
+          <span className="ot-kpi-label">بازده وزنی / هم‌وزن</span>
+          <div className="flex items-center gap-2 text-xs font-numeric font-bold mt-0.5">
+            <span style={{ color: pulse.weightedChg >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>{pct(pulse.weightedChg)}</span>
+            <span style={{ color: 'var(--term-muted)' }}>/</span>
+            <span style={{ color: pulse.eqChg >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>{pct(pulse.eqChg)}</span>
+          </div>
+        </div>
+        <div className="ot-kpi-cell" data-tip="ارزش کل معاملات روز به میلیارد تومان و ارزش بازار کل نمادها به همت (هر همت = ۱۰۰۰ میلیارد تومان)">
+          <span className="ot-kpi-label">ارزش معاملات / بازار</span>
+          <div className="text-xs font-numeric font-bold mt-0.5" style={{ color: 'var(--term-text)' }}>
+            {num(pulse.val / 1e10, 0)} <span className="text-[10px] font-normal opacity-65">م.ت</span>
+            <span className="mx-1.5 opacity-40">·</span>
+            {num(pulse.mcap / 1e13, 1)} <span className="text-[10px] font-normal opacity-65">همت</span>
+          </div>
+        </div>
+        <div className="ot-kpi-cell" data-tip="خالص ورود یا خروج پول کدهای حقیقی (خرید حقیقی منهای فروش حقیقی) به میلیارد تومان">
+          <span className="ot-kpi-label">خالص پول حقیقی</span>
+          <div className="text-xs font-numeric font-bold mt-0.5" style={{ color: pulse.netMoney === null ? 'var(--term-muted)' : pulse.netMoney >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+            {pulse.netMoney === null ? '—' : `${pulse.netMoney >= 0 ? '+' : ''}${num(pulse.netMoney / 1e10, 0)} م.ت`}
+          </div>
+        </div>
+        <div className="ot-kpi-cell" data-tip="تعداد نمادهای قفل‌شده در سقف مجاز (صف خرید) در برابر کف مجاز (صف فروش)">
+          <span className="ot-kpi-label">صف خرید / صف فروش</span>
+          <div className="flex items-center gap-2 text-xs font-numeric font-bold mt-0.5">
+            <span style={{ color: 'var(--term-positive)' }}>{num(pulse.buyQ)}</span>
+            <span style={{ color: 'var(--term-muted)' }}>/</span>
+            <span style={{ color: 'var(--term-negative)' }}>{num(pulse.sellQ)}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Toolbar: Watchlists, Search, Refresh */}
+      <div className="ot-panel space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <select value={listName} onChange={(e) => { setListName(e.target.value); setSector(''); }} className="ot-input" aria-label="دیده‌بان" data-tip="فیلتر نمایش بر اساس کل بازار یا دیده‌بان شخصی ذخیره‌شده">
+            <option value="">{remote ? 'کل بازار سهام' : 'نمادهای بارگذاری‌شده'}</option>
+            {Object.keys(lists).map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="نام دیده‌بان جدید…" className="ot-input w-40" />
+          <button type="button" className="ot-btn" onClick={() => {
+            const n = newName.trim();
+            if (!n) return;
+            saveLists({ ...lists, [n]: lists[n] ?? [] });
+            setListName(n); setNewName(''); setSector('');
+          }}>ساختن</button>
+          {listName && activeSymbol && (
+            <button type="button" className="ot-btn" onClick={() => toggle(activeSymbol)}>
+              {inList(activeSymbol) ? `حذف ${activeSymbol}` : `افزودن ${activeSymbol}`}
+            </button>
+          )}
+          {listName && (
+            <button type="button" className="ot-btn" onClick={() => { const next = { ...lists }; delete next[listName]; saveLists(next); setListName(''); }}>
+              حذف دیده‌بان
+            </button>
+          )}
+          <div className="flex-1 min-w-[180px]">
+            <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setSector(''); }} aria-label="جست‌وجوی نماد یا صنعت" placeholder="جست‌وجوی نماد، شرکت یا صنعت…" className="ot-input w-full" />
+          </div>
+          <button type="button" className="ot-btn" onClick={() => void load()} disabled={loading} data-tip="دریافت لحظه‌ای جدیدترین تابلوی معاملات از TSETMC">
+            {loading ? 'در حال دریافت…' : 'تازه‌سازی'}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--term-muted)' }}>
+          <span>
+            {remote ? `منبع: TSETMC · آخرین دریافت: ${formatFaDateTime(fetchedAt)}` : 'منبع: نمادهای بارگذاری‌شده محلی (در انتظار یا بدون دسترسی به TSETMC)'}
+            {note ? ` · ${note}` : ''}
+          </span>
+          {sector && (
+            <div className="flex items-center gap-2">
+              <button type="button" className="ot-btn" onClick={() => setSector('')} data-tip="بازگشت به نمای همه صنایع">
+                ← همه صنایع
+              </button>
+              <span className="font-bold" style={{ color: 'var(--term-accent)' }}>{sector} ({num(inSector.length)} نماد)</span>
+            </div>
+          )}
+        </div>
+
+        {tab === 'map' && (
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t" style={{ borderColor: 'var(--term-border)' }}>
+            <div className="fw-chips items-center">
+              <span className="text-[12px] ml-1" style={{ color: 'var(--term-muted)' }}>نمایش:</span>
+              <button type="button" aria-pressed={mapViewMode === 'treemap'} onClick={() => handleMapModeChange('treemap')}>
+                نقشه درختی
+              </button>
+              <button type="button" aria-pressed={mapViewMode === 'bubbles'} onClick={() => handleMapModeChange('bubbles')}>
+                حبابی تعاملی
+              </button>
+            </div>
+            <div className="fw-chips items-center">
+              <span className="text-[12px] ml-1" style={{ color: 'var(--term-muted)' }}>رنگ بر اساس:</span>
+              {([
+                ['chg', 'تغییر قیمت', 'رنگ هر خانه درصد تغییر پایانی را نشان می‌دهد (سبز=مثبت، قرمز=منفی)'],
+                ['netflow', 'پول حقیقی', 'رنگ هر خانه خالص ورود یا خروج پول حقیقی را نشان می‌دهد'],
+                ['power', 'قدرت خریدار', 'سبز برای قدرت خریدار بالای ۱ و قرمز برای پایین‌تر از ۱'],
+                ['pe_diff', 'ارزانی P/E', 'سبز برای P/E پایین‌تر از میانه صنعت (ارزان‌تر) و قرمز برای گران‌تر'],
+              ] as const).map(([id, label, tip]) => (
+                <button key={id} type="button" aria-pressed={colorMetric === id} data-tip={tip} onClick={() => setColorMetric(id)}>{label}</button>
+              ))}
+            </div>
+            <div className="fw-chips items-center">
+              <span className="text-[12px] ml-1" style={{ color: 'var(--term-muted)' }}>اندازه:</span>
+              {([
+                ['mcap', 'ارزش بازار', 'بزرگ‌تر یعنی شرکت یا صنعت بزرگ‌تر'],
+                ['value', 'ارزش معاملات', 'بزرگ‌تر یعنی نقدشوندگی و حجم پول معامله‌شده امروز بیشتر'],
+              ] as const).map(([id, label, tip]) => (
+                <button key={id} type="button" aria-pressed={sizeMetric === id} data-tip={tip} onClick={() => setSizeMetric(id)}>{label}</button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {rows.length === 0 && (
+        <div className="ot-panel text-xs" style={{ color: 'var(--term-muted)' }}>
+          نمادی پیدا نشد. عبارت جست‌وجو را پاک کنید یا دیده‌بان دیگری انتخاب کنید.
+        </div>
+      )}
+
+      {tab === 'map' && rows.length > 0 && (
+        <div className="ot-panel space-y-2.5 ot-view-enter" key={`${mapViewMode}-${sector || 'all'}`}>
+          {mapViewMode === 'bubbles' ? (
+            <MarketBubbleCanvas
+              data={treemapData}
+              isSectorView={!sector}
+              onSelect={handleTileClick}
+              num={num}
+              pct={pct}
+            />
+          ) : (
+            <div dir="ltr" className="w-full" style={{ height: 'clamp(360px, 60vh, 560px)' }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <Treemap
+                  data={treemapData}
+                  dataKey="size"
+                  aspectRatio={16 / 9}
+                  isAnimationActive={false}
+                  content={<TreemapTile onTileClick={handleTileClick} />}
+                >
+                  <Tooltip
+                    content={({ payload }) => {
+                      const p = payload?.[0]?.payload as {
+                        name?: string; fullName?: string; rawChange?: number; rawMarketValue?: number;
+                        rawTradeValue?: number; rawNetMoney?: number | null; rawPower?: number | null; rawPe?: number | null;
+                      } | undefined;
+                      if (!p?.name) return null;
+                      return (
+                        <div dir="rtl" className="ot-tip-static text-xs space-y-1 max-w-[240px]">
+                          <div className="font-bold leading-snug" style={{ color: 'var(--term-accent)' }}>{p.name}{p.fullName && p.fullName !== p.name ? ` · ${p.fullName}` : ''}</div>
+                          <div>تغییر: <strong className="font-numeric" style={{ color: (p.rawChange ?? 0) >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>{pct(p.rawChange)}</strong></div>
+                          <div>ارزش بازار: <strong className="font-numeric">{num((p.rawMarketValue ?? 0) / 1e13, 2)} همت</strong></div>
+                          <div>ارزش معاملات: <strong className="font-numeric">{num((p.rawTradeValue ?? 0) / 1e10, 1)} م.ت</strong></div>
+                          {p.rawNetMoney !== null && p.rawNetMoney !== undefined && (
+                            <div>پول حقیقی: <strong className="font-numeric" style={{ color: p.rawNetMoney >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>{p.rawNetMoney >= 0 ? '+' : ''}{num(p.rawNetMoney / 1e10, 1)} م.ت</strong></div>
+                          )}
+                          {p.rawPower !== null && p.rawPower !== undefined && (
+                            <div>قدرت خریدار: <strong className="font-numeric">{num(p.rawPower, 2)}×</strong></div>
+                          )}
+                          {p.rawPe !== null && p.rawPe !== undefined && (
+                            <div>P/E: <strong className="font-numeric">{num(p.rawPe, 1)}</strong></div>
+                          )}
+                          <div className="text-[11px] opacity-75 pt-0.5">{sector ? 'کلیک برای بازکردن تحلیل نماد' : 'کلیک برای ورود به سهم‌های این صنعت'}</div>
+                        </div>
+                      );
+                    }}
+                  />
+                </Treemap>
+              </ResponsiveContainer>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--term-muted)' }}>
+            <span>
+              {sector
+                ? 'برای تحلیل کامل هر نماد، روی آن کلیک کنید.'
+                : mapViewMode === 'bubbles'
+                  ? 'حباب‌ها را بکشید یا برای ورود به سهم‌های هر صنعت روی حباب کلیک کنید.'
+                  : 'برای دیدن نقشه تک‌تک سهم‌های یک صنعت، روی کادر آن کلیک کنید.'}
+            </span>
+            <div className="flex items-center gap-1.5" dir="ltr">
+              <span>{colorMetric === 'pe_diff' ? 'گران‌تر' : 'منفی'}</span>
+              <span className="inline-block w-4 h-2.5 rounded-xs" style={{ background: 'rgba(239,68,68,0.85)' }} />
+              <span className="inline-block w-4 h-2.5 rounded-xs" style={{ background: 'rgba(239,68,68,0.45)' }} />
+              <span className="inline-block w-4 h-2.5 rounded-xs" style={{ background: 'rgba(100,116,139,0.32)' }} />
+              <span className="inline-block w-4 h-2.5 rounded-xs" style={{ background: 'rgba(16,185,129,0.45)' }} />
+              <span className="inline-block w-4 h-2.5 rounded-xs" style={{ background: 'rgba(16,185,129,0.85)' }} />
+              <span>{colorMetric === 'pe_diff' ? 'ارزان‌تر' : 'مثبت'}</span>
+            </div>
           </div>
         </div>
       )}
-      {sector && <button type="button" style={chip(false)} onClick={() => setSector('')}>بازگشت از «{sector}»</button>}
-      {rows.length === 0 && <div style={{ padding: 12 }}>نمادی پیدا نشد. جست‌وجو را پاک کنید یا دیده‌بان دیگری انتخاب کنید.</div>}
-      {tab === 'map' ? (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, marginTop: 8, maxHeight: 420, overflow: 'auto' }}>
-          {tiles.map((t) => {
-            const size = Math.sqrt(Math.max(t.value, 0) / Math.max(...tiles.map((x) => x.value), 1));
-            return (
-              <button key={t.key} type="button" onClick={t.click} title={`${t.title} ${pct(t.change)}`}
-                style={{ flex: `${Math.max(size, 0.05)} 1 ${Math.round(64 + size * 150)}px`, height: Math.round(48 + size * 60), background: mapColor(t.change), borderRadius: 6, overflow: 'hidden', padding: 4 }}>
-                <div style={{ fontWeight: 700 }}>{t.title}</div>
-                <div dir="ltr">{pct(t.change)}</div>
-              </button>
-            );
-          })}
-        </div>
-      ) : !sector ? (
-        <>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
-          {barChart('ورود پول حقیقی (میلیارد تومان)', toBars((s) => (s.netMoney === null ? null : s.netMoney / 1e10)))}
-          {barChart('تغییر وزنی صنعت (درصد)', toBars((s) => s.changePct))}
-        </div>
-        <div style={{ overflow: 'auto', maxHeight: 420, marginTop: 8 }}>
-          <table style={{ width: '100%', textAlign: 'right', whiteSpace: 'nowrap' }}>
-            <thead><tr><th>صنعت</th><th>نماد</th><th>تغییر</th><th>ارزش بازار (همت)</th><th>معاملات (میلیارد تومان)</th><th>P/E میانه</th><th>ورود پول حقیقی (میلیارد تومان)</th><th>قدرت خریدار</th></tr></thead>
-            <tbody>
-              {sectors.map((s) => (
-                <tr key={s.sector}>
-                  <td><button type="button" onClick={() => setSector(s.sector)}>{s.sector}</button></td>
-                  <td>{num(s.count)}</td><td dir="ltr">{pct(s.changePct)}</td><td>{num(s.marketValue / 1e13, 1)}</td>
-                  <td>{num(s.tradeValue / 1e10)}</td><td>{num(s.pe, 1)}</td>
-                  <td dir="ltr">{num(s.netMoney === null ? null : s.netMoney / 1e10)}</td><td>{num(s.power, 2)}</td>
+
+      {tab === 'sectors' && !sector && rows.length > 0 && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+            {/* Quadrant Rotation Map */}
+            <div className="ot-panel">
+              <div className="mb-2">
+                <h4 className="text-xs font-bold" style={{ color: 'var(--term-accent)' }}>نقشه چرخش صنایع (بازده در برابر ورود پول حقیقی)</h4>
+                <p className="text-[11px]" style={{ color: 'var(--term-muted)' }}>
+                  ربع بالا-راست: رهبران بازار (رشد + ورود پول) · بالا-چپ: انباشت آرام · پایین-راست: تخلیه در رشد · پایین-چپ: فشار فروش
+                </p>
+              </div>
+              {quadrantData.length === 0 ? (
+                <div className="text-xs py-12 text-center" style={{ color: 'var(--term-muted)' }}>برای نمودار چرخش، داده‌های حقیقی/حقوقی زنده TSETMC لازم است.</div>
+              ) : (
+                <div dir="ltr" style={{ height: 320 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <ScatterChart margin={{ top: 14, right: 16, bottom: 12, left: 6 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
+                      <XAxis type="number" dataKey="x" name="بازده وزنی" unit="%" tick={{ fill: c.axis, fontSize: 10 }} />
+                      <YAxis type="number" dataKey="y" name="پول حقیقی" tick={{ fill: c.axis, fontSize: 10 }} />
+                      <ZAxis type="number" dataKey="z" range={[40, 380]} />
+                      <ReferenceLine x={0} stroke={c.slate} strokeDasharray="4 4" />
+                      <ReferenceLine y={0} stroke={c.slate} strokeDasharray="4 4" />
+                      <Tooltip
+                        cursor={{ strokeDasharray: '3 3' }}
+                        content={({ payload }) => {
+                          const d = payload?.[0]?.payload as { sector: string; x: number; y: number; z: number; power: number | null; count: number } | undefined;
+                          if (!d) return null;
+                          return (
+                            <div dir="rtl" className="ot-tip-static text-xs space-y-0.5">
+                              <div className="font-bold" style={{ color: 'var(--term-accent)' }}>{d.sector} ({num(d.count)} نماد)</div>
+                              <div>بازده وزنی: <strong className="font-numeric">{pct(d.x)}</strong></div>
+                              <div>خالص پول حقیقی: <strong className="font-numeric">{d.y >= 0 ? '+' : ''}{num(d.y, 1)} م.ت</strong></div>
+                              <div>ارزش معاملات: <strong className="font-numeric">{num(d.z, 0)} م.ت</strong></div>
+                              {d.power !== null && <div>قدرت خریدار: <strong className="font-numeric">{num(d.power, 2)}×</strong></div>}
+                            </div>
+                          );
+                        }}
+                      />
+                      <Scatter
+                        data={quadrantData}
+                        onClick={(d) => {
+                          const raw = d as unknown as { sector?: string; payload?: { sector?: string } };
+                          const sec = raw?.sector ?? raw?.payload?.sector;
+                          if (sec) setSector(sec);
+                        }}
+                      >
+                        {quadrantData.map((d) => (
+                          <Cell key={d.sector} fill={d.y >= 0 && d.x >= 0 ? '#10b981' : d.y >= 0 ? '#38bdf8' : d.x >= 0 ? '#f59e0b' : '#ef4444'} fillOpacity={0.82} style={{ cursor: 'pointer' }} />
+                        ))}
+                      </Scatter>
+                    </ScatterChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+
+            {/* Flexible Horizontal Bar Chart */}
+            <div className="ot-panel">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <h4 className="text-xs font-bold" style={{ color: 'var(--term-accent)' }}>{sectorBarMeta[sectorChartMetric].title}</h4>
+                <div className="fw-chips">
+                  {([
+                    ['netMoney', 'پول حقیقی'],
+                    ['changePct', 'وزنی'],
+                    ['eqChangePct', 'هم‌وزن'],
+                    ['power', 'قدرت خریدار'],
+                    ['turnoverPct', 'گردش'],
+                  ] as const).map(([id, label]) => (
+                    <button key={id} type="button" aria-pressed={sectorChartMetric === id} onClick={() => setSectorChartMetric(id)}>{label}</button>
+                  ))}
+                </div>
+              </div>
+              {barData.length === 0 ? (
+                <div className="text-xs py-12 text-center" style={{ color: 'var(--term-muted)' }}>داده‌ای برای این شاخص موجود نیست.</div>
+              ) : (
+                <div dir="ltr" style={{ height: 320 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={barData} layout="vertical" margin={{ left: 6, right: 16, top: 4, bottom: 4 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
+                      <XAxis type="number" tick={{ fill: c.axis, fontSize: 10 }} />
+                      <YAxis
+                        type="category"
+                        dataKey="sector"
+                        width={136}
+                        tick={{ fill: c.axis, fontSize: 11 }}
+                        tickFormatter={(v: unknown) => {
+                          const s = String(v ?? '');
+                          return s.length > 18 ? `${s.slice(0, 17)}…` : s;
+                        }}
+                      />
+                      <Tooltip
+                        contentStyle={{ background: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }}
+                        formatter={(v: unknown) => [`${num(Number(v), 2)}${sectorBarMeta[sectorChartMetric].unit}`, sectorBarMeta[sectorChartMetric].title]}
+                      />
+                      <ReferenceLine x={sectorChartMetric === 'power' ? 1 : 0} stroke={c.slate} />
+                      <Bar
+                        dataKey="v"
+                        radius={[0, 2, 2, 0]}
+                        onClick={(d) => {
+                          const raw = d as unknown as { sector?: string; payload?: { sector?: string } };
+                          const sec = raw?.sector ?? raw?.payload?.sector;
+                          if (sec) setSector(sec);
+                        }}
+                      >
+                        {barData.map((d) => {
+                          const good = sectorChartMetric === 'power' ? d.v >= 1 : d.v >= 0;
+                          return <Cell key={d.sector} fill={good ? '#10b981' : '#ef4444'} style={{ cursor: 'pointer' }} />;
+                        })}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Sortable Sector Table */}
+          <div className="fw-table ot-market-table overflow-x-auto rounded" style={{ borderColor: 'var(--term-border)' }}>
+            <table className="w-full text-xs">
+              <thead>
+                <tr>
+                  <th className="ot-sticky-col min-w-[155px] max-w-[220px]"><button type="button" onClick={() => toggleSectorSort('sector')}>صنعت {sectorSort.key === 'sector' ? (sectorSort.dir > 0 ? '▲' : '▼') : ''}</button></th>
+                  <th className="whitespace-nowrap"><button type="button" onClick={() => toggleSectorSort('count')}>نماد</button></th>
+                  <th className="whitespace-nowrap">پهنا</th>
+                  <th className="whitespace-nowrap"><button type="button" onClick={() => toggleSectorSort('changePct')}>تغییر وزنی</button></th>
+                  <th className="whitespace-nowrap"><button type="button" onClick={() => toggleSectorSort('eqChangePct')}>تغییر هم‌وزن</button></th>
+                  <th className="whitespace-nowrap"><button type="button" onClick={() => toggleSectorSort('marketValue')}>ارزش بازار (همت)</button></th>
+                  <th className="whitespace-nowrap"><button type="button" onClick={() => toggleSectorSort('tradeValue')}>معاملات (م.ت)</button></th>
+                  <th className="whitespace-nowrap"><button type="button" onClick={() => toggleSectorSort('turnoverPct')}>گردش ٪</button></th>
+                  <th className="whitespace-nowrap"><button type="button" onClick={() => toggleSectorSort('pe')}>P/E میانه</button></th>
+                  <th className="whitespace-nowrap"><button type="button" onClick={() => toggleSectorSort('netMoney')}>پول حقیقی (م.ت)</button></th>
+                  <th className="whitespace-nowrap"><button type="button" onClick={() => toggleSectorSort('power')}>قدرت خریدار</button></th>
+                  <th className="whitespace-nowrap">صف خ/ف</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {sortedSectors.map((s) => {
+                  const upPct = s.count > 0 ? (s.upCount / s.count) * 100 : 0;
+                  const dnPct = s.count > 0 ? (s.downCount / s.count) * 100 : 0;
+                  return (
+                    <tr key={s.sector}>
+                      <td className="ot-sticky-col min-w-[155px] max-w-[220px]">
+                        <button type="button" className="text-right leading-snug whitespace-normal break-words font-medium" onClick={() => setSector(s.sector)}>
+                          {s.sector}
+                        </button>
+                      </td>
+                      <td className="font-numeric whitespace-nowrap">{num(s.count)}</td>
+                      <td>
+                        <div className="flex w-16 h-1.5 rounded-xs overflow-hidden" style={{ background: 'var(--term-border)' }} data-tip={`مثبت: ${s.upCount} · منفی: ${s.downCount}`}>
+                          <div style={{ width: `${upPct}%`, background: 'var(--term-positive)' }} />
+                          <div style={{ flex: 1 }} />
+                          <div style={{ width: `${dnPct}%`, background: 'var(--term-negative)' }} />
+                        </div>
+                      </td>
+                      <td className="font-numeric" style={{ color: s.changePct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>{pct(s.changePct)}</td>
+                      <td className="font-numeric" style={{ color: s.eqChangePct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>{pct(s.eqChangePct)}</td>
+                      <td className="font-numeric">{num(s.marketValue / 1e13, 1)}</td>
+                      <td className="font-numeric">{num(s.tradeValue / 1e10, 0)}</td>
+                      <td className="font-numeric">{num(s.turnoverPct, 2)}٪</td>
+                      <td className="font-numeric">{num(s.pe, 1)}</td>
+                      <td className="font-numeric" style={{ color: s.netMoney === null ? 'var(--term-muted)' : s.netMoney >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                        {s.netMoney === null ? '—' : `${s.netMoney >= 0 ? '+' : ''}${num(s.netMoney / 1e10, 0)}`}
+                      </td>
+                      <td className="font-numeric" style={{ color: s.power === null ? 'var(--term-muted)' : s.power >= 1 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                        {s.power === null ? '—' : `${num(s.power, 2)}×`}
+                      </td>
+                      <td className="font-numeric">
+                        <span style={{ color: 'var(--term-positive)' }}>{num(s.buyQueueCount)}</span>
+                        <span className="opacity-40 mx-1">/</span>
+                        <span style={{ color: 'var(--term-negative)' }}>{num(s.sellQueueCount)}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
-        </>
-      ) : null}
+      )}
+
+      {/* Drilled-down Stock Table */}
       {sector && (
-        <div style={{ overflow: 'auto', maxHeight: 300, marginTop: 8 }}>
-          <table style={{ width: '100%', textAlign: 'right' }}>
-            <thead><tr><th>نماد</th><th>قیمت پایانی (ریال)</th><th>تغییر</th><th>P/E</th><th>دیده‌بان</th></tr></thead>
+        <div className="fw-table overflow-x-auto rounded" style={{ borderColor: 'var(--term-border)' }}>
+          <table className="w-full text-xs whitespace-nowrap">
+            <thead>
+              <tr>
+                <th className="ot-sticky-col">نماد</th>
+                <th>نام شرکت</th>
+                <th>قیمت پایانی (ریال)</th>
+                <th><button type="button" onClick={() => toggleStockSort('changePct')}>تغییر ٪</button></th>
+                <th><button type="button" onClick={() => toggleStockSort('marketValue')}>ارزش بازار (همت)</button></th>
+                <th><button type="button" onClick={() => toggleStockSort('tradeValue')}>معاملات (م.ت)</button></th>
+                <th><button type="button" onClick={() => toggleStockSort('pe')}>P/E</button></th>
+                <th><button type="button" onClick={() => toggleStockSort('netMoney')}>پول حقیقی (م.ت)</button></th>
+                <th><button type="button" onClick={() => toggleStockSort('power')}>قدرت خریدار</button></th>
+                <th>وضعیت</th>
+                <th>دیده‌بان</th>
+              </tr>
+            </thead>
             <tbody>
-              {inSector.map((r) => (
-                <tr key={r.insCode || r.symbol}>
-                  <td><button type="button" onClick={() => onOpen(r)}>{r.symbol}</button></td>
-                  <td>{num(r.price)}</td><td dir="ltr">{pct(r.changePct)}</td><td>{num(r.pe, 1)}</td>
-                  <td>{listName ? <button type="button" onClick={() => toggle(r.symbol)}>{inList(r.symbol) ? '★' : '☆'}</button> : '—'}</td>
-                </tr>
-              ))}
+              {inSector.map((r) => {
+                const nm = computeRowNetMoney(r);
+                const pw = computeRowPower(r);
+                return (
+                  <tr key={r.insCode || r.symbol}>
+                    <td className="ot-sticky-col"><button type="button" onClick={() => onOpen(r)}>{r.symbol}</button></td>
+                    <td className="max-w-[180px] truncate opacity-80">{r.name}</td>
+                    <td className="font-numeric">{num(r.price)}</td>
+                    <td className="font-numeric" style={{ color: r.changePct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>{pct(r.changePct)}</td>
+                    <td className="font-numeric">{num(r.marketValue / 1e13, 2)}</td>
+                    <td className="font-numeric">{num(r.tradeValue / 1e10, 1)}</td>
+                    <td className="font-numeric">{num(r.pe, 1)}</td>
+                    <td className="font-numeric" style={{ color: nm === null ? 'var(--term-muted)' : nm >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                      {nm === null ? '—' : `${nm >= 0 ? '+' : ''}${num(nm / 1e10, 1)}`}
+                    </td>
+                    <td className="font-numeric" style={{ color: pw === null ? 'var(--term-muted)' : pw >= 1 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                      {pw === null ? '—' : `${num(pw, 2)}×`}
+                    </td>
+                    <td className="text-[11px]">
+                      {isBuyQueueRow(r) ? <span style={{ color: 'var(--term-positive)' }}>صف خرید</span>
+                        : isSellQueueRow(r) ? <span style={{ color: 'var(--term-negative)' }}>صف فروش</span> : 'عادی'}
+                    </td>
+                    <td>{listName ? <button type="button" onClick={() => toggle(r.symbol)}>{inList(r.symbol) ? '★' : '☆'}</button> : '—'}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -42014,14 +47094,13 @@ const MarketHubPanel: React.FC<{
   );
 };
 
-// ============ ایده‌گرفته از V4Invest (پیاده‌سازی مستقل): دو سؤال ساده، غربال و کارنامه ============
+// ============ دو سؤال ساده، غربال و کارنامه ============
 type V4Answer = { score: number | null; label: 'بله' | 'تا حدی' | 'خیر' | 'نامشخص' };
 interface V4Row { symbol: string; price: number; day: string; live: boolean; cheap: V4Answer; growth: V4Answer; missing: string[] }
 type V4Snapshot = { day: string; rows: Record<string, { price: number; cheap: number | null; growth: number | null }> };
 const V4_TRACK_KEY = 'boursnegar_v4_track_v1';
 const V4_MIN_DAYS = 5;
 
-// رتبهٔ درصدی ۰ تا ۱۰۰ (بالاتر = مقدار بزرگ‌تر)؛ با کمتر از ۳ همتا نامعلوم است
 function v4Percentile(v: number | null, peers: number[]): number | null {
   if (v === null || peers.length < 3) return null;
   const below = peers.filter((p) => p < v).length;
@@ -42039,7 +47118,6 @@ function v4Rows(stocks: StockProfile[]): V4Row[] {
     const last = h.length ? h[h.length - 1] : null;
     return {
       s,
-      // هلدینگ‌ها با P/E و P/S ارزش‌گذاری نمی‌شوند
       pe: !s.isHolding && r?.peTtm ? r.peTtm : null,
       ps: !s.isHolding && r?.ps ? r.ps : null,
       pb: r?.pb ?? null,
@@ -42076,6 +47154,7 @@ function v4Rows(stocks: StockProfile[]): V4Row[] {
 }
 
 const V4InsightPanel: React.FC<{ view: 'symbol' | 'filter' | 'screener' | 'track'; stocks: StockProfile[]; activeSymbol: string; digitLocale: DigitLocale; onSelect: (symbol: string) => void }> = ({ view, stocks, activeSymbol, digitLocale, onSelect }) => {
+  const c = useThemeColors();
   const rows = useMemo(() => v4Rows(stocks), [stocks]);
   const [sortBy, setSortBy] = useState<'cheap' | 'growth'>('cheap');
   const [track, setTrack] = useState<V4Snapshot[]>(() => loadJson<V4Snapshot[]>(V4_TRACK_KEY, []));
@@ -42091,7 +47170,6 @@ const V4InsightPanel: React.FC<{ view: 'symbol' | 'filter' | 'screener' | 'track
     setTrack(next);
     safeStorage.set(V4_TRACK_KEY, JSON.stringify(next));
   };
-  // بازده هر روزِ ثبت‌شده نسبت به اولین ثبت، برای نمادهایی که روز اول «بله» گرفتند
   const curve = track.map((snap) => {
     const avg = (key: 'cheap' | 'growth' | null) => {
       const returns = Object.entries(track[0].rows).flatMap(([symbol, old]) => {
@@ -42103,152 +47181,211 @@ const V4InsightPanel: React.FC<{ view: 'symbol' | 'filter' | 'screener' | 'track
     return { day: snap.day, cheap: avg('cheap'), growth: avg('growth'), all: avg(null) };
   });
   const points = rows.flatMap((r) => (r.cheap.score === null || r.growth.score === null ? [] : [{ symbol: r.symbol, x: Math.round(r.cheap.score), y: Math.round(r.growth.score) }]));
-  const meter = (title: string, a: V4Answer) => (
-    <div style={{ margin: '10px 0' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{title}</span><b>{cell(a)}</b></div>
-      <div style={{ height: 8, borderRadius: 4, background: 'rgba(148,163,184,.25)' }}>
-        <div style={{ height: 8, borderRadius: 4, width: `${a.score ?? 0}%`, background: (a.score ?? 0) >= 60 ? '#10b981' : (a.score ?? 0) >= 40 ? '#f59e0b' : '#ef4444' }} />
+  const cell = (a: V4Answer) => `${a.label}${a.score === null ? '' : ` · ${formatNumber(a.score, { locale: digitLocale })}`}`;
+  const meter = (title: string, a: V4Answer, tip: string) => (
+    <div className="space-y-1.5" data-tip={tip}>
+      <div className="flex justify-between text-xs"><span>{title}</span><strong className="font-numeric">{cell(a)}</strong></div>
+      <div className="h-2 rounded-sm overflow-hidden" style={{ background: 'var(--term-border)' }}>
+        <div className="h-full" style={{ width: `${a.score ?? 0}%`, background: (a.score ?? 0) >= 60 ? 'var(--term-positive)' : (a.score ?? 0) >= 40 ? '#f59e0b' : 'var(--term-negative)' }} />
       </div>
     </div>
   );
-  const cell = (a: V4Answer) => `${a.label}${a.score === null ? '' : ` · ${formatNumber(a.score, { locale: digitLocale })}`}`;
 
   return (
-    <section dir="rtl" style={{ border: '1px solid rgba(148,163,184,.3)', borderRadius: 16, padding: 16, fontSize: 13 }}>
+    <section dir="rtl" className="ot-panel space-y-3 text-xs">
       {view === 'symbol' && active && (
-        <>
-          <h3 style={{ fontWeight: 700 }}>دو سؤال دربارهٔ {activeSymbol}</h3>
-          {meter('ارزان است؟', active.cheap)}
-          {meter('رو به رشد است؟', active.growth)}
-          {active.missing.length > 0 && <div style={{ opacity: 0.7 }}>دادهٔ ناموجود: {active.missing.join('، ')}</div>}
-          {!active.live && <div style={{ opacity: 0.7 }}>دادهٔ این نماد زنده نیست.</div>}
-        </>
+        <div className="space-y-3">
+          <h3 className="text-sm font-bold" style={{ color: 'var(--term-text)' }}>ارزیابی سریع {activeSymbol}</h3>
+          {meter('آیا ارزان است؟', active.cheap, 'رتبه درصدی معکوس P/E، P/S و P/B نسبت به هم‌صنعتی‌ها یا کل نمادهای بارگذاری‌شده')}
+          {meter('آیا رو به رشد و پرقدرت است؟', active.growth, 'ترکیب مومنتوم قیمتی سه‌ماهه (۶۰٪) و قدرت خریدار حقیقی (۴۰٪)')}
+          {active.missing.length > 0 && <div style={{ color: 'var(--term-muted)' }}>دادهٔ ناموجود: {active.missing.join('، ')}</div>}
+          {!active.live && <div style={{ color: 'var(--term-muted)' }}>دادهٔ این نماد هنوز زنده دریافت نشده است.</div>}
+        </div>
+      )}
+      {view === 'symbol' && !active && (
+        <div style={{ color: 'var(--term-muted)' }}>ابتدا یک نماد را از نقشه بازار یا جست‌وجوی بالا انتخاب کنید تا امتیاز ارزانی و رشد آن نمایش داده شود.</div>
       )}
       {view === 'screener' && (
-        <>
-          <div>محور افقی «ارزانی» و محور عمودی «رشد» است؛ گوشهٔ بالا سمت راست هر دو را دارد.</div>
-          {points.length === 0 ? <div style={{ padding: 12, opacity: 0.7 }}>برای نمودار، دادهٔ مالی و تاریخچهٔ حداقل ۳ نماد لازم است.</div> : (
-            <div dir="ltr" style={{ height: 300 }}>
+        <div className="space-y-3">
+          <p style={{ color: 'var(--term-muted)' }}>محور افقی «ارزانی» و محور عمودی «رشد» است؛ ناحیه بالا-راست بهترین ترکیب نسبی را بین نمادهای بارگذاری‌شده دارد.</p>
+          {points.length === 0 ? <div className="py-8 text-center" style={{ color: 'var(--term-muted)' }}>برای رسم نمودار، دادهٔ مالی و تاریخچهٔ حداقل ۳ نماد لازم است.</div> : (
+            <div dir="ltr" style={{ height: 320 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <ScatterChart margin={{ top: 12, right: 12, bottom: 4, left: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                  <XAxis type="number" dataKey="x" name="ارزانی" domain={[0, 100]} tick={{ fontSize: 10 }} />
-                  <YAxis type="number" dataKey="y" name="رشد" domain={[0, 100]} tick={{ fontSize: 10 }} />
-                  <ReferenceLine x={60} stroke="#64748b" strokeDasharray="4 4" />
-                  <ReferenceLine y={60} stroke="#64748b" strokeDasharray="4 4" />
+                  <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
+                  <XAxis type="number" dataKey="x" name="ارزانی" domain={[0, 100]} tick={{ fill: c.axis, fontSize: 10 }} />
+                  <YAxis type="number" dataKey="y" name="رشد" domain={[0, 100]} tick={{ fill: c.axis, fontSize: 10 }} />
+                  <ReferenceLine x={60} stroke={c.slate} strokeDasharray="4 4" />
+                  <ReferenceLine y={60} stroke={c.slate} strokeDasharray="4 4" />
                   <Tooltip content={({ payload }) => {
                     const d = payload?.[0]?.payload as { symbol: string; x: number; y: number } | undefined;
-                    return d ? <div dir="rtl" style={{ background: '#0f172a', color: '#fff', padding: 8, borderRadius: 8 }}>{d.symbol} · ارزانی {formatNumber(d.x, { locale: digitLocale })} · رشد {formatNumber(d.y, { locale: digitLocale })}</div> : null;
+                    return d ? <div dir="rtl" className="ot-tip-static text-xs">{d.symbol} · ارزانی {formatNumber(d.x, { locale: digitLocale })} · رشد {formatNumber(d.y, { locale: digitLocale })}</div> : null;
                   }} />
-                  <Scatter data={points} fill="#38bdf8" onClick={(d: { symbol?: string }) => d.symbol && onSelect(d.symbol)} />
+                  <Scatter
+                    data={points}
+                    fill={c.cyan}
+                    onClick={(d) => {
+                      const raw = d as unknown as { symbol?: string; payload?: { symbol?: string } };
+                      const sym = raw?.symbol ?? raw?.payload?.symbol;
+                      if (sym) onSelect(sym);
+                    }}
+                  />
                 </ScatterChart>
               </ResponsiveContainer>
             </div>
           )}
-          <div style={{ display: 'flex', gap: 12, margin: '8px 0' }}>
-            <button type="button" onClick={() => setSortBy('cheap')} style={{ fontWeight: sortBy === 'cheap' ? 700 : 400 }}>مرتب بر ارزانی</button>
-            <button type="button" onClick={() => setSortBy('growth')} style={{ fontWeight: sortBy === 'growth' ? 700 : 400 }}>مرتب بر رشد</button>
+          <div className="fw-chips">
+            <button type="button" aria-pressed={sortBy === 'cheap'} onClick={() => setSortBy('cheap')}>مرتب‌سازی بر اساس ارزانی</button>
+            <button type="button" aria-pressed={sortBy === 'growth'} onClick={() => setSortBy('growth')}>مرتب‌سازی بر اساس رشد</button>
           </div>
-          <div style={{ maxHeight: 320, overflow: 'auto' }}>
-            <table style={{ width: '100%', textAlign: 'right' }}>
-              <thead><tr><th>نماد</th><th>ارزان؟</th><th>رشد؟</th></tr></thead>
+          <div className="fw-table overflow-x-auto rounded" style={{ borderColor: 'var(--term-border)' }}>
+            <table>
+              <thead><tr><th>نماد</th><th>ارزانی نسبی</th><th>رشد و مومنتوم</th></tr></thead>
               <tbody>
                 {sorted.map((r) => (
                   <tr key={r.symbol}>
                     <td><button type="button" onClick={() => onSelect(r.symbol)}>{r.symbol}</button></td>
-                    <td>{cell(r.cheap)}</td>
-                    <td>{cell(r.growth)}</td>
+                    <td className="font-numeric">{cell(r.cheap)}</td>
+                    <td className="font-numeric">{cell(r.growth)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </>
+        </div>
       )}
       {view === 'track' && (
-        <>
-          <div>{formatNumber(track.length, { locale: digitLocale })} روز ثبت شده است.</div>
-          <button type="button" onClick={freeze} disabled={!day || frozen} style={{ margin: '8px 0', fontWeight: 700, opacity: !day || frozen ? 0.5 : 1 }}>ثبت امتیازهای آخرین روز معاملاتی</button>
-          {!day && <div>برای ثبت، اول دادهٔ زنده بگیرید.</div>}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span>{formatNumber(track.length, { locale: digitLocale })} روز معاملاتی ثبت شده است.</span>
+            <button type="button" className="ot-btn" onClick={freeze} disabled={!day || frozen}>ثبت امتیازهای آخرین روز معاملاتی</button>
+          </div>
+          {!day && <div style={{ color: 'var(--term-muted)' }}>برای ثبت کارنامه، ابتدا دادهٔ زنده دریافت کنید.</div>}
           {track.length < V4_MIN_DAYS ? (
-            <div>تا {formatNumber(V4_MIN_DAYS, { locale: digitLocale })} روز ثبت نشود، نموداری نمایش داده نمی‌شود.</div>
+            <div style={{ color: 'var(--term-muted)' }}>تا {formatNumber(V4_MIN_DAYS, { locale: digitLocale })} روز ثبت نشود، نمودار عملکرد نمایش داده نمی‌شود.</div>
           ) : (
             <>
               <div dir="ltr" style={{ height: 300 }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={curve}>
-                    <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                    <XAxis dataKey="day" tick={{ fontSize: 10 }} />
-                    <YAxis unit="%" tick={{ fontSize: 10 }} />
-                    <Tooltip />
+                    <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
+                    <XAxis dataKey="day" tick={{ fill: c.axis, fontSize: 10 }} />
+                    <YAxis unit="%" tick={{ fill: c.axis, fontSize: 10 }} />
+                    <Tooltip contentStyle={{ background: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} />
                     <Legend />
-                    <Line dataKey="cheap" name="ارزان‌ها" stroke="#10b981" dot={false} />
-                    <Line dataKey="growth" name="رو به رشدها" stroke="#38bdf8" dot={false} />
-                    <Line dataKey="all" name="همه" stroke="#94a3b8" dot={false} />
+                    <Line dataKey="cheap" name="ارزان‌ها" stroke={c.green} dot={false} strokeWidth={2} />
+                    <Line dataKey="growth" name="رو به رشدها" stroke={c.cyan} dot={false} strokeWidth={2} />
+                    <Line dataKey="all" name="میانگین همه" stroke={c.slate} dot={false} />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
-              <div style={{ opacity: 0.7 }}>قیمت‌ها تعدیل‌نشده‌اند؛ افزایش سرمایه و سود نقدی نتیجه را جابه‌جا می‌کند.</div>
+              <div style={{ color: 'var(--term-muted)' }}>قیمت‌ها تعدیل‌نشده‌اند؛ افزایش سرمایه و سود نقدی ممکن است نتیجه را جابه‌جا کند.</div>
             </>
           )}
-        </>
+        </div>
       )}
-      <div style={{ opacity: 0.6, marginTop: 8 }}>امتیازها فقط بین نمادهای بارگذاری‌شده مقایسه می‌شوند. وزن‌ها آزمون‌نشده‌اند و توصیهٔ خرید یا فروش نیست.</div>
+      <div className="text-[11px] pt-1 border-t" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}>
+        امتیازها فقط بین نمادهای بارگذاری‌شده مقایسه می‌شوند و توصیهٔ خرید یا فروش نیستند.
+      </div>
     </section>
   );
 };
 
 // ============ صفحهٔ «بازار و صنعت‌ها» با تب‌های جدا ============
-type MarketTab = 'map' | 'sectors' | 'symbol' | 'screener' | 'track';
+type MarketTab = 'map' | 'sectors' | 'filter' | 'symbol' | 'screener' | 'track';
 const MARKET_TABS: Array<[MarketTab, string, React.ComponentType<{ className?: string }>]> = [
-  ['map', 'نقشهٔ بازار', Grid3x3], ['sectors', 'صنعت‌ها', BarChart3], ['filter', 'فیلترنویسی', SlidersHorizontal], ['screener', 'غربال سهام', SearchCheck], ['symbol', 'امتیاز نماد', Star], ['track', 'کارنامه', Clock],
+  ['map', 'نقشهٔ بازار', Grid3x3],
+  ['sectors', 'صنعت‌ها', BarChart3],
+  ['filter', 'فیلترنویسی', SlidersHorizontal],
+  ['screener', 'غربال سهام', SearchCheck],
+  ['symbol', 'امتیاز نماد', Star],
+  ['track', 'کارنامه', Clock],
 ];
 const MARKET_TAB_HELP: Record<MarketTab, string> = {
-  map: 'اندازهٔ هر کاشی ارزش بازار و رنگ آن تغییر قیمت است. روی صنعت بزنید تا سهم‌هایش باز شود.',
-  sectors: 'پول حقیقی و تغییر قیمت را بین صنعت‌ها مقایسه کنید.',
-  filter: 'شرط دلخواه بنویسید و کل بازار را فیلتر کنید.',
-  screener: 'سهم‌های بارگذاری‌شده را بر اساس ارزانی و رشد مقایسه کنید.',
-  symbol: 'خلاصهٔ وضعیت نماد انتخاب‌شده در دو سؤال.',
-  track: 'امتیازها را روزانه ثبت کنید تا معلوم شود در عمل چقدر درست بوده‌اند.',
+  map: 'نقشه درختی کل بازار و صنایع با انتخاب رنگ (تغییر، پول حقیقی، قدرت خریدار، ارزانی P/E) و اندازه (ارزش بازار یا معاملات).',
+  sectors: 'نقشه چرخش نقدینگی صنایع، نمودارهای مقایسه‌ای و جدول کامل مرتب‌شدنی.',
+  filter: 'فیلترساز ترکیبی: ساخت شرط بصری بدون کدنویسی یا نوشتن فرمول پیشرفته با توابع روی کل بازار.',
+  screener: 'مقایسه هم‌زمان ارزانی نسبی و مومنتوم رشد بین نمادهای بارگذاری‌شده.',
+  symbol: 'خلاصهٔ وضعیت نماد انتخاب‌شده در دو معیار ارزانی و رشد.',
+  track: 'ثبت روزانه امتیازها برای بررسی عملکرد واقعی در طول زمان.',
 };
-// ============ فیلترنویسی ============
+
+// ============ موتور امن ارزیابی عبارت (مشترک برای بازار، افقی و عمودی) ============
 type FVal = number | null;
 type FEnv = Record<string, FVal>;
-const FILTER_VARS: Array<[string, string]> = [
-  ['price', 'قیمت پایانی (ریال)'], ['last', 'آخرین قیمت'], ['first', 'اولین قیمت'], ['high', 'بیشترین'], ['low', 'کمترین'],
-  ['chg', 'تغییر پایانی ٪'], ['lastchg', 'تغییر آخرین ٪'], ['volume', 'حجم'], ['basevol', 'حجم مبنا'], ['trades', 'تعداد معاملات'],
-  ['value', 'ارزش معاملات (میلیارد تومان)'], ['mcap', 'ارزش بازار (میلیارد تومان)'], ['pe', 'P/E'], ['sectorpe', 'میانه P/E صنعت'],
-  ['power', 'قدرت خریدار حقیقی'], ['buypc', 'سرانه خرید (میلیون تومان)'], ['sellpc', 'سرانه فروش (میلیون تومان)'], ['netflow', 'ورود پول حقیقی (میلیارد تومان)'],
-  ['tmax', 'سقف مجاز'], ['tmin', 'کف مجاز'],
-];
-const FILTER_PRESETS: Array<[string, string]> = [
-  ['ورود پول هوشمند', 'power >= 2 and buypc >= 50 and chg > 0'],
-  ['حجم مشکوک', 'volume > 3 * basevol and last > price'],
-  ['ارزنده نسبت به صنعت', 'pe > 0 and pe < 0.7 * sectorpe and value > 5'],
-  ['صف خرید', 'last >= tmax and tmax > 0'],
-  ['برگشت از کف', 'low <= tmin * 1.005 and last > first and lastchg > chg'],
-];
 
-/** مفسر امن عبارت (بدون eval): + - * / ، مقایسه‌ها، and / or / not و پرانتز */
-function compileFilter(src: string): (env: FEnv) => FVal {
-  const text = src
+function compileSafeExpr(src: string, allowedVars: readonly string[]): (env: FEnv) => FVal {
+  const trimmed = src.trim();
+  if (!trimmed) return () => 1;
+  const text = trimmed
     .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-    .replace(/&&/g, ' and ').replace(/\|\|/g, ' or ').toLowerCase();
-  const re = /\s*(>=|<=|==|!=|[-+*/()<>!]|\d+(?:\.\d+)?|[a-z_]+|\S)/gy;
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/&&/g, ' and ')
+    .replace(/\|\|/g, ' or ')
+    .replace(/و(?=\s)/g, ' and ')
+    .toLowerCase();
+  const re = /\s*(>=|<=|==|!=|[-+*/%()<>!,=]|\d+(?:\.\d+)?|[a-z_]+|\S)/gy;
   const tok: string[] = [];
   for (let m = re.exec(text); m; m = re.exec(text)) tok.push(m[1]);
+  if (!tok.length) return () => 1;
   let i = 0;
-  const LEVELS = [['or'], ['and'], ['>', '<', '>=', '<=', '==', '!='], ['+', '-'], ['*', '/']];
+  const allowedSet = new Set(allowedVars.map((v) => v.toLowerCase()));
+  const LEVELS = [['or'], ['and'], ['>', '<', '>=', '<=', '==', '=', '!='], ['+', '-'], ['*', '/', '%']];
   const apply = (op: string, a: FVal, b: FVal): FVal => {
-    if (op === 'or') return a || b ? 1 : 0;
+    if (op === 'or') return (a !== null && a !== 0) || (b !== null && b !== 0) ? 1 : 0;
+    if (op === 'and') return (a !== null && a !== 0) && (b !== null && b !== 0) ? 1 : 0;
     if (a === null || b === null) return null;
     switch (op) {
-      case 'and': return a && b ? 1 : 0;
-      case '>': return +(a > b); case '<': return +(a < b);
-      case '>=': return +(a >= b); case '<=': return +(a <= b);
-      case '==': return +(a === b); case '!=': return +(a !== b);
-      case '+': return a + b; case '-': return a - b; case '*': return a * b;
+      case '>': return +(a > b);
+      case '<': return +(a < b);
+      case '>=': return +(a >= b);
+      case '<=': return +(a <= b);
+      case '==':
+      case '=': return +(Math.abs(a - b) < 1e-9);
+      case '!=': return +(Math.abs(a - b) >= 1e-9);
+      case '+': return a + b;
+      case '-': return a - b;
+      case '*': return a * b;
+      case '%': return b === 0 ? null : a % b;
       default: return b === 0 ? null : a / b;
+    }
+  };
+  const callFn = (name: string, args: Array<(e: FEnv) => FVal>): ((e: FEnv) => FVal) => {
+    const need = (min: number, max = min) => {
+      if (args.length < min || args.length > max) {
+        throw new Error(`تابع ${name} نیازمند ${min === max ? min : `${min} تا ${max}`} آرگومان است.`);
+      }
+    };
+    switch (name) {
+      case 'abs': need(1); return (e) => { const v = args[0](e); return v === null ? null : Math.abs(v); };
+      case 'round': need(1, 2); return (e) => {
+        const v = args[0](e); const d = args[1]?.(e) ?? 0;
+        if (v === null || d === null) return null;
+        const p = 10 ** Math.max(0, Math.min(6, Math.round(d)));
+        return Math.round(v * p) / p;
+      };
+      case 'min': need(1, 10); return (e) => {
+        const vals = args.map((fn) => fn(e)).filter((v): v is number => v !== null);
+        return vals.length ? Math.min(...vals) : null;
+      };
+      case 'max': need(1, 10); return (e) => {
+        const vals = args.map((fn) => fn(e)).filter((v): v is number => v !== null);
+        return vals.length ? Math.max(...vals) : null;
+      };
+      case 'avg': need(1, 10); return (e) => {
+        const vals = args.map((fn) => fn(e)).filter((v): v is number => v !== null);
+        return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+      };
+      case 'between': need(3); return (e) => {
+        const v = args[0](e), lo = args[1](e), hi = args[2](e);
+        return v === null || lo === null || hi === null ? null : +(v >= lo && v <= hi);
+      };
+      case 'if': need(3); return (e) => {
+        const c = args[0](e);
+        return c !== null && c !== 0 ? args[1](e) : args[2](e);
+      };
+      default:
+        throw new Error(`تابع ناشناخته: ${name}`);
     }
   };
   const atom = (): ((e: FEnv) => FVal) => {
@@ -42264,7 +47401,20 @@ function compileFilter(src: string): (env: FEnv) => FVal {
       return (e) => { const v = x(e); return v === null ? null : t === '-' ? -v : +!v; };
     }
     if (/^\d/.test(t)) return () => Number(t);
-    if (FILTER_VARS.some(([k]) => k === t)) return (e) => e[t] ?? null;
+    if (tok[i] === '(' && /^[a-z_]+$/.test(t)) {
+      i++; // consume '('
+      const args: Array<(e: FEnv) => FVal> = [];
+      if (tok[i] !== ')') {
+        while (true) {
+          args.push(level(0));
+          if (tok[i] === ',') { i++; continue; }
+          break;
+        }
+      }
+      if (tok[i++] !== ')') throw new Error(`پرانتز تابع ${t} بسته نشده است.`);
+      return callFn(t, args);
+    }
+    if (allowedSet.has(t)) return (e) => { const v = e[t]; return typeof v === 'number' && Number.isFinite(v) ? v : null; };
     throw new Error(`متغیر یا نماد ناشناخته: ${t}`);
   };
   const level = (n: number): ((e: FEnv) => FVal) => {
@@ -42281,105 +47431,356 @@ function compileFilter(src: string): (env: FEnv) => FVal {
   return root;
 }
 
+const FILTER_VARS: Array<[string, string]> = [
+  ['price', 'قیمت پایانی (ریال)'], ['last', 'آخرین قیمت'], ['first', 'اولین قیمت'], ['high', 'بیشترین قیمت روز'], ['low', 'کمترین قیمت روز'],
+  ['chg', 'تغییر پایانی ٪'], ['lastchg', 'تغییر آخرین ٪'], ['rel_chg', 'اختلاف آخرین و پایانی ٪'],
+  ['volume', 'حجم معاملات'], ['basevol', 'حجم مبنا'], ['vol_ratio', 'نسبت حجم به مبنا'], ['trades', 'تعداد معاملات'],
+  ['value', 'ارزش معاملات (میلیارد تومان)'], ['mcap', 'ارزش بازار (میلیارد تومان)'], ['turnover', 'نسبت گردش معاملات ٪'],
+  ['pe', 'P/E سهم'], ['sectorpe', 'میانه P/E صنعت'], ['pe_diff_pct', 'اختلاف P/E از صنعت ٪'],
+  ['power', 'قدرت خریدار حقیقی'], ['buypc', 'سرانه خرید (میلیون تومان)'], ['sellpc', 'سرانه فروش (میلیون تومان)'],
+  ['netflow', 'ورود پول حقیقی (میلیارد تومان)'], ['netflow_pct', 'نسبت پول حقیقی به معاملات ٪'], ['buy_ratio_i', 'سهم خرید حقیقی ٪'],
+  ['tmax', 'سقف مجاز'], ['tmin', 'کف مجاز'], ['dist_tmax', 'فاصله تا صف خرید ٪'], ['dist_tmin', 'فاصله تا صف فروش ٪'],
+  ['range_pos', 'جایگاه قیمت در بازه روز (۰ تا ۱)'], ['body_pct', 'رشد از اولین تا آخرین ٪'],
+];
+const FILTER_VAR_NAMES = FILTER_VARS.map(([k]) => k);
+const FILTER_FN_HELP: Array<[string, string]> = [
+  ['abs(x)', 'قدر مطلق عدد (حذف علامت منفی)'],
+  ['min(a,b)', 'کوچک‌ترین مقدار بین دو یا چند عدد'],
+  ['max(a,b)', 'بزرگ‌ترین مقدار بین دو یا چند عدد'],
+  ['avg(a,b)', 'میانگین دو یا چند مقدار'],
+  ['between(x,a,b)', 'آیا x بین a و b قرار دارد؟'],
+  ['round(x,d)', 'گرد کردن عدد تا d رقم اعشار'],
+  ['if(c,a,b)', 'اگر شرط c برقرار بود a وگرنه b'],
+];
+
+function compileFilter(src: string): (env: FEnv) => FVal {
+  return compileSafeExpr(src, FILTER_VAR_NAMES);
+}
+
+const FILTER_PRESET_GROUPS: Array<{ title: string; items: Array<[string, string, string]> }> = [
+  {
+    title: 'جریان پول',
+    items: [
+      ['ورود پول هوشمند', 'power >= 1.8 and buypc >= 40 and netflow > 0 and chg > 0', 'قدرت خریدار بالا + سرانه سنگین + ورود خالص پول حقیقی'],
+      ['انباشت آرام', 'netflow_pct >= 12 and between(chg, -1.5, 2.5) and power >= 1.2', 'ورود قابل‌توجه پول حقیقی بدون رشد شدید قیمت'],
+      ['خروج پول سنگین', 'netflow < -1 and power < 0.7 and sellpc > 35', 'نشانه عرضه سنگین حقیقی و ضعف تقاضا'],
+    ],
+  },
+  {
+    title: 'ارزشیابی',
+    items: [
+      ['ارزنده نسبت به صنعت', 'pe > 0 and pe_diff_pct <= -25 and value >= 3', 'P/E حداقل ۲۵٪ ارزان‌تر از میانه صنعت با نقدشوندگی مناسب'],
+      ['نقدشونده بنیادی', 'pe > 0 and pe <= 10 and value >= 10 and mcap >= 5000', 'شرکت‌های بزرگ با P/E تک‌رقمی و ارزش معاملات بالا'],
+    ],
+  },
+  {
+    title: 'حجم و تحرک',
+    items: [
+      ['حجم مشکوک صعودی', 'vol_ratio >= 2.5 and rel_chg > 0 and netflow > 0', 'حجم حداقل ۲.۵ برابر مبنا همراه با فشار خرید در آخرین معامله'],
+      ['گردش نقد بالا', 'turnover >= 1.2 and trades >= 800 and lastchg > 0', 'نمادهای داغ با نسبت گردش بالا نسبت به ارزش بازار'],
+    ],
+  },
+  {
+    title: 'صف و بازگشت',
+    items: [
+      ['صف خرید', 'dist_tmax <= 0.1 and tmax > 0', 'نمادهای قفل‌شده در سقف مجاز روزانه'],
+      ['برگشت از کف روز', 'range_pos >= 0.75 and body_pct >= 2 and lastchg > chg', 'شروع ضعیف و جمع‌شدن قوی تا نزدیک سقف روز'],
+      ['کاندیدای جمع‌شدن صف فروش', 'dist_tmin <= 1 and volume > basevol and rel_chg > 0.3', 'نزدیک کف مجاز اما با حجم و تقاضای رو به رشد'],
+    ],
+  },
+];
+
+interface VisualRule { id: number; field: string; op: string; value: string }
+
 const FILTER_KEY = 'boursnegar_filters_v1';
-const FILTER_COLS = ['price', 'chg', 'value', 'pe', 'power', 'netflow'];
+const FILTER_COLS = ['price', 'chg', 'lastchg', 'value', 'turnover', 'pe', 'pe_diff_pct', 'power', 'netflow', 'vol_ratio'];
 
 const FilterWriter: React.FC<{ onOpen: (row: MarketRow) => void }> = ({ onOpen }) => {
   const [rows, setRows] = useState<Array<{ row: MarketRow; env: FEnv }>>([]);
   const [note, setNote] = useState('در حال دریافت دیده‌بان…');
-  const [code, setCode] = useState(FILTER_PRESETS[0][1]);
+  const [loading, setLoading] = useState(false);
+  const [code, setCode] = useState(FILTER_PRESET_GROUPS[0].items[0][1]);
   const [saved, setSaved] = useState<Record<string, string>>(() => loadJson<Record<string, string>>(FILTER_KEY, {}));
   const [name, setName] = useState('');
   const [sort, setSort] = useState<{ key: string; dir: number }>({ key: 'value', dir: -1 });
+  const [joiner, setJoiner] = useState<'and' | 'or'>('and');
+  const [rules, setRules] = useState<VisualRule[]>([
+    { id: 1, field: 'power', op: '>=', value: '1.8' },
+    { id: 2, field: 'chg', op: '>', value: '0' },
+  ]);
+  const [showBuilder, setShowBuilder] = useState(true);
 
   const load = useCallback(async () => {
+    setLoading(true);
     try {
       const res = await trackedFetch('/api/market/board', undefined, 'MARKET_BOARD');
-      const data = (await res.json()) as { ok?: boolean; rows?: Array<MarketRow & Record<string, number>>; error?: string };
-      if (!data.ok || !data.rows?.length) return setNote(data.error ?? 'داده‌ای نرسید.');
+      const data = (await res.json()) as { ok?: boolean; rows?: MarketRow[]; error?: string };
+      if (!data.ok || !data.rows?.length) { setNote(data.error ?? 'داده‌ای نرسید.'); return; }
       const sectors = new Map(sectorSummaries(data.rows).map((x) => [x.sector, x.pe]));
       setRows(data.rows.map((r) => {
         const per = (vol: number | null, count: number | null) => (vol !== null && count ? (vol / count) * r.price / 1e7 : null);
         const buypc = per(r.buyVolI, r.buyCountI), sellpc = per(r.sellVolI, r.sellCountI);
+        const prev = r.price / (1 + r.changePct / 100);
+        const lastchg = r.last && prev > 0 ? (r.last / prev - 1) * 100 : null;
+        const secPe = sectors.get(r.sector) ?? null;
+        const value = r.tradeValue / 1e10;
+        const mcap = r.marketValue / 1e10;
+        const netflow = r.buyVolI !== null && r.sellVolI !== null ? (r.buyVolI - r.sellVolI) * r.price / 1e10 : null;
+        const vol = r.volume ?? null;
+        const basevol = r.baseVol ?? null;
+        const high = r.high ?? null;
+        const low = r.low ?? null;
+        const last = r.last ?? null;
+        const first = r.first ?? null;
+        const tmax = r.tmax ?? null;
+        const tmin = r.tmin ?? null;
         const env: FEnv = {
-          price: r.price, last: r.last ?? null, first: r.first ?? null, high: r.high ?? null, low: r.low ?? null,
-          chg: r.changePct, lastchg: r.last ? (r.last / (r.price / (1 + r.changePct / 100)) - 1) * 100 : null,
-          volume: r.volume ?? null, basevol: r.baseVol ?? null, trades: r.trades ?? null,
-          value: r.tradeValue / 1e10, mcap: r.marketValue / 1e10, pe: r.pe, sectorpe: sectors.get(r.sector) ?? null,
+          price: r.price, last, first, high, low,
+          chg: r.changePct, lastchg, rel_chg: lastchg !== null ? lastchg - r.changePct : null,
+          volume: vol, basevol, vol_ratio: vol !== null && basevol && basevol > 0 ? vol / basevol : null,
+          trades: r.trades ?? null,
+          value, mcap, turnover: mcap > 0 ? (value / mcap) * 100 : null,
+          pe: r.pe, sectorpe: secPe,
+          pe_diff_pct: r.pe && r.pe > 0 && secPe && secPe > 0 ? ((r.pe - secPe) / secPe) * 100 : null,
           buypc, sellpc, power: buypc !== null && sellpc ? buypc / sellpc : null,
-          netflow: r.buyVolI !== null && r.sellVolI !== null ? (r.buyVolI - r.sellVolI) * r.price / 1e10 : null,
-          tmax: r.tmax ?? null, tmin: r.tmin ?? null,
+          netflow, netflow_pct: netflow !== null && value > 0 ? (netflow / value) * 100 : null,
+          buy_ratio_i: r.buyVolI !== null && vol && vol > 0 ? (r.buyVolI / vol) * 100 : null,
+          tmax, tmin,
+          dist_tmax: tmax && tmax > 0 && last ? ((tmax - last) / tmax) * 100 : null,
+          dist_tmin: tmin && tmin > 0 && last ? ((last - tmin) / tmin) * 100 : null,
+          range_pos: high !== null && low !== null && high > low && last !== null ? (last - low) / (high - low) : null,
+          body_pct: first && first > 0 && last ? ((last - first) / first) * 100 : null,
         };
         return { row: r, env };
       }));
       setNote('');
     } catch {
       setNote('ارتباط با TSETMC برقرار نشد.');
+    } finally {
+      setLoading(false);
     }
   }, []);
+
   useEffect(() => { void load(); }, [load]);
+
+  const applyVisualRules = (nextRules = rules, nextJoin = joiner) => {
+    const parts = nextRules
+      .filter((r) => r.field && r.value.trim() !== '')
+      .map((r) => `${r.field} ${r.op} ${r.value.trim()}`);
+    if (parts.length) setCode(parts.join(` ${nextJoin} `));
+  };
 
   const result = useMemo(() => {
     try {
       const test = compileFilter(code);
-      const list = rows.filter((x) => test(x.env)).sort((a, b) => ((a.env[sort.key] ?? -Infinity) > (b.env[sort.key] ?? -Infinity) ? 1 : -1) * sort.dir);
-      return { list, error: '' };
+      const list = rows
+        .filter((x) => { const v = test(x.env); return v !== null && v !== 0; })
+        .sort((a, b) => ((a.env[sort.key] ?? -Infinity) > (b.env[sort.key] ?? -Infinity) ? 1 : -1) * sort.dir);
+      const avgChg = list.length ? list.reduce((s, x) => s + (x.env.chg ?? 0), 0) / list.length : null;
+      const sumVal = list.reduce((s, x) => s + (x.env.value ?? 0), 0);
+      const sumFlow = list.reduce((s, x) => s + (x.env.netflow ?? 0), 0);
+      return { list, error: '', avgChg, sumVal, sumFlow };
     } catch (e) {
-      return { list: [] as typeof rows, error: (e as Error).message };
+      return { list: [] as typeof rows, error: (e as Error).message, avgChg: null as number | null, sumVal: 0, sumFlow: 0 };
     }
   }, [rows, code, sort]);
 
   const persist = (next: Record<string, string>) => { setSaved(next); safeStorage.set(FILTER_KEY, JSON.stringify(next)); };
   const label = (k: string) => FILTER_VARS.find((v) => v[0] === k)?.[1] ?? k;
-  const fmt = (v: FVal) => (v === null ? '—' : v.toLocaleString('fa-IR', { maximumFractionDigits: 2 }));
+  const fmt = (v: FVal, d = 2) => (v === null ? '—' : v.toLocaleString('fa-IR', { maximumFractionDigits: d }));
   const exportXlsx = () => {
     const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(result.list.map((x) => ({ symbol: x.row.symbol, sector: x.row.sector, ...x.env }))), 'filter');
-    XLSX.writeFile(book, 'filter.xlsx');
+    XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(result.list.map((x) => ({ symbol: x.row.symbol, name: x.row.name, sector: x.row.sector, ...x.env }))), 'filter');
+    XLSX.writeFile(book, 'filter-results.xlsx');
   };
 
   return (
-    <section className="fw">
-      <div className="fw-chips">
-        {[...FILTER_PRESETS, ...Object.entries(saved)].map(([title, src]) => (
-          <button key={title} type="button" aria-pressed={code === src} onClick={() => { setCode(src); setName(saved[title] ? title : ''); }}>{title}</button>
-        ))}
-      </div>
-      <textarea dir="ltr" spellCheck={false} aria-label="عبارت فیلتر" rows={3} value={code} onChange={(e) => setCode(e.target.value)} />
-      {result.error && <p role="alert" className="fw-error">{result.error}</p>}
-      <div className="fw-chips">
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="نام فیلتر" />
-        <button type="button" disabled={!name.trim() || Boolean(result.error)} onClick={() => persist({ ...saved, [name.trim()]: code })}>ذخیره فیلتر</button>
-        {saved[name] && <button type="button" onClick={() => { const next = { ...saved }; delete next[name]; persist(next); setName(''); }}>حذف فیلتر</button>}
-        <button type="button" onClick={() => void load()}>تازه‌سازی داده</button>
-        <button type="button" disabled={!result.list.length} onClick={exportXlsx}>خروجی اکسل</button>
-      </div>
-      <details>
-        <summary>راهنمای متغیرها (برای افزودن بزنید)</summary>
-        <div className="fw-chips">
-          {FILTER_VARS.map(([k, t]) => (
-            <button key={k} type="button" onClick={() => setCode((c) => `${c} ${k}`.trim())}><code>{k}</code> {t}</button>
+    <section className="fw space-y-3" dir="rtl">
+      {/* Categorized Presets */}
+      <div className="ot-panel space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-bold" style={{ color: 'var(--term-accent)' }}>فیلترهای آماده تخصصی</h3>
+          <button type="button" className="ot-btn" onClick={() => setShowBuilder((s) => !s)}>
+            {showBuilder ? 'بستن سازنده بصری' : 'بازکردن سازنده بصری'}
+          </button>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5">
+          {FILTER_PRESET_GROUPS.map((g) => (
+            <div key={g.title} className="space-y-1.5">
+              <div className="text-[11px] font-semibold" style={{ color: 'var(--term-muted)' }}>{g.title}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {g.items.map(([title, src, tip]) => (
+                  <button key={title} type="button" className="ot-btn" aria-pressed={code === src} data-tip={tip} onClick={() => { setCode(src); setName(''); }}>{title}</button>
+                ))}
+              </div>
+            </div>
           ))}
         </div>
-      </details>
-      <p aria-live="polite">{note || `${fmt(result.list.length)} نماد از ${fmt(rows.length)}`}</p>
-      <div className="fw-table overflow-x-auto">
+        {Object.keys(saved).length > 0 && (
+          <div className="pt-2 border-t flex flex-wrap items-center gap-1.5" style={{ borderColor: 'var(--term-border)' }}>
+            <span className="text-[11px] ml-1" style={{ color: 'var(--term-muted)' }}>فیلترهای ذخیره‌شده:</span>
+            {Object.entries(saved).map(([title, src]) => (
+              <button key={title} type="button" className="ot-btn" aria-pressed={code === src} onClick={() => { setCode(src); setName(title); }}>{title}</button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Visual Rule Builder */}
+      {showBuilder && (
+        <div className="ot-panel space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold" style={{ color: 'var(--term-text)' }}>سازنده شرط بدون کدنویسی</span>
+            <div className="fw-chips items-center">
+              <span className="text-[11px] ml-1" style={{ color: 'var(--term-muted)' }}>ترکیب شرط‌ها:</span>
+              <button type="button" aria-pressed={joiner === 'and'} data-tip="هر دو شرط باید هم‌زمان برقرار باشند (AND)" onClick={() => { setJoiner('and'); applyVisualRules(rules, 'and'); }}>و (AND)</button>
+              <button type="button" aria-pressed={joiner === 'or'} data-tip="کافی است حداقل یکی از شرط‌ها برقرار باشد (OR)" onClick={() => { setJoiner('or'); applyVisualRules(rules, 'or'); }}>یا (OR)</button>
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            {rules.map((r) => (
+              <div key={r.id} className="flex flex-wrap items-center gap-2">
+                <select
+                  className="ot-input"
+                  value={r.field}
+                  onChange={(e) => {
+                    const next = rules.map((x) => (x.id === r.id ? { ...x, field: e.target.value } : x));
+                    setRules(next);
+                    applyVisualRules(next);
+                  }}
+                >
+                  {FILTER_VARS.map(([k, t]) => <option key={k} value={k}>{t} ({k})</option>)}
+                </select>
+                <select
+                  className="ot-input"
+                  dir="ltr"
+                  value={r.op}
+                  onChange={(e) => {
+                    const next = rules.map((x) => (x.id === r.id ? { ...x, op: e.target.value } : x));
+                    setRules(next);
+                    applyVisualRules(next);
+                  }}
+                >
+                  {['>', '>=', '<', '<=', '==', '!='].map((op) => <option key={op} value={op}>{op}</option>)}
+                </select>
+                <input
+                  className="ot-input w-28"
+                  dir="ltr"
+                  value={r.value}
+                  placeholder="عدد یا متغیر"
+                  onChange={(e) => {
+                    const next = rules.map((x) => (x.id === r.id ? { ...x, value: e.target.value } : x));
+                    setRules(next);
+                    applyVisualRules(next);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="ot-btn"
+                  disabled={rules.length <= 1}
+                  onClick={() => {
+                    const next = rules.filter((x) => x.id !== r.id);
+                    setRules(next);
+                    applyVisualRules(next);
+                  }}
+                >حذف</button>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="ot-btn" onClick={() => setRules((prev) => [...prev, { id: Date.now(), field: 'value', op: '>=', value: '5' }])}>+ افزودن شرط</button>
+            <button type="button" className="ot-btn" data-tip="عبارت متنی پایین را بر اساس شرط‌های بصری بازنویسی می‌کند" onClick={() => applyVisualRules()}>اعمال در عبارت فیلتر</button>
+          </div>
+        </div>
+      )}
+
+      {/* Code Editor & Actions */}
+      <div className="ot-panel space-y-2.5">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-bold" style={{ color: 'var(--term-text)' }}>عبارت فیلتر (پشتیبانی از اعداد فارسی و توابع)</span>
+          <span className="text-[11px]" style={{ color: 'var(--term-muted)' }}>مثال: <code dir="ltr">between(chg, -1, 3) and abs(pe_diff_pct) &gt; 15</code></span>
+        </div>
+        <textarea dir="ltr" spellCheck={false} aria-label="عبارت فیلتر" rows={2} value={code} onChange={(e) => setCode(e.target.value)} />
+        {result.error && <p role="alert" className="fw-error text-xs">{result.error}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="نام فیلتر برای ذخیره…" className="ot-input w-44" />
+          <button type="button" className="ot-btn" disabled={!name.trim() || Boolean(result.error)} onClick={() => persist({ ...saved, [name.trim()]: code })}>ذخیره فیلتر</button>
+          {saved[name] && <button type="button" className="ot-btn" onClick={() => { const next = { ...saved }; delete next[name]; persist(next); setName(''); }}>حذف فیلتر</button>}
+          <button type="button" className="ot-btn" onClick={() => void load()} disabled={loading}>{loading ? 'در حال دریافت…' : 'تازه‌سازی داده'}</button>
+          <button type="button" className="ot-btn" disabled={!result.list.length} onClick={exportXlsx}>خروجی اکسل</button>
+        </div>
+        <details>
+          <summary className="text-[11px]" style={{ color: 'var(--term-muted)' }}>مرجع کامل متغیرها و توابع (برای درج در عبارت کلیک کنید)</summary>
+          <div className="space-y-2 pt-2">
+            <div className="fw-chips">
+              {FILTER_FN_HELP.map(([sig, tip]) => (
+                <button key={sig} type="button" data-tip={tip} onClick={() => setCode((c) => `${c} ${sig}`.trim())}><code dir="ltr">{sig}</code></button>
+              ))}
+            </div>
+            <div className="fw-chips">
+              {FILTER_VARS.map(([k, t]) => (
+                <button key={k} type="button" data-tip={`${t} — نام متغیر: ${k}`} onClick={() => setCode((c) => `${c} ${k}`.trim())}><code dir="ltr">{k}</code> {t}</button>
+              ))}
+            </div>
+          </div>
+        </details>
+      </div>
+
+      {/* Match Summary Strip */}
+      <div className="ot-kpi-strip" aria-live="polite">
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">تعداد نتایج</span>
+          <div className="text-xs font-numeric font-bold mt-0.5">{note || `${fmt(result.list.length, 0)} از ${fmt(rows.length, 0)}`}</div>
+        </div>
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">میانگین تغییر نتایج</span>
+          <div className="text-xs font-numeric font-bold mt-0.5" style={{ color: result.avgChg === null ? 'var(--term-muted)' : result.avgChg >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+            {result.avgChg === null ? '—' : `${result.avgChg >= 0 ? '+' : ''}${fmt(result.avgChg, 2)}٪`}
+          </div>
+        </div>
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">جمع ارزش معاملات</span>
+          <div className="text-xs font-numeric font-bold mt-0.5">{fmt(result.sumVal, 0)} م.ت</div>
+        </div>
+        <div className="ot-kpi-cell">
+          <span className="ot-kpi-label">جمع ورود پول حقیقی</span>
+          <div className="text-xs font-numeric font-bold mt-0.5" style={{ color: result.sumFlow >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+            {result.sumFlow >= 0 ? '+' : ''}{fmt(result.sumFlow, 1)} م.ت
+          </div>
+        </div>
+      </div>
+
+      {/* Results Table */}
+      <div className="fw-table overflow-x-auto rounded" style={{ borderColor: 'var(--term-border)' }}>
         <table>
           <thead>
             <tr>
-              <th>نماد</th>
+              <th className="ot-sticky-col">نماد</th>
+              <th>صنعت</th>
               {FILTER_COLS.map((k) => (
                 <th key={k} aria-sort={sort.key === k ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}>
-                  <button type="button" onClick={() => setSort({ key: k, dir: sort.key === k ? -sort.dir : -1 })}>{label(k)}</button>
+                  <button type="button" onClick={() => setSort({ key: k, dir: sort.key === k ? -sort.dir : -1 })}>
+                    {label(k)} {sort.key === k ? (sort.dir > 0 ? '▲' : '▼') : ''}
+                  </button>
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {result.list.slice(0, 200).map(({ row, env }) => (
+            {result.list.slice(0, 250).map(({ row, env }) => (
               <tr key={row.insCode}>
-                <td><button type="button" title={row.name} onClick={() => onOpen(row)}>{row.symbol}</button></td>
-                {FILTER_COLS.map((k) => <td key={k} dir="ltr">{fmt(env[k])}</td>)}
+                <td className="ot-sticky-col"><button type="button" data-tip={row.name} onClick={() => onOpen(row)}>{row.symbol}</button></td>
+                <td className="max-w-[140px] truncate opacity-75">{row.sector}</td>
+                {FILTER_COLS.map((k) => {
+                  const v = env[k];
+                  const colored = k === 'chg' || k === 'lastchg' || k === 'netflow' || k === 'pe_diff_pct';
+                  const color = !colored || v === null
+                    ? undefined
+                    : k === 'pe_diff_pct'
+                      ? (v <= 0 ? 'var(--term-positive)' : 'var(--term-negative)')
+                      : (v >= 0 ? 'var(--term-positive)' : 'var(--term-negative)');
+                  return <td key={k} dir="ltr" className="font-numeric" style={{ color }}>{fmt(v, k === 'price' ? 0 : 2)}</td>;
+                })}
               </tr>
             ))}
           </tbody>
@@ -42397,9 +47798,11 @@ const MarketCenter: React.FC<{
   const choose = (id: MarketTab) => { setTab(id); safeStorage.set('boursnegar_market_tab_v1', id); };
   return (
     <div dir="rtl" className="space-y-3">
-      <header>
-        <h2 className="text-lg font-black">بازار و صنعت‌های بورس تهران</h2>
-        <p className="text-xs opacity-70 mt-1">{MARKET_TAB_HELP[tab]}</p>
+      <header className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <h2 className="text-base font-bold" style={{ color: 'var(--term-text)' }}>بازار، صنایع و فیلترنویسی بورس تهران</h2>
+          <p className="text-[11px] mt-0.5" style={{ color: 'var(--term-muted)' }}>{MARKET_TAB_HELP[tab]}</p>
+        </div>
       </header>
       <TabBar label="بخش‌های بازار" tabs={MARKET_TABS} value={tab} onChange={choose} />
       {tab === 'map' || tab === 'sectors' ? (
@@ -42631,8 +48034,8 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
         const { prev, cur } = getMonthlySaleValues(m);
         return {
           month: m.month,
-          prevVal: Number(convertBillionRial(prev, currencyUnit).toFixed(0)),
-          curVal: Number(convertBillionRial(cur, currencyUnit).toFixed(0)),
+          prevVal: roundForChart(prev, currencyUnit),
+          curVal: roundForChart(cur, currencyUnit),
           rawPrev: prev,
           rawCur: cur,
           yoyPct: prev > 0 ? ((cur - prev) / prev) * 100 : null,
@@ -43442,7 +48845,7 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
                   <>
                     {' · '}YoY ({monthlyStats.latestMonth}): {monthlyStats.latestYoy !== null ? `${monthlyStats.latestYoy >= 0 ? '+' : ''}${formatNumber(monthlyStats.latestYoy, { decimals: 1, locale: digitLocale })}%` : '—'}
                     {' · '}MoM: {monthlyStats.momPct !== null ? `${monthlyStats.momPct >= 0 ? '+' : ''}${formatNumber(monthlyStats.momPct, { decimals: 1, locale: digitLocale })}%` : '—'}
-                    {' · '}تجمعی YTD: {formatNumber(convertBillionRial(monthlyStats.ytdCur, currencyUnit), { decimals: 0, locale: digitLocale })}
+                    {' · '}تجمعی YTD: {formatNumber(convertBillionRial(monthlyStats.ytdCur, currencyUnit), { decimals: statementDisplayDecimals(currencyUnit, monthlyStats.ytdCur), locale: digitLocale })}
                     {monthlyStats.ytdYoy !== null ? ` (${monthlyStats.ytdYoy >= 0 ? '+' : ''}${formatNumber(monthlyStats.ytdYoy, { decimals: 1, locale: digitLocale })}%)` : ''}
                   </>
                 )}
@@ -43583,1148 +48986,6 @@ const MarketOverviewView: React.FC<MarketOverviewViewProps> = ({
       </div>
       )}
     </div>
-  );
-};
-
-// ============ src/components/DebugConsoleDrawer.tsx ============
-interface CircuitBreakerMetric {
-  key: string;
-  host: string;
-  group: string;
-  state: 'closed' | 'open' | 'half-open';
-  successes: number;
-  failures: number;
-  consecutiveFails: number;
-  avgLatencyMs: number;
-  cooldownRemainingSec: number;
-  lastError?: string;
-  lastAttemptAt?: string;
-}
-
-interface CodalAuditPayload {
-  symbol: string;
-  scannedAt: string;
-  querySummary: string;
-  totalScanned: number;
-  acceptedCount: number;
-  rejectedCount: number;
-  items: CodalScanAuditItem[];
-  unmatchedSample?: CodalUnmatchedSample[];
-  issuerProfile?: CodalIssuerProfile;
-}
-
-interface HostEngineMetric {
-  host: string;
-  sessionId: string;
-  profileFamily: string;
-  profileLabel: string;
-  acceptLanguage: string;
-  sessionAgeSec: number;
-  sessionExpiresInSec: number;
-  sessionRequests: number;
-  rotations: number;
-  lastRotatedReason: string;
-  healthScore: number;
-  ewmaLatencyMs: number;
-  currentGapMs: number;
-  retryAfterSec: number;
-  okCount: number;
-  failCount: number;
-  status304Count: number;
-  status403Count: number;
-  status429Count: number;
-  lastStatus?: number | string;
-}
-
-interface EngineTelemetryPayload {
-  cache: {
-    entries: number;
-    maxEntries: number;
-    bytesKb: number;
-    inFlight: number;
-    hits: number;
-    revalidated304: number;
-    staleServed: number;
-    misses: number;
-    coalesced: number;
-    evictions: number;
-    hitRatePct: number;
-  };
-  parsers: {
-    persianNormalizations: number;
-    tsetmcTrapsPatched: number;
-    webgwEnrichments: number;
-    webgwFallbacks: number;
-    oldTsetmcFallbacks: number;
-    shareholderDeltasComputed: number;
-    orderbookAnomaliesFiltered: number;
-    optionContractsParsed: number;
-  };
-  hosts: HostEngineMetric[];
-}
-
-interface ServerDebugPayload {
-  ok: boolean;
-  proxyConfigured: boolean;
-  proxyHostMasked: string | null;
-  allowedMirrors: string[];
-  cacheSize: number;
-  uptimeSec: number;
-  nodeVersion: string;
-  serverTime: string;
-  circuitBreakers?: CircuitBreakerMetric[];
-  engineTelemetry?: EngineTelemetryPayload;
-  codalAudit?: CodalAuditPayload | null;
-  logs: DebugEntry[];
-}
-
-interface DebugConsoleDrawerProps {
-  open: boolean;
-  onClose: () => void;
-  stocks: StockProfile[];
-  activeStock: StockProfile | null;
-  mirrors: MirrorProbeItem[];
-  probing: boolean;
-  onRunProbe: () => void;
-  onErrorCountChange?: (count: number) => void;
-  parseDiagnostics?: CodalParseDiagnostics | null;
-  initialTab?: DebugTab;
-  tabRequestNonce?: number;
-}
-
-type DebugTab = 'logs' | 'engine' | 'circuits' | 'codal' | 'telemetry' | 'mapping' | 'server' | 'state';
-type LogFilter = 'all' | 'error' | 'server' | 'client';
-
-function formatTimeMs(iso: string): string {
-  try {
-    const d = new Date(iso);
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}.${String(d.getMilliseconds()).padStart(3, '0')}`;
-  } catch {
-    return iso;
-  }
-}
-
-function prettyJsonMaybe(raw?: string): string {
-  if (!raw) return '';
-  try {
-    return JSON.stringify(JSON.parse(raw), null, 2);
-  } catch {
-    return raw;
-  }
-}
-
-function isSafeCodalLink(url?: string): boolean {
-  if (!url) return false;
-  return (
-    url.startsWith('https://codal.ir/') ||
-    url.startsWith('https://www.codal.ir/') ||
-    url.startsWith('https://excel.codal.ir/')
-  );
-}
-
-const DebugConsoleDrawer: React.FC<DebugConsoleDrawerProps> = ({
-  open,
-  onClose,
-  stocks,
-  activeStock,
-  mirrors,
-  probing,
-  onRunProbe,
-  onErrorCountChange,
-  parseDiagnostics = null,
-  initialTab,
-  tabRequestNonce,
-}) => {
-  const [tab, setTab] = useState<DebugTab>(initialTab ?? 'logs');
-  const [filter, setFilter] = useState<LogFilter>('all');
-  const [logSearch, setLogSearch] = useState('');
-  const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
-  const [codalFilter, setCodalFilter] = useState<'all' | 'accepted' | 'rejected'>('all');
-  const [codalSearch, setCodalSearch] = useState('');
-  const [mappingFilterCat, setMappingFilterCat] = useState<'all' | 'income' | 'balance' | 'cashflow'>('all');
-  const [mappingFilterYear, setMappingFilterYear] = useState<string>('all');
-  const [clientLogs, setClientLogs] = useState<DebugEntry[]>([]);
-  const [serverData, setServerData] = useState<ServerDebugPayload | null>(null);
-  const [telemetry, setTelemetry] = useState<ChartTelemetrySnapshot | null>(null);
-  const [fetchingServer, setFetchingServer] = useState(false);
-  const [resettingKey, setResettingKey] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (initialTab && tabRequestNonce) {
-      setTab(initialTab);
-    }
-  }, [initialTab, tabRequestNonce]);
-
-  useEffect(() => subscribeClientDebug(setClientLogs), []);
-  useEffect(() => subscribeChartTelemetry(setTelemetry), []);
-
-  const fetchServerLogs = useCallback(async () => {
-    setFetchingServer(true);
-    try {
-      const qs = activeStock?.symbol ? `?symbol=${encodeURIComponent(activeStock.symbol)}` : '';
-      const res = await fetch(`/api/debug/logs${qs}`);
-      if (!res.ok) return;
-      const data = (await res.json()) as ServerDebugPayload;
-      setServerData(data);
-    } catch {
-      // Ignore silent polling failure
-    } finally {
-      setFetchingServer(false);
-    }
-  }, [activeStock?.symbol]);
-
-  useEffect(() => {
-    if (!open) return;
-    void fetchServerLogs();
-    const timer = window.setInterval(() => {
-      void fetchServerLogs();
-    }, 3500);
-    return () => window.clearInterval(timer);
-  }, [open, fetchServerLogs]);
-
-  const combinedLogs = useMemo(() => {
-    const srv = serverData?.logs ?? [];
-    const merged = [...clientLogs, ...srv];
-    merged.sort((a, b) => b.ts.localeCompare(a.ts));
-    return merged;
-  }, [clientLogs, serverData]);
-
-  const errorCount = useMemo(
-    () => combinedLogs.filter((l) => l.level === 'error').length,
-    [combinedLogs],
-  );
-
-  const openCircuitCount = useMemo(
-    () => (serverData?.circuitBreakers ?? []).filter((c) => c.state === 'open').length,
-    [serverData],
-  );
-
-  useEffect(() => {
-    onErrorCountChange?.(errorCount);
-  }, [errorCount, onErrorCountChange]);
-
-  const filteredLogs = useMemo(() => {
-    const q = logSearch.trim().toLowerCase();
-    return combinedLogs.filter((entry) => {
-      if (filter === 'error' && entry.level !== 'error' && entry.level !== 'warn') return false;
-      if (filter === 'server' && entry.source !== 'server') return false;
-      if (filter === 'client' && entry.source !== 'client') return false;
-      if (!q) return true;
-      return (
-        entry.target.toLowerCase().includes(q) ||
-        entry.category.toLowerCase().includes(q) ||
-        entry.detail.toLowerCase().includes(q) ||
-        String(entry.status ?? '').toLowerCase().includes(q)
-      );
-    });
-  }, [combinedLogs, filter, logSearch]);
-
-  const filteredCodalItems = useMemo(() => {
-    const items = serverData?.codalAudit?.items ?? [];
-    const q = codalSearch.trim().toLowerCase();
-    return items.filter((item) => {
-      if (codalFilter === 'accepted' && !item.accepted) return false;
-      if (codalFilter === 'rejected' && item.accepted) return false;
-      if (!q) return true;
-      return (
-        item.title.toLowerCase().includes(q) ||
-        item.reason.toLowerCase().includes(q) ||
-        String(item.year ?? '').includes(q)
-      );
-    });
-  }, [serverData?.codalAudit, codalFilter, codalSearch]);
-
-  const storageKb = useMemo(() => safeStorage.sizeKb(), [open, stocks.length]);
-
-  const handleResetCircuit = async (key?: string) => {
-    setResettingKey(key ?? '__all__');
-    try {
-      const res = await trackedFetch('/api/debug/circuits/reset', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(key ? { key } : {}),
-      }, 'DEBUG_RESET');
-      if (res.ok) {
-        await fetchServerLogs();
-      }
-    } catch {
-      // Ignore
-    } finally {
-      setResettingKey(null);
-    }
-  };
-
-  const handleResetEngine = async (action: 'cache' | 'profiles' | 'pacing' | 'all', host?: string) => {
-    setResettingKey(`engine:${action}:${host ?? 'all'}`);
-    try {
-      const res = await trackedFetch('/api/debug/engine/reset', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(host ? { action, host } : { action }),
-      }, 'DEBUG_RESET');
-      if (res.ok) {
-        await fetchServerLogs();
-      }
-    } catch {
-      // Ignore
-    } finally {
-      setResettingKey(null);
-    }
-  };
-
-  const handleClearAll = async () => {
-    clearClientDebugLogs();
-    try {
-      await trackedFetch('/api/debug/logs', { method: 'DELETE' }, 'DEBUG_CLEAR');
-      await fetchServerLogs();
-    } catch {
-      // Ignore
-    }
-  };
-
-  const handleCopyReport = async () => {
-    const report = {
-      generatedAt: new Date().toISOString(),
-      mirrors,
-      circuitBreakers: serverData?.circuitBreakers ?? [],
-      engineTelemetry: serverData?.engineTelemetry ?? null,
-      codalAudit: serverData?.codalAudit ?? null,
-      chartTelemetry: telemetry,
-      server: serverData
-        ? {
-            proxyConfigured: serverData.proxyConfigured,
-            proxyHostMasked: serverData.proxyHostMasked,
-            cacheSize: serverData.cacheSize,
-            uptimeSec: serverData.uptimeSec,
-            nodeVersion: serverData.nodeVersion,
-          }
-        : null,
-      watchlistCount: stocks.length,
-      activeSymbol: activeStock
-        ? {
-            symbol: activeStock.symbol,
-            insCode: activeStock.insCode,
-            historyLen: activeStock.history.length,
-            financialsLen: activeStock.financials.length,
-            filingsLen: activeStock.filings.length,
-            navHoldingsLen: activeStock.navHoldings.length,
-          }
-        : null,
-      recentLogs: combinedLogs.slice(0, 80),
-    };
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Ignore clipboard permission errors
-    }
-  };
-
-  if (!open) return null;
-
-  const circuits = serverData?.circuitBreakers ?? [];
-  const mappingYears = Array.from(new Set((parseDiagnostics?.mappings ?? []).map((m) => m.year))).sort();
-  const filteredMappings = (parseDiagnostics?.mappings ?? []).filter((m) => {
-    if (mappingFilterCat !== 'all' && m.sheetCategory !== mappingFilterCat) return false;
-    if (mappingFilterYear !== 'all' && m.year !== mappingFilterYear) return false;
-    return true;
-  });
-
-  return (
-    <section
-      className="fixed bottom-0 inset-x-0 z-40 h-[48vh] min-h-[320px] max-h-[580px] bg-[#01090c] border-t-2 border-[#00e5ff] text-[#c8e4ea] flex flex-col shadow-2xl"
-      role="region"
-      aria-label="پنل دیباگ پیشرفته ترمینال"
-    >
-      {/* Header & Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#04151c] border-b border-[#0f2e38] shrink-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-[#00e5ff] ml-1">
-            <Bug className="w-4 h-4" />
-            <span>دیباگ پیشرفته</span>
-            {errorCount > 0 && (
-              <span className="px-1.5 py-0.5 text-[10px] font-numeric bg-[#ff4d4f]/20 text-[#ff4d4f] rounded border border-[#ff4d4f]/40">
-                {errorCount} خطا
-              </span>
-            )}
-            {openCircuitCount > 0 && (
-              <span className="px-1.5 py-0.5 text-[10px] font-numeric bg-[#f5c542]/20 text-[#f5c542] rounded border border-[#f5c542]/40">
-                {openCircuitCount} مدار باز
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1 text-[11px]">
-            {(
-              [
-                { id: 'logs', label: `بازرس API (${combinedLogs.length})` },
-                { id: 'engine', label: `موتور و کش (${serverData?.engineTelemetry?.cache.hitRatePct ?? 0}%)` },
-                { id: 'circuits', label: `مدارشکن‌ها (${circuits.length})` },
-                { id: 'codal', label: `فیلتر کدال (${serverData?.codalAudit?.totalScanned ?? 0})` },
-                { id: 'telemetry', label: `تله‌متری چارت${telemetry ? ` · ${telemetry.fps} FPS` : ''}` },
-                { id: 'mapping', label: `تطبیق اکسل (${parseDiagnostics?.mappings.length ?? 0})` },
-                { id: 'server', label: 'میرورها و سرور' },
-                { id: 'state', label: 'وضعیت حافظه' },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`px-2 py-1 rounded transition-colors whitespace-nowrap ${
-                  tab === t.id
-                    ? 'bg-[#00e5ff] text-black font-bold'
-                    : 'text-[#84a9b5] hover:text-white hover:bg-[#08242e]'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => void fetchServerLogs()}
-            title="بروزرسانی لاگ‌های سرور"
-            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded border border-[#0f2e38] text-[#a3cad3] hover:border-[#00e5ff]"
-          >
-            <RefreshCw className={`w-3 h-3 ${fetchingServer ? 'animate-spin' : ''}`} />
-            <span>بروزرسانی</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleCopyReport()}
-            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded border border-[#0f2e38] text-[#a3cad3] hover:border-[#00e5ff]"
-          >
-            {copied ? <Check className="w-3 h-3 text-[#00e676]" /> : <Copy className="w-3 h-3" />}
-            <span>{copied ? 'کپی شد' : 'کپی گزارش JSON'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleClearAll()}
-            title="پاکسازی لاگ‌ها"
-            className="p-1 rounded border border-[#0f2e38] text-[#84a9b5] hover:text-[#ff4d4f] hover:border-[#ff4d4f]/50"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="بستن دیباگ"
-            className="p-1 rounded border border-[#0f2e38] text-[#84a9b5] hover:text-white"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {/* Tab 1: Full API Request/Response Inspector */}
-      {tab === 'logs' && (
-        <div className="flex-1 min-h-0 flex flex-col">
-          <div className="px-3 py-1.5 bg-[#020c10] border-b border-[#0d2933] flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex items-center gap-1">
-              {(
-                [
-                  { id: 'all', label: 'همه' },
-                  { id: 'error', label: 'خطا / هشدار' },
-                  { id: 'client', label: 'مرورگر (Body Inspector)' },
-                  { id: 'server', label: 'سرور' },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setFilter(f.id)}
-                  className={`px-2 py-0.5 rounded border ${
-                    filter === f.id
-                      ? 'border-[#00e5ff] bg-[#00e5ff]/15 text-[#00e5ff]'
-                      : 'border-transparent text-[#6e93a0] hover:text-white'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-            <div className="relative w-60 max-w-full">
-              <Search className="w-3 h-3 absolute right-2 top-1/2 -translate-y-1/2 text-[#4b6d7a]" />
-              <input
-                type="text"
-                value={logSearch}
-                onChange={(e) => setLogSearch(e.target.value)}
-                placeholder="جستجو در URL، وضعیت یا جزئیات..."
-                className="w-full pr-7 pl-2 py-0.5 text-[11px] rounded border border-[#0f2e38] bg-[#04151c] text-[#d8eef2] placeholder:text-[#4b6d7a] focus:outline-none focus:border-[#00e5ff]"
-              />
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto divide-y divide-[#0a212a] font-numeric text-[11px]">
-            {filteredLogs.length === 0 ? (
-              <div className="p-6 text-center text-[#5c7f8c] font-sans">هیچ لاگی مطابق فیلتر یافت نشد.</div>
-            ) : (
-              filteredLogs.map((entry) => {
-                const isExpanded = expandedLogId === entry.id;
-                const hasDetails = Boolean(
-                  entry.requestBodyPreview || entry.responseBodyPreview || entry.responseHeaders,
-                );
-                const levelColor =
-                  entry.level === 'error'
-                    ? 'text-[#ff4d4f]'
-                    : entry.level === 'warn'
-                      ? 'text-[#f5c542]'
-                      : entry.level === 'ok'
-                        ? 'text-[#00e676]'
-                        : 'text-[#38bdf8]';
-                return (
-                  <div key={entry.id} className="hover:bg-[#051a22]/60">
-                    <button
-                      type="button"
-                      onClick={() => setExpandedLogId(isExpanded ? null : entry.id)}
-                      className="w-full text-right px-3 py-1.5 flex items-center gap-2"
-                    >
-                      <span className="text-[#4b6d7a] shrink-0">{isExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronLeft className="w-3 h-3" />}</span>
-                      <span className="text-[#5c7f8c] shrink-0" dir="ltr">{formatTimeMs(entry.ts)}</span>
-                      <span className={`px-1 py-0.5 rounded text-[9px] shrink-0 uppercase ${entry.source === 'server' ? 'bg-[#0f2e38] text-[#8ad8ea]' : 'bg-[#1a2b44] text-[#93c5fd]'}`}>
-                        {entry.source}
-                      </span>
-                      <span className={`font-bold shrink-0 ${levelColor}`}>
-                        {entry.method ? `${entry.method} ` : ''}{entry.status ?? entry.level.toUpperCase()}
-                      </span>
-                      <span className="text-[#00e5ff] shrink-0">[{entry.category}]</span>
-                      <span className="text-[#d8eef2] truncate flex-1 text-left" dir="ltr">{entry.target}</span>
-                      {entry.latencyMs !== undefined && (
-                        <span className={`shrink-0 ${entry.latencyMs > 2000 ? 'text-[#f5c542]' : 'text-[#6e93a0]'}`} dir="ltr">
-                          {entry.latencyMs}ms
-                        </span>
-                      )}
-                      {hasDetails && (
-                        <span className="text-[9px] px-1 rounded border border-[#1a4957] text-[#84a9b5] shrink-0">JSON</span>
-                      )}
-                    </button>
-                    {isExpanded && (
-                      <div className="px-6 pb-3 pt-1 space-y-2 bg-[#020a0d] text-[11px]">
-                        <div className="text-[#b4d6de] font-sans">{entry.detail}</div>
-                        {entry.responseHeaders && Object.keys(entry.responseHeaders).length > 0 && (
-                          <div>
-                            <div className="text-[10px] text-[#6e93a0] mb-1">Response Headers</div>
-                            <pre className="p-2 rounded bg-[#04151c] border border-[#0f2e38] text-[10px] overflow-x-auto text-[#8ad8ea]" dir="ltr">
-                              {JSON.stringify(entry.responseHeaders, null, 2)}
-                            </pre>
-                          </div>
-                        )}
-                        {entry.requestBodyPreview && (
-                          <div>
-                            <div className="text-[10px] text-[#6e93a0] mb-1">Request Body</div>
-                            <pre className="p-2 rounded bg-[#04151c] border border-[#0f2e38] text-[10px] max-h-40 overflow-auto text-[#f5c542]" dir="ltr">
-                              {prettyJsonMaybe(entry.requestBodyPreview)}
-                            </pre>
-                          </div>
-                        )}
-                        {entry.responseBodyPreview && (
-                          <div>
-                            <div className="text-[10px] text-[#6e93a0] mb-1">
-                              Response Body Preview {entry.responseBytes ? `(${entry.responseBytes} bytes)` : ''}
-                            </div>
-                            <pre className="p-2 rounded bg-[#04151c] border border-[#0f2e38] text-[10px] max-h-52 overflow-auto text-[#00e676]" dir="ltr">
-                              {prettyJsonMaybe(entry.responseBodyPreview)}
-                            </pre>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Tab 2: Per-Endpoint Circuit Breaker Management */}
-      {/* Tab 1.5: HTTP Engine, Sticky Browser Profiles, Cache & iran-bourse-mcp Parsers */}
-      {tab === 'engine' && (
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className="px-3 py-2 bg-[#020c10] border-b border-[#0d2933] flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 text-[#a3cad3]">
-              <Server className="w-4 h-4 text-[#00e5ff]" />
-              <span>پروفایل مرورگر چسبنده به میزبان، کش شرطی (ETag/304/SWR)، ادغام درخواست‌ها و پارسرهای iran-bourse-mcp</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => void handleResetEngine('profiles')}
-                disabled={resettingKey !== null}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded border border-[#00e5ff]/40 text-[#00e5ff] hover:bg-[#00e5ff]/15 disabled:opacity-50"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>چرخش پروفایل‌ها</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleResetEngine('cache')}
-                disabled={resettingKey !== null}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded border border-[#f5c542]/40 text-[#f5c542] hover:bg-[#f5c542]/15 disabled:opacity-50"
-              >
-                <Trash2 className="w-3 h-3" />
-                <span>پاک‌سازی کش HTTP</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleResetEngine('pacing')}
-                disabled={resettingKey !== null}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded border border-[#00e676]/40 text-[#00e676] hover:bg-[#00e676]/15 disabled:opacity-50"
-              >
-                <RefreshCw className="w-3 h-3" />
-                <span>بازنشانی صف و سلامت</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-auto p-3 space-y-3">
-            {(() => {
-              const eng = serverData?.engineTelemetry;
-              if (!eng) {
-                return (
-                  <div className="p-6 text-center text-xs text-[#6e93a0]">
-                    در حال دریافت متریک‌های موتور داده از سرور...
-                  </div>
-                );
-              }
-              return (
-                <>
-                  {/* Cache & Coalescing KPIs */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px] font-numeric">
-                    <div className="p-2.5 rounded bg-[#04151c] border border-[#0f2e38]">
-                      <div className="font-sans text-[#6e93a0]">نرخ اصابت کش</div>
-                      <div className="text-base font-bold text-[#00e676] mt-0.5">{eng.cache.hitRatePct}%</div>
-                      <div className="text-[10px] text-[#6e93a0]">{eng.cache.hits} HIT / {eng.cache.misses} MISS</div>
-                    </div>
-                    <div className="p-2.5 rounded bg-[#04151c] border border-[#0f2e38]">
-                      <div className="font-sans text-[#6e93a0]">بازاعتبارسنجی 304</div>
-                      <div className="text-base font-bold text-[#00e5ff] mt-0.5">{eng.cache.revalidated304}</div>
-                      <div className="text-[10px] text-[#6e93a0]">ETag / Last-Mod</div>
-                    </div>
-                    <div className="p-2.5 rounded bg-[#04151c] border border-[#0f2e38]">
-                      <div className="font-sans text-[#6e93a0]">پاسخ پشتیبان SWR</div>
-                      <div className="text-base font-bold text-[#f5c542] mt-0.5">{eng.cache.staleServed}</div>
-                      <div className="text-[10px] text-[#6e93a0]">بدون معطلی کاربر</div>
-                    </div>
-                    <div className="p-2.5 rounded bg-[#04151c] border border-[#0f2e38]">
-                      <div className="font-sans text-[#6e93a0]">درخواست ادغام‌شده</div>
-                      <div className="text-base font-bold text-[#d8eef2] mt-0.5">{eng.cache.coalesced}</div>
-                      <div className="text-[10px] text-[#6e93a0]">در حال پرواز: {eng.cache.inFlight}</div>
-                    </div>
-                    <div className="p-2.5 rounded bg-[#04151c] border border-[#0f2e38]">
-                      <div className="font-sans text-[#6e93a0]">حجم کش HTTP</div>
-                      <div className="text-base font-bold text-[#d8eef2] mt-0.5">{eng.cache.bytesKb} KB</div>
-                      <div className="text-[10px] text-[#6e93a0]">{eng.cache.entries} / {eng.cache.maxEntries} ورودی</div>
-                    </div>
-                    <div className="p-2.5 rounded bg-[#04151c] border border-[#0f2e38]">
-                      <div className="font-sans text-[#6e93a0]">میزبان‌های فعال</div>
-                      <div className="text-base font-bold text-[#00e5ff] mt-0.5">{eng.hosts.length}</div>
-                      <div className="text-[10px] text-[#6e93a0]">حذف LRU: {eng.cache.evictions}</div>
-                    </div>
-                  </div>
-
-                  {/* Parser & Fallback Counters */}
-                  <div className="p-2.5 rounded bg-[#04151c] border border-[#0f2e38]">
-                    <div className="text-[11px] font-bold text-[#00e5ff] mb-2">آمار پارسرها و فال‌بک‌های iran-bourse-mcp</div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-[11px] font-numeric">
-                      <div>
-                        <span className="font-sans text-[#6e93a0] block">نرمال‌سازی فارسی/عربی</span>
-                        <span className="text-[#d8eef2] font-bold">{eng.parsers.persianNormalizations}</span>
-                      </div>
-                      <div>
-                        <span className="font-sans text-[#6e93a0] block">اصلاح تله TSETMC</span>
-                        <span className="text-[#00e676] font-bold">{eng.parsers.tsetmcTrapsPatched}</span>
-                      </div>
-                      <div>
-                        <span className="font-sans text-[#6e93a0] block">غنی‌سازی webgw</span>
-                        <span className="text-[#00e5ff] font-bold">{eng.parsers.webgwEnrichments}</span>
-                      </div>
-                      <div>
-                        <span className="font-sans text-[#6e93a0] block">فال‌بک webgw</span>
-                        <span className="text-[#f5c542] font-bold">{eng.parsers.webgwFallbacks}</span>
-                      </div>
-                      <div>
-                        <span className="font-sans text-[#6e93a0] block">فال‌بک old.tsetmc</span>
-                        <span className="text-[#f5c542] font-bold">{eng.parsers.oldTsetmcFallbacks}</span>
-                      </div>
-                      <div>
-                        <span className="font-sans text-[#6e93a0] block">دلتای سهامداران</span>
-                        <span className="text-[#d8eef2] font-bold">{eng.parsers.shareholderDeltasComputed}</span>
-                      </div>
-                      <div>
-                        <span className="font-sans text-[#6e93a0] block">قرارداد اختیار پارس‌شده</span>
-                        <span className="text-[#d8eef2] font-bold">{eng.parsers.optionContractsParsed}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Per-Host Sticky Profile & Health Table */}
-                  <div className="rounded border border-[#0f2e38] overflow-auto">
-                    {eng.hosts.length === 0 ? (
-                      <div className="p-5 text-center text-xs text-[#6e93a0]">هنوز درخواستی از موتور جدید عبور نکرده است.</div>
-                    ) : (
-                      <table className="w-full text-right text-[11px] font-numeric">
-                        <thead className="sticky top-0 bg-[#04151c] text-[#6e93a0] border-b border-[#0f2e38]">
-                          <tr>
-                            <th className="px-2.5 py-2 font-sans">میزبان</th>
-                            <th className="px-2.5 py-2 font-sans">پروفایل چسبنده فعال</th>
-                            <th className="px-2.5 py-2 font-sans">سلامت</th>
-                            <th className="px-2.5 py-2">EWMA</th>
-                            <th className="px-2.5 py-2">فاصله صف</th>
-                            <th className="px-2.5 py-2">موفق / خطا</th>
-                            <th className="px-2.5 py-2">403 / 429</th>
-                            <th className="px-2.5 py-2 font-sans">Retry-After</th>
-                            <th className="px-2.5 py-2 font-sans">اقدام</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#0a212a]">
-                          {eng.hosts.map((h) => {
-                            const barColor =
-                              h.healthScore >= 75
-                                ? 'bg-[#00e676]'
-                                : h.healthScore >= 40
-                                  ? 'bg-[#f5c542]'
-                                  : 'bg-[#ff4d4f]';
-                            return (
-                              <tr key={h.host} className="hover:bg-[#051a22]/60">
-                                <td className="px-2.5 py-2 text-left text-[#00e5ff] font-bold" dir="ltr">{h.host}</td>
-                                <td className="px-2.5 py-2 text-left" dir="ltr">
-                                  <div className="text-[#d8eef2]">{h.profileLabel}</div>
-                                  <div className="text-[10px] text-[#6e93a0]">
-                                    {h.sessionId} · {h.sessionRequests} req · TTL {h.sessionExpiresInSec}s · rot:{h.rotations} ({h.lastRotatedReason})
-                                  </div>
-                                </td>
-                                <td className="px-2.5 py-2 min-w-[90px]">
-                                  <div className="flex items-center gap-1.5">
-                                    <div className="flex-1 h-1.5 rounded bg-[#0a212a] overflow-hidden">
-                                      <div className={`h-full ${barColor}`} style={{ width: `${h.healthScore}%` }} />
-                                    </div>
-                                    <span className="text-[10px]">{h.healthScore}</span>
-                                  </div>
-                                </td>
-                                <td className="px-2.5 py-2">{h.ewmaLatencyMs} ms</td>
-                                <td className="px-2.5 py-2">{h.currentGapMs} ms</td>
-                                <td className="px-2.5 py-2">
-                                  <span className="text-[#00e676]">{h.okCount}</span>
-                                  <span className="text-[#6e93a0]"> / </span>
-                                  <span className={h.failCount > 0 ? 'text-[#ff4d4f]' : 'text-[#6e93a0]'}>{h.failCount}</span>
-                                  {h.status304Count > 0 && <span className="text-[#00e5ff] mr-1">({h.status304Count}×304)</span>}
-                                </td>
-                                <td className="px-2.5 py-2">
-                                  <span className={h.status403Count > 0 ? 'text-[#f5c542]' : 'text-[#6e93a0]'}>{h.status403Count}</span>
-                                  <span className="text-[#6e93a0]"> / </span>
-                                  <span className={h.status429Count > 0 ? 'text-[#ff4d4f]' : 'text-[#6e93a0]'}>{h.status429Count}</span>
-                                </td>
-                                <td className="px-2.5 py-2">
-                                  {h.retryAfterSec > 0 ? (
-                                    <span className="px-1.5 py-0.5 rounded bg-[#ff4d4f]/15 text-[#ff4d4f] border border-[#ff4d4f]/40">
-                                      {h.retryAfterSec}s
-                                    </span>
-                                  ) : (
-                                    <span className="text-[#00e676]">آزاد</span>
-                                  )}
-                                </td>
-                                <td className="px-2.5 py-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleResetEngine('profiles', h.host)}
-                                    disabled={resettingKey !== null}
-                                    className="px-2 py-0.5 text-[10px] rounded border border-[#0f2e38] text-[#a3cad3] hover:border-[#00e5ff] hover:text-white disabled:opacity-50"
-                                  >
-                                    چرخش
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                </>
-              );
-            })()}
-          </div>
-        </div>
-      )}
-
-      {tab === 'circuits' && (
-        <div className="flex-1 min-h-0 flex flex-col">
-          <div className="px-3 py-2 bg-[#020c10] border-b border-[#0d2933] flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 text-[#a3cad3]">
-              <ShieldAlert className="w-4 h-4 text-[#00e5ff]" />
-              <span>مدارشکن‌ها به‌تفکیک اندپوینت ایزوله شده‌اند؛ خطای GetTrade دیگر BestLimits یا ClosingPrice را مسدود نمی‌کند.</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleResetCircuit()}
-              disabled={resettingKey !== null}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] rounded border border-[#00e5ff]/50 text-[#00e5ff] hover:bg-[#00e5ff]/15 disabled:opacity-50"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>بازنشانی همه</span>
-            </button>
-          </div>
-
-          <div className="flex-1 overflow-auto">
-            {circuits.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[#6e93a0]">هنوز درخواستی از اندپوینت‌های سرور عبور نکرده است.</div>
-            ) : (
-              <table className="w-full text-right text-[11px] font-numeric">
-                <thead className="sticky top-0 bg-[#04151c] text-[#6e93a0] border-b border-[#0f2e38]">
-                  <tr>
-                    <th className="px-3 py-2 font-sans">کلید اندپوینت</th>
-                    <th className="px-3 py-2 font-sans">وضعیت</th>
-                    <th className="px-3 py-2">موفق</th>
-                    <th className="px-3 py-2">خطا</th>
-                    <th className="px-3 py-2">پیاپی</th>
-                    <th className="px-3 py-2">تاخیر میانگین</th>
-                    <th className="px-3 py-2 font-sans">آخرین خطا</th>
-                    <th className="px-3 py-2 font-sans">اقدام</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#0a212a]">
-                  {circuits.map((c) => (
-                    <tr key={c.key} className="hover:bg-[#051a22]/60">
-                      <td className="px-3 py-2 text-left text-[#d8eef2]" dir="ltr">
-                        <span className="text-[#6e93a0]">{c.host}</span>
-                        <span className="text-[#00e5ff] font-bold">:{c.group}</span>
-                      </td>
-                      <td className="px-3 py-2">
-                        <span
-                          className={`px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase ${
-                            c.state === 'open'
-                              ? 'border-[#ff4d4f]/50 bg-[#ff4d4f]/15 text-[#ff4d4f]'
-                              : c.state === 'half-open'
-                                ? 'border-[#f5c542]/50 bg-[#f5c542]/15 text-[#f5c542]'
-                                : 'border-[#00e676]/40 bg-[#00e676]/10 text-[#00e676]'
-                          }`}
-                        >
-                          {c.state}
-                          {c.state === 'open' ? ` (${c.cooldownRemainingSec}s)` : ''}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2 text-[#00e676]">{c.successes}</td>
-                      <td className="px-3 py-2 text-[#ff4d4f]">{c.failures}</td>
-                      <td className="px-3 py-2 text-[#f5c542]">{c.consecutiveFails}</td>
-                      <td className="px-3 py-2 text-[#b4d6de]" dir="ltr">{c.avgLatencyMs}ms</td>
-                      <td className="px-3 py-2 text-[#84a9b5] font-sans truncate max-w-[220px]">{c.lastError ?? '—'}</td>
-                      <td className="px-3 py-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleResetCircuit(c.key)}
-                          disabled={resettingKey === c.key}
-                          className="px-2 py-0.5 text-[10px] rounded border border-[#1a4957] text-[#00e5ff] hover:border-[#00e5ff]"
-                        >
-                          Reset
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Tab 3: Live Codal Filing Filter & Rejection Audit */}
-      {tab === 'codal' && (
-        <div className="flex-1 min-h-0 flex flex-col">
-          <div className="px-3 py-1.5 bg-[#020c10] border-b border-[#0d2933] flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex items-center gap-2">
-              <FileSearch className="w-3.5 h-3.5 text-[#00e5ff]" />
-              {serverData?.codalAudit ? (
-                <span className="text-[#a3cad3] font-numeric">
-                  نماد: <b className="text-[#00e5ff] font-sans">{serverData.codalAudit.symbol}</b> · اسکن: {serverData.codalAudit.totalScanned} · پذیرفته: <b className="text-[#00e676]">{serverData.codalAudit.acceptedCount}</b> · ردشده: <b className="text-[#ff4d4f]">{serverData.codalAudit.rejectedCount}</b> · مسیر: {serverData.codalAudit.querySummary}{serverData.codalAudit.issuerProfile ? ` · قالب: ${serverData.codalAudit.issuerProfile}` : ''}{serverData.codalAudit.unmatchedSample?.length ? ` · ردیف‌های تطبیق‌نیافته: ${serverData.codalAudit.unmatchedSample.length}` : ''}
-                </span>
-              ) : (
-                <span className="text-[#6e93a0]">هنوز اسکن چندساله کدال اجرا نشده است.</span>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5">
-              {(
-                [
-                  { id: 'all', label: 'همه' },
-                  { id: 'accepted', label: 'پذیرفته‌شده' },
-                  { id: 'rejected', label: 'ردشده' },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setCodalFilter(f.id)}
-                  className={`px-2 py-0.5 rounded border ${
-                    codalFilter === f.id
-                      ? 'border-[#00e5ff] bg-[#00e5ff]/15 text-[#00e5ff]'
-                      : 'border-transparent text-[#6e93a0] hover:text-white'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-              <input
-                type="text"
-                value={codalSearch}
-                onChange={(e) => setCodalSearch(e.target.value)}
-                placeholder="جستجو در عنوان یا دلیل..."
-                className="w-44 px-2 py-0.5 rounded border border-[#0f2e38] bg-[#04151c] text-[#d8eef2] placeholder:text-[#4b6d7a]"
-              />
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-auto">
-            {filteredCodalItems.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[#6e93a0]">
-                اطلاعیه‌ای برای نمایش وجود ندارد. از تب کدال یا استراتژی دکمه «دریافت چندساله» را اجرا کنید.
-              </div>
-            ) : (
-              <table className="w-full text-right text-[11px]">
-                <thead className="sticky top-0 bg-[#04151c] text-[#6e93a0] border-b border-[#0f2e38]">
-                  <tr>
-                    <th className="px-3 py-2">وضعیت</th>
-                    <th className="px-3 py-2">سال مالی</th>
-                    <th className="px-3 py-2">عنوان اطلاعیه</th>
-                    <th className="px-3 py-2">دلیل پذیرش / رد</th>
-                    <th className="px-3 py-2">اکسل</th>
-                    <th className="px-3 py-2">لینک</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#0a212a]">
-                  {filteredCodalItems.map((item, idx) => (
-                    <tr key={`${item.tracingNo ?? idx}-${idx}`} className="hover:bg-[#051a22]/60">
-                      <td className="px-3 py-1.5 whitespace-nowrap">
-                        <span
-                          className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${
-                            item.accepted
-                              ? 'border-[#00e676]/40 bg-[#00e676]/15 text-[#00e676]'
-                              : 'border-[#ff4d4f]/40 bg-[#ff4d4f]/10 text-[#ff4d4f]'
-                          }`}
-                        >
-                          {item.accepted ? 'پذیرفته' : 'ردشده'}
-                        </span>
-                      </td>
-                      <td className="px-3 py-1.5 font-numeric text-[#00e5ff]">{item.year ?? '—'}</td>
-                      <td className="px-3 py-1.5 text-[#d8eef2] max-w-[360px] truncate" title={item.title}>
-                        {item.title}
-                      </td>
-                      <td className="px-3 py-1.5 text-[#a3cad3]">{item.reason}</td>
-                      <td className="px-3 py-1.5 font-numeric">{item.hasExcel ? '✓' : '—'}</td>
-                      <td className="px-3 py-1.5">
-                        {isSafeCodalLink(item.url) ? (
-                          <a
-                            href={item.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-0.5 text-[#00e5ff] hover:underline"
-                          >
-                            کدال
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Tab 4: Live Chart Telemetry */}
-      {tab === 'telemetry' && (
-        <div className="flex-1 overflow-y-auto p-4">
-          {!telemetry ? (
-            <div className="p-6 text-center text-xs text-[#6e93a0] flex items-center justify-center gap-2">
-              <Activity className="w-4 h-4 text-[#00e5ff]" />
-              <span>برای مشاهده تله‌متری زنده چارت، وارد تب «داشبورد بازار و قیمت» شوید.</span>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 font-numeric text-xs">
-              {[
-                { label: 'نرخ فریم (FPS)', val: `${telemetry.fps}`, accent: telemetry.fps >= 45 ? 'text-[#00e676]' : 'text-[#f5c542]' },
-                { label: 'ابعاد بوم', val: `${telemetry.canvasWidth}×${telemetry.canvasHeight}` },
-                { label: 'نسبت پیکسل (DPR)', val: `${telemetry.dpr.toFixed(2)}` },
-                { label: 'کل کندل‌ها', val: `${telemetry.barsLen}` },
-                { label: 'بازه نمایش', val: `${telemetry.startIdx} → ${telemetry.endIdx}` },
-                { label: 'تعداد قابل مشاهده', val: `${telemetry.visibleCount.toFixed(1)}` },
-                { label: 'rightEdgeIdx', val: `${telemetry.rightEdgeIdx.toFixed(2)}` },
-                { label: 'سطح زوم', val: `${telemetry.zoomPct.toFixed(0)}%` },
-                { label: 'تایم‌فریم / واحد', val: `${telemetry.timeframe} / ${telemetry.denomination}` },
-                { label: 'قفل اسکرول', val: telemetry.scrollLockActive ? 'فعال ✓' : 'غیرفعال', accent: telemetry.scrollLockActive ? 'text-[#00e676]' : 'text-[#f5c542]' },
-                { label: 'SMC BoS / CHoCH', val: `${telemetry.sinaSmcBosCount} / ${telemetry.sinaSmcChochCount}` },
-                { label: 'HTF PO3', val: telemetry.sinaPo3Enabled ? `${telemetry.sinaPo3Timeframe} (${telemetry.sinaPo3Count})` : 'خاموش' },
-                { label: 'BaseCanvas ms', val: `${(telemetry.baseDrawMs ?? 0).toFixed(2)} ms`, accent: (telemetry.baseDrawMs ?? 0) <= 12 ? 'text-[#00e676]' : 'text-[#f5c542]' },
-                { label: 'OverlayCanvas ms', val: `${(telemetry.overlayDrawMs ?? 0).toFixed(2)} ms`, accent: (telemetry.overlayDrawMs ?? 0) <= 6 ? 'text-[#00e676]' : 'text-[#f5c542]' },
-                { label: 'SMC Calc ms', val: `${(telemetry.smcCalcMs ?? 0).toFixed(2)} ms` },
-                { label: 'فریم‌های افتاده', val: `${telemetry.droppedFrames ?? 0}`, accent: (telemetry.droppedFrames ?? 0) === 0 ? 'text-[#00e676]' : 'text-[#ff5252]' },
-              ].map((tile) => (
-                <div key={tile.label} className="p-2.5 rounded-lg bg-[#04151c] border border-[#0f2e38]">
-                  <div className="text-[10px] text-[#6e93a0] font-sans">{tile.label}</div>
-                  <div className={`text-sm font-bold mt-1 ${tile.accent ?? 'text-[#00e5ff]'}`} dir="ltr">
-                    {tile.val}
-                  </div>
-                </div>
-              ))}
-              <div className="col-span-2 sm:col-span-4 lg:col-span-6 p-3 rounded-lg bg-[#04151c] border border-[#0f2e38]">
-                <div className="text-[10px] text-[#6e93a0] font-sans mb-1.5">اندیکاتورهای فعال ({telemetry.activeIndicators.length})</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {telemetry.activeIndicators.map((name) => (
-                    <span key={name} className="px-2 py-0.5 text-[11px] rounded bg-[#020c10] border border-[#1a4957] text-[#00e5ff]">
-                      {name}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Tab 5: Excel Mapping Diagnostics */}
-      {tab === 'mapping' && (
-        <div className="flex-1 min-h-0 flex flex-col">
-          <div className="px-3 py-1.5 bg-[#020c10] border-b border-[#0d2933] flex flex-wrap items-center gap-2 text-[11px]">
-            <select
-              value={mappingFilterCat}
-              onChange={(e) => setMappingFilterCat(e.target.value as 'all' | 'income' | 'balance' | 'cashflow')}
-              className="px-2 py-0.5 rounded border border-[#0f2e38] bg-[#04151c] text-[#d8eef2]"
-            >
-              <option value="all">همه صورت‌ها</option>
-              <option value="income">سود و زیان</option>
-              <option value="balance">ترازنامه</option>
-              <option value="cashflow">جریان نقد</option>
-            </select>
-            <select
-              value={mappingFilterYear}
-              onChange={(e) => setMappingFilterYear(e.target.value)}
-              className="px-2 py-0.5 rounded border border-[#0f2e38] bg-[#04151c] text-[#d8eef2]"
-            >
-              <option value="all">همه سال‌ها</option>
-              {mappingYears.map((y) => (
-                <option key={y} value={y}>{y}</option>
-              ))}
-            </select>
-            <span className="text-[#6e93a0] font-numeric">
-              ستون‌های میان‌دوره‌ای ردشده: {parseDiagnostics?.rejectedInterimColumns ?? 0}
-            </span>
-          </div>
-          <div className="flex-1 overflow-auto">
-            {filteredMappings.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[#6e93a0]">هنوز لاگ تطبیق اکسل ثبت نشده است.</div>
-            ) : (
-              <table className="w-full text-right text-[11px]">
-                <thead className="sticky top-0 bg-[#04151c] text-[#6e93a0] border-b border-[#0f2e38]">
-                  <tr>
-                    <th className="px-3 py-1.5">سال</th>
-                    <th className="px-3 py-1.5">فیلد استاندارد</th>
-                    <th className="px-3 py-1.5">ردیف منبع</th>
-                    <th className="px-3 py-1.5">مقدار (میلیارد ریال)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#0a212a] font-numeric">
-                  {filteredMappings.slice(0, 200).map((m, i) => (
-                    <tr key={i} className="hover:bg-[#051a22]/60">
-                      <td className="px-3 py-1 text-[#00e5ff]">{m.year}</td>
-                      <td className="px-3 py-1 font-sans text-[#d8eef2]">{m.field}</td>
-                      <td className="px-3 py-1 font-sans text-[#84a9b5] truncate max-w-[260px]" title={`${m.sheetName} · ${m.matchedLabel}`}>
-                        {m.sheetName} · {m.matchedLabel}
-                      </td>
-                      <td className="px-3 py-1 text-[#00e676]" dir="ltr">{m.valueBillionRial}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Tab 6: Mirrors & Server */}
-      {tab === 'server' && (
-        <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[#00e5ff] font-bold">
-              <Server className="w-4 h-4" />
-              <span>وضعیت میرورهای رسمی و سرور</span>
-            </div>
-            <button
-              type="button"
-              onClick={onRunProbe}
-              disabled={probing}
-              className="px-2.5 py-1 rounded border border-[#00e5ff]/50 text-[#00e5ff] hover:bg-[#00e5ff]/15 disabled:opacity-50"
-            >
-              {probing ? 'در حال تست...' : 'اجرای تست اتصال (Probe)'}
-            </button>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {mirrors.map((m) => (
-              <div key={m.host} className="p-3 rounded-lg bg-[#04151c] border border-[#0f2e38] font-numeric">
-                <div className="flex items-center justify-between">
-                  <span className="text-[#d8eef2]" dir="ltr">{m.host}</span>
-                  <span className={m.reachable ? 'text-[#00e676]' : 'text-[#ff4d4f]'}>
-                    {m.reachable ? 'متصل' : 'ناموفق'}
-                  </span>
-                </div>
-                <div className="text-[11px] text-[#6e93a0] mt-1">
-                  تاخیر: {m.latencyMs}ms · مدار: {m.circuitState ?? 'closed'}
-                </div>
-                {m.reason && <div className="text-[11px] text-[#f5c542] mt-1 font-sans">{m.reason}</div>}
-              </div>
-            ))}
-          </div>
-          {serverData && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-numeric text-[11px]">
-              <div className="p-2.5 rounded bg-[#04151c] border border-[#0f2e38]">
-                <div className="text-[#6e93a0]">Node.js</div>
-                <div className="text-[#00e5ff] mt-0.5">{serverData.nodeVersion}</div>
-              </div>
-              <div className="p-2.5 rounded bg-[#04151c] border border-[#0f2e38]">
-                <div className="text-[#6e93a0]">Uptime</div>
-                <div className="text-[#00e5ff] mt-0.5">{serverData.uptimeSec}s</div>
-              </div>
-              <div className="p-2.5 rounded bg-[#04151c] border border-[#0f2e38]">
-                <div className="text-[#6e93a0]">Cache Entries</div>
-                <div className="text-[#00e5ff] mt-0.5">{serverData.cacheSize}</div>
-              </div>
-              <div className="p-2.5 rounded bg-[#04151c] border border-[#0f2e38]">
-                <div className="text-[#6e93a0]">Proxy</div>
-                <div className="text-[#00e5ff] mt-0.5">{serverData.proxyConfigured ? serverData.proxyHostMasked : 'مستقیم'}</div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Tab 7: State & Storage */}
-      {tab === 'state' && (
-        <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-numeric">
-          <div className="p-3 rounded-lg bg-[#04151c] border border-[#0f2e38] space-y-1.5">
-            <div className="text-[#00e5ff] font-sans font-bold">حافظه محلی مرورگر (localStorage)</div>
-            <div>حجم مصرف‌شده: {storageKb} KB</div>
-            <div>تعداد نمادهای دیده‌بان: {stocks.length}</div>
-          </div>
-          {activeStock && (
-            <div className="p-3 rounded-lg bg-[#04151c] border border-[#0f2e38] space-y-1.5">
-              <div className="text-[#00e5ff] font-sans font-bold">نماد فعال: {activeStock.symbol}</div>
-              <div>insCode: {activeStock.insCode}</div>
-              <div>تاریخچه قیمت: {activeStock.history.length} روز</div>
-              <div>صورت‌های مالی: {activeStock.financials.length} سال</div>
-              <div>اطلاعیه‌ها: {activeStock.filings.length}</div>
-            </div>
-          )}
-        </div>
-      )}
-    </section>
   );
 };
 
@@ -46003,7 +50264,7 @@ const Models3DSensitivityView: React.FC<Models3DSensitivityViewProps> = ({
       }),
     [rawAllStocks, adjustEventsBySymbol],
   );
-  const [unit, setUnit] = useState<M3dDisplayUnit>(currencyUnit === 'toman' ? 'toman' : 'rial');
+  const [unit, setUnit] = useState<M3dDisplayUnit>(currencyUnit);
   const [sectorFilter, setSectorFilter] = useState<string>('ALL');
   const [savedMap, setSavedMap] = useState<Record<string, Partial<Models3DAssumptions>>>(() =>
     loadSavedM3dMap(),
@@ -46941,13 +51202,15 @@ const Models3DSensitivityView: React.FC<Models3DSensitivityViewProps> = ({
                 </div>
               </label>
               <label className="m3d-field">
-                <span>حساسیت درآمد به دلار ({a.fxPassThroughPct}٪):</span>
+                <span>حساسیت درآمد به دلار (٪ — ۰ تا ۱۰۰):</span>
                 <input
-                  type="range"
+                  type="number"
+                  className="m3d-input"
                   min={0}
                   max={100}
+                  step={1}
                   value={a.fxPassThroughPct}
-                  onChange={(e) => updateA({ fxPassThroughPct: Number(e.target.value) })}
+                  onChange={(e) => updateA({ fxPassThroughPct: m3dClamp(Number(e.target.value) || 0, 0, 100) })}
                 />
               </label>
               <label className="m3d-field">
@@ -47041,23 +51304,27 @@ const Models3DSensitivityView: React.FC<Models3DSensitivityViewProps> = ({
           controls={
             <div className="m3d-ctrl-grid">
               <label className="m3d-field">
-                <span>رشد مقداری دستی ({a.volumeGrowthPct}٪):</span>
+                <span>رشد مقداری دستی (٪ — ۲۵- تا ۴۵):</span>
                 <input
-                  type="range"
+                  type="number"
+                  className="m3d-input"
                   min={-25}
                   max={45}
+                  step={1}
                   value={a.volumeGrowthPct}
-                  onChange={(e) => updateA({ volumeGrowthPct: Number(e.target.value) })}
+                  onChange={(e) => updateA({ volumeGrowthPct: m3dClamp(Number(e.target.value) || 0, -25, 45) })}
                 />
               </label>
               <label className="m3d-field">
-                <span>رشد نرخی / تورمی ({a.priceGrowthPct}٪):</span>
+                <span>رشد نرخی / تورمی (٪ — ۰ تا ۹۰):</span>
                 <input
-                  type="range"
+                  type="number"
+                  className="m3d-input"
                   min={0}
                   max={90}
+                  step={1}
                   value={a.priceGrowthPct}
-                  onChange={(e) => updateA({ priceGrowthPct: Number(e.target.value) })}
+                  onChange={(e) => updateA({ priceGrowthPct: m3dClamp(Number(e.target.value) || 0, 0, 90) })}
                 />
               </label>
               <label className="m3d-field">
@@ -47175,13 +51442,15 @@ const Models3DSensitivityView: React.FC<Models3DSensitivityViewProps> = ({
                 ))}
               </div>
               <label className="m3d-field">
-                <span>سهم خوراک/انرژی از COGS ({a.feedstockSharePct}٪ - دستی):</span>
+                <span>سهم خوراک/انرژی از COGS (٪ — ۱۵ تا ۹۲):</span>
                 <input
-                  type="range"
+                  type="number"
+                  className="m3d-input"
                   min={15}
                   max={92}
+                  step={1}
                   value={a.feedstockSharePct}
-                  onChange={(e) => updateA({ feedstockSharePct: Number(e.target.value) })}
+                  onChange={(e) => updateA({ feedstockSharePct: m3dClamp(Number(e.target.value) || 15, 15, 92) })}
                 />
               </label>
               <label className="m3d-field">
@@ -47401,14 +51670,15 @@ const Models3DSensitivityView: React.FC<Models3DSensitivityViewProps> = ({
                   />
                 </label>
                 <label className="m3d-field">
-                  <span>حساسیت تخفیف به اخزا ({a.holdingRfSensitivity}):</span>
+                  <span>حساسیت تخفیف به اخزا (۰.۳ تا ۲.۵):</span>
                   <input
-                    type="range"
+                    type="number"
+                    className="m3d-input"
                     min={0.3}
                     max={2.5}
                     step={0.05}
                     value={a.holdingRfSensitivity}
-                    onChange={(e) => updateA({ holdingRfSensitivity: Number(e.target.value) })}
+                    onChange={(e) => updateA({ holdingRfSensitivity: m3dClamp(Number(e.target.value) || 0.3, 0.3, 2.5) })}
                   />
                 </label>
               </div>
@@ -47532,13 +51802,15 @@ const Models3DSensitivityView: React.FC<Models3DSensitivityViewProps> = ({
                     </select>
                   </label>
                   <label className="m3d-field">
-                    <span>مشارکت روزانه خروج ({a.portfolioExitParticipationPct}٪):</span>
+                    <span>مشارکت روزانه خروج (٪ — ۵ تا ۴۰):</span>
                     <input
-                      type="range"
+                      type="number"
+                      className="m3d-input"
                       min={5}
                       max={40}
+                      step={1}
                       value={a.portfolioExitParticipationPct}
-                      onChange={(e) => updateA({ portfolioExitParticipationPct: Number(e.target.value) })}
+                      onChange={(e) => updateA({ portfolioExitParticipationPct: m3dClamp(Number(e.target.value) || 5, 5, 40) })}
                     />
                   </label>
                   <label className="m3d-field">
@@ -47918,7 +52190,7 @@ function formatFaDateTime(iso: string | null | undefined): string {
   }
 }
 
-type SymbolHit = { insCode: string; symbol: string; name: string; market: string; inWatchlist?: boolean };
+type SymbolHit = { insCode: string; symbol: string; name: string; market: string; inWatchlist?: boolean; isIndex?: boolean };
 
 // چیدمان اشتباه کیبورد: متن تایپ‌شده با کیبورد انگلیسی → فارسی
 const EN_TO_FA_KEYS: Record<string, string> = { q: 'ض', w: 'ص', e: 'ث', r: 'ق', t: 'ف', y: 'غ', u: 'ع', i: 'ه', o: 'خ', p: 'ح', '[': 'ج', ']': 'چ', a: 'ش', s: 'س', d: 'ی', f: 'ب', g: 'ل', h: 'ا', j: 'ت', k: 'ن', l: 'م', ';': 'ک', "'": 'گ', z: 'ظ', x: 'ط', c: 'ز', v: 'ر', b: 'ذ', n: 'د', m: 'پ', ',': 'و', '\\': 'پ' };
@@ -48381,7 +52653,7 @@ function parseAppRoute(rawPathname: string): ParsedAppRoute {
   const pathOnly = String(rawPathname || '/').split('?')[0].split('#')[0] || '/';
   const normalized = pathOnly.length > 1 ? pathOnly.replace(/\/+$/, '') : '/';
   if (normalized === '/') {
-    return { valid: true, routeKey: 'home', symbol: '', section: 'overview', subtab: '', canonicalPath: '/' };
+    return { valid: true, routeKey: 'home', symbol: '', section: 'market', subtab: '', canonicalPath: '/' };
   }
   if (normalized === '/market') {
     return { valid: true, routeKey: 'market', symbol: '', section: 'market', subtab: '', canonicalPath: '/market' };
@@ -50947,64 +55219,73 @@ const QuantLabView: React.FC<QuantLabViewProps> = ({
     }
   };
 
-  // Live Feed ticker messages derived ONLY from real computed outputs
-  const feedItems = useMemo(() => [
-    `SYMBOL ${stock.symbol} · ${liveTick ? formatNumber(liveTick.lastPrice, { decimals: 0, locale: digitLocale }) : formatNumber(stock.lastPrice, { decimals: 0, locale: digitLocale })} IRR`,
-    m04.ok ? `M04 VPIN ${(m04.vpin ?? 0).toFixed(3)} · ${(m04.vpin ?? 0) >= 0.6 ? 'TOXIC FLOW' : 'CALM'}` : 'M04 VPIN WAITING TAPE',
-    m03.ok ? `M03 JUMPS ${m03.jumps.length} · ${qlFmt(m03.jumpVarSharePct, 0)}% VAR` : 'M03 INSUFFICIENT BARS',
-    m05.ok ? `M05 ISING T/Tc ${qlFmt(m05.tRatio, 2)} · |M| ${qlFmt(m05.magnetization, 2)}` : 'M05 ISING —',
-    m06.ok ? `M06 HESTON ${m06.quoteCount} QUOTES · RMSE ${qlFmt(m06.rmseVolPt, 2)}` : 'M06 NO ACTIVE OPTIONS',
-    m07.ok ? `M07 RMT ${m07.factorsK}/${m07.nAssets} FACTORS` : 'M07 NEED ≥4 PEERS',
-    m09.ok ? `M09 COPULA λL ${qlFmt(m09.lambdaL, 3)} · ν ${qlFmt(m09.nu, 1)}` : 'M09 —',
+  // Live Feed ticker items derived ONLY from real computed outputs with clean bidi isolation
+  const feedItems = useMemo<Array<{ key: string; label: string; value: string; tone?: string }>>(() => [
+    { key: 'sym', label: stock.symbol, value: `${liveTick ? formatNumber(liveTick.lastPrice, { decimals: 0, locale: digitLocale }) : formatNumber(stock.lastPrice, { decimals: 0, locale: digitLocale })} ریال`, tone: '#F8FAFC' },
+    { key: 'm04', label: 'سمیت VPIN (M04)', value: m04.ok ? `${(m04.vpin ?? 0).toFixed(3)} · ${(m04.vpin ?? 0) >= 0.6 ? 'جریان تهاجمی' : 'آرام'}` : 'در انتظار تیک', tone: (m04.vpin ?? 0) >= 0.6 ? '#F87171' : '#34D399' },
+    { key: 'm03', label: 'جهش‌ها (M03)', value: m03.ok ? `${m03.jumps.length} مورد · ${qlFmt(m03.jumpVarSharePct, 0)}٪ واریانس` : 'داده ناکافی', tone: '#FBBF24' },
+    { key: 'm05', label: 'مدل آیزینگ (M05)', value: m05.ok ? `T/Tc ${qlFmt(m05.tRatio, 2)} · |M| ${qlFmt(m05.magnetization, 2)}` : '—', tone: '#60A5FA' },
+    { key: 'm06', label: 'هستون (M06)', value: m06.ok ? `${m06.quoteCount} اختیار · RMSE ${qlFmt(m06.rmseVolPt, 2)}` : 'بدون اختیار فعال', tone: '#C084FC' },
+    { key: 'm07', label: 'فاکتور RMT (M07)', value: m07.ok ? `${m07.factorsK} از ${m07.nAssets}` : 'نیاز به ≥۴ نماد', tone: '#A78BFA' },
+    { key: 'm09', label: 'کاپولا (M09)', value: m09.ok ? `λL ${qlFmt(m09.lambdaL, 3)} · ν ${qlFmt(m09.nu, 1)}` : '—', tone: '#38BDF8' },
   ], [stock.symbol, stock.lastPrice, liveTick, digitLocale, m04, m03, m05, m06, m07, m09]);
 
   const tehranTimeStr = clock.toLocaleTimeString('en-GB', { timeZone: 'Asia/Tehran', hour12: false });
 
   return (
-    <div className="ql-root">
+    <div className="ql-root ot-view-enter">
       {/* Top KPI Strip (Orthant Header Bar) */}
       <div className={`ql-kpi-strip ${flashTick > 0 ? 'ql-flash' : ''}`} key={`kpi-${stock.symbol}`}>
         <div className="ql-kpi-cell">
-          <span className="ql-kpi-label">M01 · LENGTH SCALE l</span>
+          <span className="ql-kpi-label">M01 · مقیاس طول</span>
           <span className="ql-kpi-val text-[#38BDF8]">{qlFmt(m01.lengthScale, 2)}</span>
         </div>
         <div className="ql-kpi-cell">
-          <span className="ql-kpi-label">M02 · HIDDEN VOL σt</span>
+          <span className="ql-kpi-label">M02 · نوسان پنهان</span>
           <span className="ql-kpi-val text-[#10B981]">{m02.currentVolPct !== null ? `${qlFmt(m02.currentVolPct, 2)}%` : '—'}</span>
         </div>
         <div className="ql-kpi-cell">
-          <span className="ql-kpi-label">M03 · JUMP VAR SHARE</span>
+          <span className="ql-kpi-label">M03 · سهم واریانس جهش</span>
           <span className="ql-kpi-val text-[#F59E0B]">{m03.jumpVarSharePct !== null ? `${qlFmt(m03.jumpVarSharePct, 0)}%` : '—'}</span>
         </div>
         <div className="ql-kpi-cell">
-          <span className="ql-kpi-label">M04 · VPIN TOXICITY</span>
+          <span className="ql-kpi-label">M04 · سمیت سفارش</span>
           <span className={`ql-kpi-val ${(m04.vpin ?? 0) >= 0.6 ? 'text-[#EF4444]' : 'text-[#10B981]'}`}>{qlFmt(m04.vpin, 3)}</span>
         </div>
         <div className="ql-kpi-cell">
-          <span className="ql-kpi-label">M07 · RMT FACTORS</span>
+          <span className="ql-kpi-label">M07 · فاکتورهای RMT</span>
           <span className="ql-kpi-val text-[#A78BFA]">{m07.factorsK !== null ? `${m07.factorsK} / ${m07.nAssets}` : '—'}</span>
         </div>
         <div className="ql-kpi-cell">
-          <span className="ql-kpi-label">M08 · HRP Neff</span>
+          <span className="ql-kpi-label">M08 · تنوع HRP</span>
           <span className="ql-kpi-val text-[#38BDF8]">{qlFmt(m08.nEff, 1)}</span>
         </div>
         <div className="ql-kpi-cell items-end px-3" dir="ltr">
-          <span className="ql-kpi-label">{marketOpen ? 'TEHRAN LIVE' : 'MARKET CLOSED'} · #{recalibCount}</span>
+          <span className="ql-kpi-label">{marketOpen ? 'بازار زنده' : 'بازار بسته'} · #{recalibCount}</span>
           <span className="ql-kpi-val text-[var(--term-text)]">{tehranTimeStr}</span>
         </div>
       </div>
 
-      {/* Live Feed Ticker + Controls Bar (NO 60s Limit) */}
-      <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-1.5">
-        <div className="ql-feed flex-1 min-w-0">
+      {/* Live Feed Ticker + Controls Bar (Fixed RTL/LTR bidi + readable height) */}
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2">
+        <div className="ql-feed flex-1 min-w-0" dir="rtl">
           <span className="ql-feed-badge">
-            <span className="w-1.5 h-1.5 rounded-full bg-white" />
-            LIVE FEED
+            گزارش زنده
           </span>
-          <div className="ql-feed-track" dir="ltr">
-            {[...feedItems, ...feedItems].map((msg, idx) => (
-              <span key={idx} className="text-[#CBD5E1]">{msg}</span>
-            ))}
+          <div className="ql-feed-viewport">
+            <div className="ql-feed-track">
+              {[0, 1].map((dup) => (
+                <div key={dup} className="ql-feed-group" aria-hidden={dup === 1}>
+                  {feedItems.map((it) => (
+                    <span key={`${dup}-${it.key}`} className="ql-feed-item">
+                      <bdi className="ql-feed-lbl">{it.label}</bdi>
+                      <span className="ql-feed-sep" aria-hidden="true">:</span>
+                      <bdi className="ql-feed-val font-numeric" style={{ color: it.tone ?? '#E2E8F0' }}>{it.value}</bdi>
+                    </span>
+                  ))}
+                </div>
+              ))}
+            </div>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1 bg-[var(--term-panel)] border border-[var(--term-border)] px-2 py-1 text-[11px] shrink-0">
@@ -51248,6 +55529,2619 @@ const QuantLabView: React.FC<QuantLabViewProps> = ({
   );
 };
 
+// ============================================================================
+// === FE-9: Institutional Fundamental Research Workspaces & Trace Drawer ===
+// ============================================================================
+const FE_STATUS_META: Record<FeStatus, { label: string; color: string }> = {
+  OK: { label: 'معتبر', color: '#10b981' },
+  DEGRADED: { label: 'تقریبی / ناقص', color: '#f59e0b' },
+  MISSING_INPUT: { label: 'ورودی غایب', color: '#64748b' },
+  UNRELIABLE: { label: 'نامعتبر / هشدار', color: '#ef4444' },
+  METHODOLOGY_LIMITED: { label: 'محدودیت روش', color: '#a78bfa' },
+};
+const FE_CATEGORY_LABELS: Record<string, string> = {
+  all: 'همه (۱۰۶)',
+  profitability: 'سودآوری (۲۲)',
+  liquidity: 'نقدینگی (۱۲)',
+  efficiency: 'کارایی (۱۲)',
+  solvency: 'بدهی و توان ایفا (۱۸)',
+  growth: 'رشد (۲۳)',
+  cashflow: 'جریان نقد (۱۹)',
+};
+
+const feCardStyle: React.CSSProperties = {
+  backgroundColor: 'var(--term-surface)',
+  borderColor: 'var(--term-border)',
+  color: 'var(--term-text)',
+  borderRadius: '8px',
+};
+const feSubCardStyle: React.CSSProperties = {
+  backgroundColor: 'var(--term-panel)',
+  borderColor: 'var(--term-border)',
+  color: 'var(--term-text)',
+  borderRadius: '6px',
+};
+const feInputStyle: React.CSSProperties = {
+  backgroundColor: 'var(--term-elevated)',
+  borderColor: 'var(--term-border)',
+  color: 'var(--term-text)',
+  borderRadius: '4px',
+};
+
+function FeTraceDrawer({ metric, onClose }: { metric: FeMetricResult<number> | null; onClose: () => void }) {
+  if (!metric) return null;
+  const sm = FE_STATUS_META[metric.status];
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-start"
+      style={{ backgroundColor: 'rgba(2, 10, 14, 0.58)' }}
+      onClick={onClose}
+    >
+      <aside
+        dir="rtl"
+        className="w-full max-w-lg h-full overflow-y-auto p-4 border-l space-y-4"
+        style={{ backgroundColor: 'var(--term-panel)', borderColor: 'var(--term-border)', color: 'var(--term-text)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-2 pb-3 border-b" style={{ borderColor: 'var(--term-border)' }}>
+          <div className="space-y-0.5 min-w-0">
+            <div className="text-[11px] opacity-70" dir="ltr">{metric.id} · v{metric.version} · {metric.labelEn}</div>
+            <h3 className="text-sm font-bold">{metric.labelFa}</h3>
+          </div>
+          <button type="button" onClick={onClose} aria-label="بستن جزئیات محاسبه" className="p-1 border cursor-pointer" style={feInputStyle}>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <div className="border p-2.5" style={feCardStyle}>
+            <div className="text-[11px] opacity-60">مقدار محاسبه‌شده</div>
+            <div className="text-base font-bold mt-0.5" dir="ltr" style={{ fontVariantNumeric: 'tabular-nums' }}>{metric.formatted}</div>
+          </div>
+          <div className="border p-2.5" style={feCardStyle}>
+            <div className="text-[11px] opacity-60">وضعیت و اعتبار</div>
+            <div className="text-xs font-bold mt-1" style={{ color: sm.color }}>{sm.label}</div>
+          </div>
+          <div className="border p-2" style={feCardStyle}>
+            <div className="text-[11px] opacity-60">مبنای صورت مالی</div>
+            <div className="font-semibold mt-0.5">{metric.basis === 'consolidated' ? 'تلفیقی' : metric.basis === 'standalone' ? 'جداگانه (اصلی)' : 'دستی / نامشخص'}</div>
+          </div>
+          <div className="border p-2" style={feCardStyle}>
+            <div className="text-[11px] opacity-60">دوره / تاریخ انتشار</div>
+            <div className="font-semibold mt-0.5" dir="ltr">{metric.periodLabel} {metric.publicationDate ? `· ${metric.publicationDate}` : ''}</div>
+          </div>
+        </div>
+
+        <div className="border p-2.5 space-y-1 text-xs" style={feCardStyle}>
+          <div className="text-[11px] opacity-60">فرمول دقیق</div>
+          <code className="block text-xs font-mono" dir="ltr" style={{ color: 'var(--term-accent)' }}>{metric.formulaDisplay}</code>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="text-xs font-semibold">ورودی‌های خام ردیابی‌شده</div>
+          <div className="border overflow-hidden" style={feCardStyle}>
+            <table className="w-full text-[11px]">
+              <thead>
+                <tr className="border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                  <th className="text-right p-2">قلم</th>
+                  <th className="text-right p-2">مقدار</th>
+                  <th className="text-right p-2">منبع</th>
+                </tr>
+              </thead>
+              <tbody>
+                {metric.inputs.map((inp) => (
+                  <tr key={inp.key} className="border-b last:border-b-0" style={{ borderColor: 'var(--term-border)' }}>
+                    <td className="p-2">{inp.label}</td>
+                    <td className="p-2 font-mono" dir="ltr" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {inp.value === null ? 'غایب (N/A)' : typeof inp.value === 'number' ? `${inp.value.toLocaleString('en-US', { maximumFractionDigits: 3 })} ${inp.unit ?? ''}` : inp.value}
+                    </td>
+                    <td className="p-2 opacity-70">{inp.source ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="border p-2.5 space-y-1 text-xs" style={feCardStyle}>
+          <div className="text-[11px] opacity-60">تفسیر تحلیلی</div>
+          <p className="leading-relaxed">{metric.interpretation}</p>
+        </div>
+
+        {metric.warnings.length > 0 && (
+          <div className="space-y-1">
+            <div className="text-xs font-semibold" style={{ color: '#f59e0b' }}>هشدارها و تشخیص‌ها</div>
+            {metric.warnings.map((w, i) => (
+              <div key={i} className="border p-2 text-[11px]" style={{ borderColor: '#f59e0b', color: '#f59e0b', borderRadius: '6px' }}>
+                [{w.code}] {w.message}
+              </div>
+            ))}
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+// === FE_PERSPECTIVE_START — Interactive Perspective 13-Chart Analytics Studio ===
+type FePerspectiveChartType =
+  | 'datagrid'
+  | 'y_bar'
+  | 'x_bar'
+  | 'y_area'
+  | 'y_line'
+  | 'xy_line'
+  | 'xy_scatter'
+  | 'heatmap'
+  | 'treemap'
+  | 'sunburst'
+  | 'boxplot';
+
+type FePerspectiveDatasetId = 'financials' | 'valuation' | 'factors' | 'hierarchy' | 'price' | 'metrics106';
+type FeHierarchyMode = 'balance_sheet' | 'income_bridge' | 'sector_marketcap';
+type FeHeatmapMode = 'factors' | 'financial_yoy' | 'correlation';
+
+interface FeHierarchyNode {
+  name: string;
+  value?: number;
+  color?: string;
+  note?: string;
+  children?: FeHierarchyNode[];
+}
+
+interface FeSunburstArc {
+  id: string;
+  name: string;
+  path: string;
+  depth: number;
+  value: number;
+  pctOfRoot: number;
+  pctOfParent: number;
+  startAngle: number;
+  endAngle: number;
+  innerR: number;
+  outerR: number;
+  color: string;
+  note?: string;
+}
+
+interface FeBoxPlotStats {
+  label: string;
+  n: number;
+  min: number;
+  q1: number;
+  median: number;
+  q3: number;
+  max: number;
+  iqr: number;
+  lowerWhisker: number;
+  upperWhisker: number;
+  mean: number;
+  outliers: number[];
+}
+
+interface FeHeatmapMatrix {
+  title: string;
+  unit: string;
+  rows: string[];
+  cols: string[];
+  values: Array<Array<number | null>>;
+  minVal: number;
+  maxVal: number;
+  symmetric: boolean;
+  guideFa: string;
+}
+
+interface FePerspectiveChartMeta {
+  id: FePerspectiveChartType;
+  label: string;
+  shortFa: string;
+  group: string;
+  tip: string;
+}
+
+const FE_PERSPECTIVE_CHARTS: FePerspectiveChartMeta[] = [
+  { id: 'datagrid', label: 'Datagrid', shortFa: 'جدول داده‌محور', group: 'جدول و میله', tip: 'جدول پیوت قابل مرتب‌سازی و جستجو با نوار مقایسه درون‌سلولی و ارقام هم‌تراز.' },
+  { id: 'y_bar', label: 'Y Bar', shortFa: 'ستونی عمودی', group: 'جدول و میله', tip: 'نمودار ستونی عمودی برای مقایسه مقادیر واقعی بین سال‌های مالی، مدل‌ها یا نمادها.' },
+  { id: 'x_bar', label: 'X Bar', shortFa: 'ستونی افقی', group: 'جدول و میله', tip: 'نمودار میله‌ای افقی؛ مناسب رتبه‌بندی مدل‌های ارزش‌گذاری (Football Field) و مقایسه شرکت‌ها.' },
+  { id: 'y_area', label: 'Y Area', shortFa: 'مساحتی', group: 'خط و مساحت', tip: 'نمودار مساحتی برای نمایش رشد انباشته درآمد، دارایی‌ها، بدهی‌ها و حقوق مالکانه.' },
+  { id: 'y_line', label: 'Y Line', shortFa: 'خطی زمانی', group: 'خط و مساحت', tip: 'نمودار خطی چندسری برای مقایسه هم‌زمان حاشیه‌ها، سودآوری یا نسبت‌ها در طول زمان.' },
+  { id: 'xy_line', label: 'X/Y Line', shortFa: 'خطی دو‌متغیره', group: 'خط و مساحت', tip: 'منحنی دو‌متغیره روی محور عددی X و Y؛ مانند منحنی حساسیت ارزش ذاتی به نرخ تنزیل.' },
+  { id: 'xy_scatter', label: 'X/Y Scatter', shortFa: 'پراکندگی حبابی', group: 'پراکندگی و توزیع', tip: 'نمودار پراکندگی برای یافتن نمادهای ارزان و باکیفیت بر پایه دو شاخص واقعی و اندازه بازار.' },
+  { id: 'boxplot', label: 'Box Plot', shortFa: 'نمودار جعبه‌ای', group: 'پراکندگی و توزیع', tip: 'خلاصه پنج‌عددی (کمینه، Q1، میانه، Q3، بیشینه و نقاط پرت) روی هم‌گروهان یا تست استرس.' },
+  { id: 'heatmap', label: 'Heatmap', shortFa: 'نقشه حرارتی', group: 'سلسله‌مراتبی و حرارتی', tip: 'ماتریس رنگی واگرا برای مقایسه امتیاز فاکتورها، رشد YoY یا همبستگی بازده نمادها.' },
+  { id: 'treemap', label: 'Treemap', shortFa: 'نقشه درختی', group: 'سلسله‌مراتبی و حرارتی', tip: 'مستطیل‌های تو‌در‌تو متناسب با وزن واقعی اقلام ترازنامه، سود و زیان یا ارزش بازار صنایع.' },
+  { id: 'sunburst', label: 'Sunburst', shortFa: 'خورشیدی چندحلقه', group: 'سلسله‌مراتبی و حرارتی', tip: 'حلقه چندسطحی تعاملی برای بررسی ساختار کل به جزء در ترازنامه، صورت سود و زیان یا صنایع.' },
+];
+
+const FE_PERSPECTIVE_PALETTE = [
+  '#10b981', '#38bdf8', '#f59e0b', '#a78bfa', '#f472b6', '#22d3ee', '#fb923c', '#84cc16', '#e879f9', '#60a5fa',
+];
+
+function feCsvEscape(val: unknown): string {
+  const s = val === null || val === undefined ? '' : String(val);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function feDownloadCsv(filename: string, headers: string[], rows: Array<Array<unknown>>) {
+  const bom = '\uFEFF';
+  const body = [headers.map(feCsvEscape).join(','), ...rows.map((r) => r.map(feCsvEscape).join(','))].join('\n');
+  const blob = new Blob([bom + body], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function feBuildBoxPlotStats(rawValues: number[], label: string): FeBoxPlotStats | null {
+  const vals = rawValues.filter(feFinite).sort((a, b) => a - b);
+  if (vals.length < 3) return null;
+  const q1 = fePercentile(vals, 0.25);
+  const median = fePercentile(vals, 0.5);
+  const q3 = fePercentile(vals, 0.75);
+  const meanVal = feMean(vals);
+  if (q1 === null || median === null || q3 === null || meanVal === null) return null;
+  const iqr = q3 - q1;
+  const loFence = q1 - 1.5 * iqr;
+  const hiFence = q3 + 1.5 * iqr;
+  const inliers = vals.filter((v) => v >= loFence && v <= hiFence);
+  const outliers = vals.filter((v) => v < loFence || v > hiFence);
+  return {
+    label,
+    n: vals.length,
+    min: vals[0],
+    q1,
+    median,
+    q3,
+    max: vals[vals.length - 1],
+    iqr,
+    lowerWhisker: inliers.length > 0 ? inliers[0] : vals[0],
+    upperWhisker: inliers.length > 0 ? inliers[inliers.length - 1] : vals[vals.length - 1],
+    mean: meanVal,
+    outliers,
+  };
+}
+
+function feNodePositiveTotal(node: FeHierarchyNode): number {
+  if (!node.children || node.children.length === 0) {
+    return typeof node.value === 'number' && Number.isFinite(node.value) && node.value > 0 ? node.value : 0;
+  }
+  return node.children.reduce((s, ch) => s + feNodePositiveTotal(ch), 0);
+}
+
+function feBuildSunburstArcs(root: FeHierarchyNode, maxDepth = 3): FeSunburstArc[] {
+  const rootTotal = feNodePositiveTotal(root);
+  if (!(rootTotal > 0)) return [];
+  const arcs: FeSunburstArc[] = [];
+  const innerBase = 44;
+  const ringW = 38;
+  const gapR = 2;
+
+  const walk = (
+    node: FeHierarchyNode,
+    depth: number,
+    aStart: number,
+    aEnd: number,
+    parentTotal: number,
+    path: string,
+    colorSeed: string,
+  ) => {
+    if (depth > maxDepth) return;
+    const kids = (node.children ?? []).filter((c) => feNodePositiveTotal(c) > 0);
+    if (kids.length === 0) return;
+    const sum = kids.reduce((s, c) => s + feNodePositiveTotal(c), 0);
+    let cursor = aStart;
+    kids.forEach((child, idx) => {
+      const val = feNodePositiveTotal(child);
+      const frac = val / sum;
+      const span = (aEnd - aStart) * frac;
+      const cStart = cursor;
+      const cEnd = cursor + span;
+      cursor = cEnd;
+      const col = child.color ?? (depth === 1 ? FE_PERSPECTIVE_PALETTE[idx % FE_PERSPECTIVE_PALETTE.length] : colorSeed);
+      const fullPath = path ? `${path} ← ${child.name}` : child.name;
+      arcs.push({
+        id: `${depth}-${idx}-${fullPath}`,
+        name: child.name,
+        path: fullPath,
+        depth,
+        value: val,
+        pctOfRoot: (val / rootTotal) * 100,
+        pctOfParent: parentTotal > 0 ? (val / parentTotal) * 100 : 100,
+        startAngle: cStart,
+        endAngle: cEnd,
+        innerR: innerBase + (depth - 1) * (ringW + gapR),
+        outerR: innerBase + (depth - 1) * (ringW + gapR) + ringW,
+        color: col,
+        note: child.note,
+      });
+      walk(child, depth + 1, cStart, cEnd, val, fullPath, col);
+    });
+  };
+
+  walk(root, 1, 0, Math.PI * 2, rootTotal, '', FE_PERSPECTIVE_PALETTE[0]);
+  return arcs;
+}
+
+function feArcSvgPath(cx: number, cy: number, rIn: number, rOut: number, startA: number, endA: number): string {
+  const eps = Math.min(0.004, (endA - startA) * 0.04);
+  const a0 = startA + eps;
+  const a1 = endA - eps;
+  if (a1 <= a0) return '';
+  const large = a1 - a0 > Math.PI ? 1 : 0;
+  const p = (r: number, a: number) => [cx + r * Math.sin(a), cy - r * Math.cos(a)];
+  const [x1, y1] = p(rOut, a0);
+  const [x2, y2] = p(rOut, a1);
+  const [x3, y3] = p(rIn, a1);
+  const [x4, y4] = p(rIn, a0);
+  return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${rOut} ${rOut} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} L ${x3.toFixed(2)} ${y3.toFixed(2)} A ${rIn} ${rIn} 0 ${large} 0 ${x4.toFixed(2)} ${y4.toFixed(2)} Z`;
+}
+
+function feBuildPerspectiveFinancialRows(stock: StockProfile) {
+  return [...stock.financials]
+    .sort((a, b) => a.year.localeCompare(b.year))
+    .map((f) => {
+      const fcf = f.cfo - Math.max(0, f.capex);
+      const gm = f.revenue > 0 ? (f.grossProfit / f.revenue) * 100 : null;
+      const om = f.revenue > 0 ? (f.ebit / f.revenue) * 100 : null;
+      const nm = f.revenue > 0 ? (f.netIncome / f.revenue) * 100 : null;
+      const roe = f.equity > 0 ? (f.netIncome / f.equity) * 100 : null;
+      const roa = f.totalAssets > 0 ? (f.netIncome / f.totalAssets) * 100 : null;
+      const de = f.equity > 0 ? f.totalDebt / f.equity : null;
+      const cr = f.currentLiabilities > 0 ? f.currentAssets / f.currentLiabilities : null;
+      return {
+        year: f.year,
+        revenue: Number(f.revenue.toFixed(2)),
+        cogs: Number(Math.abs(f.cogs).toFixed(2)),
+        grossProfit: Number(f.grossProfit.toFixed(2)),
+        ebit: Number(f.ebit.toFixed(2)),
+        ebitda: Number(f.ebitda.toFixed(2)),
+        netIncome: Number(f.netIncome.toFixed(2)),
+        cfo: Number(f.cfo.toFixed(2)),
+        capex: Number(Math.abs(f.capex).toFixed(2)),
+        fcf: Number(fcf.toFixed(2)),
+        totalAssets: Number(f.totalAssets.toFixed(2)),
+        totalLiabilities: Number(f.totalLiabilities.toFixed(2)),
+        equity: Number(f.equity.toFixed(2)),
+        totalDebt: Number(f.totalDebt.toFixed(2)),
+        cash: Number(f.cash.toFixed(2)),
+        grossMarginPct: gm !== null ? Number(gm.toFixed(2)) : null,
+        opMarginPct: om !== null ? Number(om.toFixed(2)) : null,
+        netMarginPct: nm !== null ? Number(nm.toFixed(2)) : null,
+        roePct: roe !== null ? Number(roe.toFixed(2)) : null,
+        roaPct: roa !== null ? Number(roa.toFixed(2)) : null,
+        debtToEquity: de !== null ? Number(de.toFixed(2)) : null,
+        currentRatio: cr !== null ? Number(cr.toFixed(2)) : null,
+      };
+    });
+}
+
+function feBuildPerspectiveHierarchy(stock: StockProfile, allStocks: StockProfile[], mode: FeHierarchyMode): FeHierarchyNode {
+  const { latest } = getLatestFinancials(stock.financials);
+  if (mode === 'balance_sheet') {
+    if (!latest || !(latest.totalAssets > 0)) return { name: 'ترازنامه', children: [] };
+    const otherCurr = Math.max(0, latest.currentAssets - latest.cash - latest.receivables - latest.inventory);
+    const nonCurrTotal = latest.nonCurrentAssets ?? Math.max(0, latest.totalAssets - latest.currentAssets);
+    const otherNonCurr = Math.max(0, nonCurrTotal - latest.fixedAssets - latest.longTermInvestments);
+    const otherLiab = Math.max(0, latest.totalLiabilities - latest.totalDebt - (latest.accountsPayable ?? 0));
+    return {
+      name: `ترازنامه ${stock.symbol}`,
+      children: [
+        {
+          name: 'دارایی جاری',
+          color: '#10b981',
+          children: [
+            { name: 'موجودی نقد', value: Math.max(0, latest.cash), color: '#34d399', note: 'نقدینگی فوری شرکت' },
+            { name: 'دریافتنی‌های تجاری', value: Math.max(0, latest.receivables), color: '#10b981', note: 'مطالبات از مشتریان' },
+            { name: 'موجودی کالا', value: Math.max(0, latest.inventory), color: '#059669', note: 'مواد اولیه و کالای ساخته‌شده' },
+            { name: 'سایر دارایی جاری', value: otherCurr, color: '#047857', note: 'پیش‌پرداخت‌ها و سرمایه‌گذاری کوتاه‌مدت' },
+          ],
+        },
+        {
+          name: 'دارایی غیرجاری',
+          color: '#38bdf8',
+          children: [
+            { name: 'دارایی ثابت مشهود', value: Math.max(0, latest.fixedAssets), color: '#38bdf8', note: 'ماشین‌آلات، زمین و ساختمان' },
+            { name: 'سرمایه‌گذاری بلندمدت', value: Math.max(0, latest.longTermInvestments), color: '#0284c7', note: 'سهام شرکت‌های تابعه و وابسته' },
+            { name: 'سایر غیرجاری', value: otherNonCurr, color: '#0369a1', note: 'نامشهود و سایر دارایی‌ها' },
+          ],
+        },
+        {
+          name: 'منابع تأمین مالی',
+          color: '#f59e0b',
+          children: [
+            { name: 'حقوق مالکانه', value: Math.max(0, latest.equity), color: '#a78bfa', note: 'سهم واقعی صاحبان سهام' },
+            { name: 'بدهی بانکی/مالی', value: Math.max(0, latest.totalDebt), color: '#ef4444', note: 'تسهیلات کوتاه و بلندمدت' },
+            { name: 'پرداختنی‌های تجاری', value: Math.max(0, latest.accountsPayable ?? 0), color: '#f59e0b', note: 'بدهی به تأمین‌کنندگان' },
+            { name: 'سایر بدهی‌ها', value: otherLiab, color: '#d97706', note: 'مالیات، سود سهام پرداختنی و ذخایر' },
+          ],
+        },
+      ],
+    };
+  }
+  if (mode === 'income_bridge') {
+    if (!latest || !(latest.revenue > 0)) return { name: 'ساختار درآمد', children: [] };
+    return {
+      name: `تخصیص درآمد ${stock.symbol}`,
+      children: [
+        {
+          name: 'بهای تمام‌شده و هزینه',
+          color: '#ef4444',
+          children: [
+            { name: 'بهای تمام‌شده (COGS)', value: Math.max(0, Math.abs(latest.cogs)), color: '#ef4444', note: 'هزینه مستقیم تولید یا فروش' },
+            { name: 'هزینه فروش و اداری', value: Math.max(0, Math.abs(latest.operatingExpenses)), color: '#f97316', note: 'هزینه‌های عملیاتی SG&A' },
+            { name: 'هزینه مالی', value: Math.max(0, Math.abs(latest.financialExpenses)), color: '#fb923c', note: 'بهره تسهیلات دریافتی' },
+            { name: 'مالیات', value: Math.max(0, latest.tax), color: '#f59e0b', note: 'مالیات بر درآمد دوره' },
+          ],
+        },
+        {
+          name: 'سود خالص و نقدی',
+          color: '#10b981',
+          children: [
+            { name: 'سود تقسیمی نقدی', value: Math.max(0, latest.dividendPaid), color: '#38bdf8', note: 'بخش پرداخت‌شده به سهامداران' },
+            { name: 'سود نگه‌داشته‌شده', value: Math.max(0, latest.netIncome - latest.dividendPaid), color: '#10b981', note: 'بخش باقی‌مانده برای رشد شرکت' },
+          ],
+        },
+      ],
+    };
+  }
+  // sector_marketcap
+  const sectorMap = new Map<string, FeHierarchyNode[]>();
+  allStocks.forEach((s) => {
+    const px = s.closePrice > 0 ? s.closePrice : s.lastPrice;
+    const mc = s.sharesOutstandingMillions > 0 && px > 0 ? (s.sharesOutstandingMillions * px) / 1000 : 0;
+    if (!(mc > 0)) return;
+    const sec = s.sector || 'سایر';
+    const arr = sectorMap.get(sec) ?? [];
+    arr.push({ name: s.symbol, value: mc, note: `${s.name} — ارزش بازار: ${mc.toLocaleString('en-US', { maximumFractionDigits: 0 })} میلیارد ریال` });
+    sectorMap.set(sec, arr);
+  });
+  const children: FeHierarchyNode[] = [];
+  let idx = 0;
+  sectorMap.forEach((nodes, sec) => {
+    children.push({
+      name: sec,
+      color: FE_PERSPECTIVE_PALETTE[idx % FE_PERSPECTIVE_PALETTE.length],
+      children: nodes.sort((a, b) => (b.value ?? 0) - (a.value ?? 0)).slice(0, 12),
+    });
+    idx++;
+  });
+  return { name: 'ارزش بازار صنایع', children: children.sort((a, b) => feNodePositiveTotal(b) - feNodePositiveTotal(a)).slice(0, 10) };
+}
+
+function feBuildPerspectiveHeatmap(
+  mode: FeHeatmapMode,
+  stock: StockProfile,
+  allStocks: StockProfile[],
+  factors: FeFactorRow[],
+): FeHeatmapMatrix {
+  if (mode === 'factors') {
+    const top = factors.slice(0, 14);
+    const cols = ['Value', 'Quality', 'Profit', 'Invest', 'Mom', 'LowVol', 'Div', 'Composite'];
+    const rows = top.map((r) => r.symbol);
+    const values = top.map((r) => [r.valueZ, r.qualityZ, r.profitabilityZ, r.investmentZ, r.momentumZ, r.lowVolZ, r.dividendZ, r.compositeScore]);
+    return {
+      title: 'ماتریس Robust Z-Score فاکتورها در دیده‌بان',
+      unit: 'σ',
+      rows,
+      cols,
+      values,
+      minVal: -2.5,
+      maxVal: 2.5,
+      symmetric: true,
+      guideFa: 'مقدار مثبت (سبز) یعنی بالاتر از میانه هم‌گروهان؛ مقدار منفی (قرمز) یعنی ضعیف‌تر از میانه. مقیاس بر اساس MAD مقاوم در برابر داده‌های پرت است.',
+    };
+  }
+  if (mode === 'financial_yoy') {
+    const fRows = feBuildPerspectiveFinancialRows(stock);
+    if (fRows.length < 2) {
+      return { title: 'تغییرات سالانه (YoY %)', unit: '%', rows: [], cols: [], values: [], minVal: -50, maxVal: 50, symmetric: true, guideFa: 'حداقل ۲ سال مالی برای محاسبه تغییرات YoY لازم است.' };
+    }
+    const keys: Array<[keyof (typeof fRows)[number], string]> = [
+      ['revenue', 'درآمد عملیاتی'],
+      ['grossProfit', 'سود ناخالص'],
+      ['ebit', 'سود عملیاتی'],
+      ['netIncome', 'سود خالص'],
+      ['cfo', 'جریان نقد عملیاتی'],
+      ['totalAssets', 'جمع دارایی‌ها'],
+      ['equity', 'حقوق مالکانه'],
+    ];
+    const cols = fRows.slice(1).map((r) => r.year);
+    const rows = keys.map(([, lbl]) => lbl);
+    const values = keys.map(([k]) => fRows.slice(1).map((cur, i) => {
+      const prevV = Number(fRows[i][k]);
+      const curV = Number(cur[k]);
+      if (!Number.isFinite(prevV) || !Number.isFinite(curV) || Math.abs(prevV) < 1e-9) return null;
+      return feClamp(((curV - prevV) / Math.abs(prevV)) * 100, -150, 250);
+    }));
+    return {
+      title: `نقشه حرارتی رشد سالانه (YoY %) — ${stock.symbol}`,
+      unit: '%',
+      rows,
+      cols,
+      values,
+      minVal: -40,
+      maxVal: 80,
+      symmetric: true,
+      guideFa: 'رنگ سبز نشانه رشد مثبت نسبت به سال قبل و قرمز نشانه افت است. ارقام بر مبنای ریالی (تورمی) نمایش داده می‌شوند.',
+    };
+  }
+  // correlation matrix across loaded symbols with history >= 25
+  const cands = allStocks.filter((s) => s.history.length >= 25).slice(0, 8);
+  if (cands.length < 2) {
+    return { title: 'ماتریس همبستگی بازده روزانه', unit: 'ρ', rows: [], cols: [], values: [], minVal: -1, maxVal: 1, symmetric: true, guideFa: 'حداقل ۲ نماد با حداقل ۲۵ روز تاریخچه قیمت برای ماتریس همبستگی لازم است.' };
+  }
+  const minLen = Math.min(...cands.map((s) => s.history.length), 120);
+  const retList = cands.map((s) => {
+    const h = s.history.slice(-minLen);
+    const r: number[] = [];
+    for (let i = 1; i < h.length; i++) r.push(h[i - 1].close > 0 ? (h[i].close - h[i - 1].close) / h[i - 1].close : 0);
+    return r;
+  });
+  const rows = cands.map((s) => s.symbol);
+  const values = retList.map((a, i) => retList.map((b, j) => (i === j ? 1 : feCorr(a, b))));
+  return {
+    title: 'ماتریس همبستگی پیرسون بازده روزانه نمادها',
+    unit: 'ρ',
+    rows,
+    cols: rows,
+    values,
+    minVal: -1,
+    maxVal: 1,
+    symmetric: true,
+    guideFa: 'همبستگی نزدیک به +۱ یعنی حرکت هم‌جهت (ریسک تنوع‌بخشی پایین)؛ نزدیک ۰ یعنی استقلال بالا و مناسب برای کاهش ریسک سبد.',
+  };
+}
+
+function feDivergingColor(val: number | null, minVal: number, maxVal: number): string {
+  if (val === null || !Number.isFinite(val)) return 'rgba(100,116,139,0.18)';
+  if (val >= 0) {
+    const t = maxVal > 0 ? feClamp(val / maxVal, 0, 1) : 0;
+    return `rgba(16,185,129,${(0.14 + t * 0.68).toFixed(2)})`;
+  }
+  const t = minVal < 0 ? feClamp(val / minVal, 0, 1) : 0;
+  return `rgba(239,68,68,${(0.14 + t * 0.68).toFixed(2)})`;
+}
+
+function FeChartTooltipCard({ title, rows, note }: {
+  title: string;
+  rows: Array<{ label: string; value: string; color?: string }>;
+  note?: string;
+}) {
+  return (
+    <div
+      className="border p-2.5 text-[11px] space-y-1.5 shadow-lg max-w-xs"
+      style={{ backgroundColor: 'var(--term-elevated)', borderColor: 'var(--term-border)', color: 'var(--term-text)', borderRadius: '6px' }}
+    >
+      <div className="font-bold border-b pb-1" style={{ borderColor: 'var(--term-border)' }}>{title}</div>
+      <div className="space-y-0.5">
+        {rows.map((r, i) => (
+          <div key={i} className="flex items-center justify-between gap-4">
+            <span className="opacity-70">{r.label}</span>
+            <span className="font-mono font-semibold" dir="ltr" style={{ color: r.color ?? 'var(--term-text)', fontVariantNumeric: 'tabular-nums' }}>{r.value}</span>
+          </div>
+        ))}
+      </div>
+      {note && <div className="text-[10px] opacity-60 pt-1 border-t leading-relaxed" style={{ borderColor: 'var(--term-border)' }}>{note}</div>}
+    </div>
+  );
+}
+
+function FeRechartsTooltip({ active, payload, label, unitSuffix }: {
+  active?: boolean;
+  payload?: Array<{ name?: string; value?: unknown; color?: string }>;
+  label?: string | number;
+  unitSuffix?: string;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  const rows = payload
+    .filter((p) => p && p.value !== undefined && p.value !== null && Number.isFinite(Number(p.value)))
+    .map((p) => ({
+      label: String(p.name ?? ''),
+      value: `${Number(p.value).toLocaleString('en-US', { maximumFractionDigits: 2 })}${unitSuffix ? ` ${unitSuffix}` : ''}`,
+      color: p.color,
+    }));
+  if (rows.length === 0) return null;
+  return <FeChartTooltipCard title={String(label ?? 'جزئیات')} rows={rows} />;
+}
+
+function FeSvgHeatmapChart({ matrix, compact = false }: { matrix: FeHeatmapMatrix; compact?: boolean }) {
+  const [hover, setHover] = useState<{ r: number; c: number } | null>(null);
+  if (matrix.rows.length === 0 || matrix.cols.length === 0) {
+    return (
+      <div className="border p-6 text-center text-xs opacity-70" style={feSubCardStyle}>
+        {matrix.guideFa}
+      </div>
+    );
+  }
+  const maxRows = compact ? Math.min(8, matrix.rows.length) : matrix.rows.length;
+  const rows = matrix.rows.slice(0, maxRows);
+  const vals = matrix.values.slice(0, maxRows);
+  const cellW = compact ? 54 : 68;
+  const cellH = compact ? 24 : 28;
+  const labelW = 104;
+  const topH = 30;
+  const W = labelW + matrix.cols.length * cellW + 12;
+  const H = topH + rows.length * cellH + 10;
+
+  const activeCell = hover ? {
+    row: rows[hover.r],
+    col: matrix.cols[hover.c],
+    val: vals[hover.r]?.[hover.c] ?? null,
+  } : null;
+
+  return (
+    <div className="relative overflow-x-auto" onMouseLeave={() => setHover(null)}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: compact ? '250px' : '460px', display: 'block' }}>
+        {matrix.cols.map((col, c) => (
+          <text key={col} x={labelW + c * cellW + cellW / 2} y={topH - 8} fontSize="10" fill="#cbd5e1" textAnchor="middle" fontWeight={600}>
+            {col.length > 9 ? col.slice(0, 9) : col}
+          </text>
+        ))}
+        {rows.map((row, r) => (
+          <g key={row}>
+            <text x={labelW - 8} y={topH + r * cellH + cellH / 2 + 3.5} fontSize="10" fill="#cbd5e1" textAnchor="end" fontWeight={600}>
+              {row.length > 14 ? `${row.slice(0, 14)}…` : row}
+            </text>
+            {matrix.cols.map((_, c) => {
+              const v = vals[r]?.[c] ?? null;
+              const isHot = hover && hover.r === r && hover.c === c;
+              return (
+                <g key={`${r}-${c}`} onMouseEnter={() => setHover({ r, c })} style={{ cursor: 'crosshair' }}>
+                  <rect
+                    x={labelW + c * cellW + 1.5}
+                    y={topH + r * cellH + 1.5}
+                    width={cellW - 3}
+                    height={cellH - 3}
+                    rx={3}
+                    fill={feDivergingColor(v, matrix.minVal, matrix.maxVal)}
+                    stroke={isHot ? '#f8fafc' : 'transparent'}
+                    strokeWidth={isHot ? 1.5 : 0}
+                  />
+                  <text
+                    x={labelW + c * cellW + cellW / 2}
+                    y={topH + r * cellH + cellH / 2 + 3.5}
+                    fontSize={compact ? '9' : '10'}
+                    fill="#f8fafc"
+                    textAnchor="middle"
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                  >
+                    {v === null ? '—' : matrix.unit === '%' ? `${v.toFixed(0)}%` : v.toFixed(2)}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        ))}
+      </svg>
+      {activeCell && (
+        <div className="absolute top-2 left-2 pointer-events-none z-10">
+          <FeChartTooltipCard
+            title={`${activeCell.row} × ${activeCell.col}`}
+            rows={[
+              {
+                label: 'مقدار محاسبه‌شده',
+                value: activeCell.val === null ? 'غایب (N/A)' : `${activeCell.val.toFixed(2)} ${matrix.unit}`,
+                color: activeCell.val === null ? '#94a3b8' : activeCell.val >= 0 ? '#10b981' : '#ef4444',
+              },
+            ]}
+            note={matrix.guideFa}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FeSvgSunburstChart({ root, size = 310, unitLabel = 'میلیارد ریال' }: {
+  root: FeHierarchyNode;
+  size?: number;
+  unitLabel?: string;
+}) {
+  const [hoverArc, setHoverArc] = useState<FeSunburstArc | null>(null);
+  const arcs = useMemo(() => feBuildSunburstArcs(root, 3), [root]);
+  const rootTotal = useMemo(() => feNodePositiveTotal(root), [root]);
+
+  if (arcs.length === 0 || !(rootTotal > 0)) {
+    return (
+      <div className="border p-6 text-center text-xs opacity-70" style={feSubCardStyle}>
+        داده مثبت و کافی برای ترسیم نمودار خورشیدی (Sunburst) در این بخش موجود نیست.
+      </div>
+    );
+  }
+  const cx = 175;
+  const cy = 175;
+
+  return (
+    <div className="relative flex flex-col items-center justify-center" onMouseLeave={() => setHoverArc(null)}>
+      <svg viewBox="0 0 350 350" className="w-full" style={{ maxWidth: `${size}px`, height: `${size}px` }}>
+        {arcs.map((arc) => {
+          const d = feArcSvgPath(cx, cy, arc.innerR, arc.outerR, arc.startAngle, arc.endAngle);
+          if (!d) return null;
+          const active = hoverArc?.id === arc.id;
+          return (
+            <path
+              key={arc.id}
+              d={d}
+              fill={arc.color}
+              opacity={hoverArc ? (active ? 1 : 0.42) : (arc.depth === 1 ? 0.92 : 0.78)}
+              stroke="var(--term-surface)"
+              strokeWidth={active ? 1.8 : 0.9}
+              onMouseEnter={() => setHoverArc(arc)}
+              style={{ cursor: 'pointer', transition: 'opacity 140ms ease' }}
+            />
+          );
+        })}
+        <text x={cx} y={cy - 6} textAnchor="middle" fill="var(--term-text)" fontSize="11" fontWeight={700}>
+          {hoverArc ? (hoverArc.name.length > 14 ? `${hoverArc.name.slice(0, 14)}…` : hoverArc.name) : root.name}
+        </text>
+        <text x={cx} y={cy + 12} textAnchor="middle" fill="var(--term-accent)" fontSize="12" fontWeight={700} style={{ fontVariantNumeric: 'tabular-nums' }}>
+          {hoverArc ? `${hoverArc.pctOfRoot.toFixed(1)}%` : '100%'}
+        </text>
+        <text x={cx} y={cy + 27} textAnchor="middle" fill="#94a3b8" fontSize="9.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
+          {(hoverArc ? hoverArc.value : rootTotal).toLocaleString('en-US', { maximumFractionDigits: 0 })}
+        </text>
+      </svg>
+
+      {hoverArc && (
+        <div className="absolute top-2 left-2 pointer-events-none z-10">
+          <FeChartTooltipCard
+            title={hoverArc.name}
+            rows={[
+              { label: 'مقدار', value: `${hoverArc.value.toLocaleString('en-US', { maximumFractionDigits: 1 })} ${unitLabel}`, color: hoverArc.color },
+              { label: 'سهم از کل', value: `${hoverArc.pctOfRoot.toFixed(1)}%` },
+              { label: 'سهم از والد', value: `${hoverArc.pctOfParent.toFixed(1)}%` },
+            ]}
+            note={hoverArc.note ? `${hoverArc.path} — ${hoverArc.note}` : hoverArc.path}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FeSvgBoxPlotChart({ groups, unit = '', height = 270 }: {
+  groups: FeBoxPlotStats[];
+  unit?: string;
+  height?: number;
+}) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  if (groups.length === 0) {
+    return (
+      <div className="border p-6 text-center text-xs opacity-70" style={feSubCardStyle}>
+        حداقل ۳ مشاهده معتبر در هر گروه برای رسم نمودار جعبه‌ای (Box Plot) لازم است.
+      </div>
+    );
+  }
+  const W = 760;
+  const H = height;
+  const padL = 62;
+  const padR = 20;
+  const padT = 18;
+  const padB = 34;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const gMin = Math.min(...groups.map((g) => g.min));
+  const gMax = Math.max(...groups.map((g) => g.max));
+  const span = Math.max(1e-6, gMax - gMin);
+  const yAt = (v: number) => padT + (1 - (v - gMin) / span) * plotH;
+  const boxW = Math.min(54, (plotW / groups.length) * 0.48);
+  const active = hoverIdx !== null ? groups[hoverIdx] : null;
+
+  return (
+    <div className="relative overflow-x-auto" onMouseLeave={() => setHoverIdx(null)}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: `${H}px`, display: 'block' }}>
+        {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+          const val = gMin + t * span;
+          const y = yAt(val);
+          return (
+            <g key={t}>
+              <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="rgba(148,163,184,0.16)" strokeDasharray="3 3" />
+              <text x={padL - 8} y={y + 3} textAnchor="end" fontSize="10" fill="#94a3b8" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {val.toLocaleString('en-US', { maximumFractionDigits: Math.abs(val) >= 100 ? 0 : 1 })}
+              </text>
+            </g>
+          );
+        })}
+        {groups.map((g, i) => {
+          const cx = padL + ((i + 0.5) / groups.length) * plotW;
+          const col = FE_PERSPECTIVE_PALETTE[i % FE_PERSPECTIVE_PALETTE.length];
+          const isHot = hoverIdx === i;
+          return (
+            <g key={g.label} onMouseEnter={() => setHoverIdx(i)} style={{ cursor: 'crosshair' }}>
+              <rect x={cx - plotW / (groups.length * 2)} y={padT} width={plotW / groups.length} height={plotH} fill="transparent" />
+              {/* Whisker stem */}
+              <line x1={cx} y1={yAt(g.upperWhisker)} x2={cx} y2={yAt(g.lowerWhisker)} stroke={col} strokeWidth={1.6} />
+              <line x1={cx - boxW * 0.35} y1={yAt(g.upperWhisker)} x2={cx + boxW * 0.35} y2={yAt(g.upperWhisker)} stroke={col} strokeWidth={1.6} />
+              <line x1={cx - boxW * 0.35} y1={yAt(g.lowerWhisker)} x2={cx + boxW * 0.35} y2={yAt(g.lowerWhisker)} stroke={col} strokeWidth={1.6} />
+              {/* IQR box */}
+              <rect
+                x={cx - boxW / 2}
+                y={yAt(g.q3)}
+                width={boxW}
+                height={Math.max(2, yAt(g.q1) - yAt(g.q3))}
+                fill={col}
+                fillOpacity={isHot ? 0.5 : 0.28}
+                stroke={isHot ? '#f8fafc' : col}
+                strokeWidth={isHot ? 1.8 : 1.3}
+                rx={3}
+              />
+              {/* Median */}
+              <line x1={cx - boxW / 2} y1={yAt(g.median)} x2={cx + boxW / 2} y2={yAt(g.median)} stroke="#f8fafc" strokeWidth={2.2} />
+              {/* Mean marker */}
+              <circle cx={cx} cy={yAt(g.mean)} r={3} fill="#f59e0b" />
+              {/* Outliers */}
+              {g.outliers.slice(0, 12).map((ov, k) => (
+                <circle key={k} cx={cx} cy={yAt(ov)} r={2.8} fill="none" stroke="#ef4444" strokeWidth={1.2} />
+              ))}
+              <text x={cx} y={H - 12} textAnchor="middle" fontSize="10.5" fill="#cbd5e1" fontWeight={600}>
+                {g.label}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+      {active && (
+        <div className="absolute top-2 left-2 pointer-events-none z-10">
+          <FeChartTooltipCard
+            title={`${active.label} (n=${active.n})`}
+            rows={[
+              { label: 'بیشینه (Max)', value: `${active.max.toFixed(2)} ${unit}` },
+              { label: 'چارک سوم (Q3)', value: `${active.q3.toFixed(2)} ${unit}` },
+              { label: 'میانه (Median)', value: `${active.median.toFixed(2)} ${unit}`, color: '#10b981' },
+              { label: 'میانگین (Mean)', value: `${active.mean.toFixed(2)} ${unit}`, color: '#f59e0b' },
+              { label: 'چارک اول (Q1)', value: `${active.q1.toFixed(2)} ${unit}` },
+              { label: 'کمینه (Min)', value: `${active.min.toFixed(2)} ${unit}` },
+              { label: 'نقاط پرت', value: String(active.outliers.length), color: active.outliers.length > 0 ? '#ef4444' : undefined },
+            ]}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FeTreemapCustomCell(props: {
+  x?: number; y?: number; width?: number; height?: number;
+  name?: string; value?: number; color?: string; depth?: number;
+}) {
+  const { x = 0, y = 0, width = 0, height = 0, name = '', value = 0, color = '#10b981', depth = 1 } = props;
+  if (width < 4 || height < 4) return null;
+  const fill = color || FE_PERSPECTIVE_PALETTE[(depth + name.length) % FE_PERSPECTIVE_PALETTE.length];
+  return (
+    <g>
+      <rect
+        x={x + 1}
+        y={y + 1}
+        width={Math.max(0, width - 2)}
+        height={Math.max(0, height - 2)}
+        rx={3}
+        fill={fill}
+        fillOpacity={depth === 1 ? 0.86 : 0.72}
+        stroke="var(--term-surface)"
+        strokeWidth={1}
+      />
+      {width > 56 && height > 28 && (
+        <>
+          <text x={x + width / 2} y={y + height / 2 - 2} textAnchor="middle" fill="#f8fafc" fontSize="10.5" fontWeight={700}>
+            {name.length > 14 ? `${name.slice(0, 14)}…` : name}
+          </text>
+          {height > 44 && (
+            <text x={x + width / 2} y={y + height / 2 + 12} textAnchor="middle" fill="rgba(248,250,252,0.85)" fontSize="9.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {Number(value).toLocaleString('en-US', { maximumFractionDigits: 0 })}
+            </text>
+          )}
+        </>
+      )}
+    </g>
+  );
+}
+
+const PSP_VERSION = '5.14.0';
+const PSP_BASES = ['/vendor/perspective', 'https://cdn.jsdelivr.net/npm/@perspective-dev'];
+let pspRuntime: Promise<any> | null = null;
+
+/** Loads Perspective once: local node_modules first, then the pinned CDN build. */
+function loadPerspective(): Promise<any> {
+  if (pspRuntime) return pspRuntime;
+  pspRuntime = (async () => {
+    let lastError: unknown;
+    for (const base of PSP_BASES) {
+      const url = (pkg: string, file: string) =>
+        `${base}/${pkg}${base.startsWith('http') ? `@${PSP_VERSION}` : ''}/dist/${file}`;
+      try {
+        const viewerUrl = url('viewer', 'cdn/perspective-viewer.js');
+        await import(viewerUrl);
+        const gridUrl = url('viewer-datagrid', 'cdn/perspective-viewer-datagrid.js');
+        const chartsUrl = url('viewer-charts', 'cdn/perspective-viewer-charts.js');
+        const clientUrl = url('client', 'cdn/perspective.js');
+        const [, , client] = await Promise.all([import(gridUrl), import(chartsUrl), import(clientUrl)]);
+        if (!document.getElementById('psp-themes')) {
+          const link = document.createElement('link');
+          link.id = 'psp-themes';
+          link.rel = 'stylesheet';
+          link.href = url('viewer', 'css/themes.css');
+          document.head.appendChild(link);
+        }
+        return await (client.default ?? client).worker();
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    pspRuntime = null;
+    throw lastError;
+  })();
+  return pspRuntime;
+}
+
+type PspRow = Record<string, string | number | null>;
+interface PspChartSpec {
+  id: string;
+  title: string;
+  tip: string;
+  rows: PspRow[];
+  config: Record<string, unknown>;
+  wide?: boolean;
+}
+
+function PspCard({ spec }: { spec: PspChartSpec }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const dataKey = JSON.stringify([spec.rows, spec.config]);
+
+  useEffect(() => {
+    if (!spec.rows.length || !host.current) return;
+    let cancelled = false;
+    let viewer: any = null;
+    let table: any = null;
+    const dispose = async () => {
+      try {
+        if (viewer) { await viewer.delete(); viewer.remove(); viewer = null; }
+        if (table) { await table.delete(); table = null; }
+      } catch { /* already released */ }
+    };
+    setStatus('loading');
+    (async () => {
+      try {
+        const worker = await loadPerspective();
+        if (cancelled) return;
+        table = await worker.table(spec.rows);
+        if (cancelled || !host.current) return void dispose();
+        viewer = document.createElement('perspective-viewer');
+        viewer.setAttribute('theme', 'Pro Dark');
+        host.current.replaceChildren(viewer);
+        await viewer.load(table);
+        await viewer.restore({ theme: 'Pro Dark', settings: false, ...spec.config });
+        if (cancelled) return void dispose();
+        setStatus('ready');
+      } catch (err) {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : String(err));
+        setStatus('error');
+      }
+    })();
+    const resize = new ResizeObserver(() => { void viewer?.resize?.()?.catch?.(() => {}); });
+    resize.observe(host.current);
+    return () => { cancelled = true; resize.disconnect(); void dispose(); };
+  }, [dataKey, attempt]);
+
+  return (
+    <article className={`psp-card${spec.wide ? ' psp-wide' : ''}`}>
+      <header>
+        <h3>{spec.title}</h3>
+        <button type="button" className="psp-info" data-tip={spec.tip} title={spec.tip} aria-label={`روش محاسبه: ${spec.tip}`}>؟</button>
+      </header>
+      <p className="psp-note">{spec.tip}</p>
+      {!spec.rows.length ? (
+        <div className="psp-state">برای این نمودار داده واقعی وجود ندارد. قیمت‌ها را زنده دریافت کنید یا گزارش کدال را بارگذاری کنید.</div>
+      ) : (
+        <div className="psp-stage" dir="ltr">
+          <div ref={host} className="psp-host" />
+          {status === 'loading' && <div className="psp-state psp-over">در حال رسم نمودار…</div>}
+          {status === 'error' && (
+            <div className="psp-state psp-over" dir="rtl">
+              <span>نمودار رسم نشد: {error}</span>
+              <button type="button" onClick={() => setAttempt((n) => n + 1)}>تلاش دوباره</button>
+            </div>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+const PSP_GROUPS = [
+  { id: 'price', label: 'قیمت و حجم' },
+  { id: 'fin', label: 'صورت‌های مالی' },
+  { id: 'value', label: 'ارزش‌گذاری و ریسک' },
+  { id: 'market', label: 'مقایسه بازار' },
+] as const;
+type PspGroup = (typeof PSP_GROUPS)[number]['id'];
+
+interface CleanTmItem {
+  id: string;
+  label: string;
+  group: string;
+  value: number;
+  changePct?: number | null;
+  valueLabel: string;
+}
+
+function FeCleanTreemapCard({
+  title,
+  tip,
+  items,
+  mode,
+  wide,
+}: {
+  title: string;
+  tip: string;
+  items: CleanTmItem[];
+  mode: 'market' | 'fin';
+  wide?: boolean;
+}) {
+  const [hoverItem, setHoverItem] = useState<{ item: CleanTmItem; x: number; y: number } | null>(null);
+  const validItems = useMemo(
+    () => items.filter((it) => Number.isFinite(it.value) && it.value > 0).sort((a, b) => b.value - a.value),
+    [items],
+  );
+  const groupedData = useMemo(() => {
+    const byGroup = new Map<string, CleanTmItem[]>();
+    for (const it of validItems) {
+      const g = it.group || 'سایر';
+      const arr = byGroup.get(g) ?? [];
+      arr.push(it);
+      byGroup.set(g, arr);
+    }
+    return [...byGroup.entries()]
+      .map(([name, children]) => ({
+        name,
+        total: children.reduce((s, c) => s + c.value, 0),
+        children: children.map((c) => ({ ...c, size: c.value })),
+      }))
+      .sort((a, b) => b.total - a.total);
+  }, [validItems]);
+
+  const tileColor = (chg?: number | null, idx = 0) => {
+    if (mode === 'fin') {
+      const finColors = ['#0f766e', '#0369a1', '#1d4ed8', '#4f46e5', '#0e7490', '#334155', '#155e75'];
+      return finColors[idx % finColors.length];
+    }
+    const v = Number(chg ?? 0);
+    if (v >= 4) return '#15803d';
+    if (v >= 1.5) return '#166534';
+    if (v > 0.15) return '#1f4f45';
+    if (v <= -4) return '#b91c1c';
+    if (v <= -1.5) return '#991b1b';
+    if (v < -0.15) return '#5c262d';
+    return '#2b3948';
+  };
+
+  return (
+    <article className={`psp-card${wide ? ' psp-wide' : ''}`}>
+      <header>
+        <h3>{title}</h3>
+        <button type="button" className="psp-info" data-tip={tip} title={tip} aria-label={`روش محاسبه: ${tip}`}>؟</button>
+      </header>
+      <p className="psp-note">{tip}</p>
+      {validItems.length === 0 ? (
+        <div className="psp-state">برای این نمودار داده واقعی وجود ندارد.</div>
+      ) : (
+        <div
+          className="relative p-2.5 sm:p-3"
+          style={{ minHeight: wide ? 'clamp(340px, 56vh, 520px)' : 'clamp(280px, 46vh, 390px)' }}
+          onMouseLeave={() => setHoverItem(null)}
+        >
+          <div className="flex flex-wrap gap-2 h-full w-full items-stretch">
+            {groupedData.map((grp, gIdx) => {
+              const grandTotal = Math.max(1e-6, validItems.reduce((s, x) => s + x.value, 0));
+              const grpShare = (grp.total / grandTotal) * 100;
+              return (
+                <div
+                  key={grp.name}
+                  className="flex flex-col rounded-[6px] border border-slate-700/70 bg-slate-900/50 p-1.5 overflow-hidden"
+                  style={{
+                    flexGrow: Math.max(1, Math.round(grp.total * 10)),
+                    flexBasis: grpShare >= 38 ? '46%' : grpShare >= 18 ? '28%' : '180px',
+                    minWidth: 'min(100%, 150px)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2 px-1 pb-1 text-[11.5px] font-bold text-slate-200 border-b border-slate-700/50 mb-1.5">
+                    <span className="truncate">{grp.name}</span>
+                    <bdi dir="ltr" className="font-numeric text-[10.5px] text-slate-400 shrink-0 tabular-nums">
+                      {grpShare.toFixed(1)}%
+                    </bdi>
+                  </div>
+                  <div className="flex flex-wrap gap-1 flex-1 content-stretch">
+                    {grp.children.map((ch, cIdx) => {
+                      const shareInGrp = (ch.value / Math.max(1e-6, grp.total)) * 100;
+                      const bg = tileColor(ch.changePct, gIdx + cIdx);
+                      return (
+                        <div
+                          key={ch.id}
+                          onMouseMove={(e) => {
+                            const rect = e.currentTarget.closest('.relative')?.getBoundingClientRect();
+                            if (!rect) return;
+                            setHoverItem({ item: ch, x: e.clientX - rect.left, y: e.clientY - rect.top });
+                          }}
+                          className="rounded-[4px] border border-white/15 px-2 py-2 flex flex-col items-center justify-center text-center transition-transform duration-150 hover:scale-[1.015] hover:border-white/60 overflow-hidden cursor-default"
+                          style={{
+                            backgroundColor: bg,
+                            flexGrow: Math.max(1, Math.round(ch.value * 10)),
+                            flexBasis: shareInGrp >= 50 ? '100%' : shareInGrp >= 22 ? '46%' : '90px',
+                            minHeight: shareInGrp >= 40 ? '82px' : '58px',
+                          }}
+                        >
+                          <span
+                            className="font-bold text-white leading-snug truncate max-w-full"
+                            style={{ fontSize: shareInGrp >= 35 ? '13.5px' : '12px', textShadow: 'none' }}
+                          >
+                            {ch.label}
+                          </span>
+                          <bdi
+                            dir="ltr"
+                            className="font-numeric font-semibold text-white/90 tabular-nums mt-0.5"
+                            style={{ fontSize: '11.5px', textShadow: 'none' }}
+                          >
+                            {mode === 'market' && ch.changePct !== null && ch.changePct !== undefined
+                              ? `${ch.changePct >= 0 ? '+' : ''}${ch.changePct.toFixed(2)}%`
+                              : ch.valueLabel}
+                          </bdi>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {hoverItem && (
+            <div
+              className="pointer-events-none absolute z-20 rounded-[6px] border border-slate-600 bg-slate-950/95 px-3 py-2 text-[12px] text-slate-100 shadow-xl"
+              style={{
+                left: Math.max(8, Math.min(hoverItem.x + 12, 520)),
+                top: Math.max(8, hoverItem.y - 68),
+                maxWidth: '240px',
+              }}
+            >
+              <div className="font-bold truncate">{hoverItem.item.label}</div>
+              <div className="text-[11px] text-slate-400 truncate">{hoverItem.item.group}</div>
+              <div className="mt-1 flex items-center justify-between gap-3 font-numeric text-[11.5px]" dir="ltr">
+                <span>{hoverItem.item.valueLabel}</span>
+                {mode === 'market' && hoverItem.item.changePct !== null && hoverItem.item.changePct !== undefined && (
+                  <span className={hoverItem.item.changePct >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                    {hoverItem.item.changePct >= 0 ? '+' : ''}{hoverItem.item.changePct.toFixed(2)}%
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+function pspPriceRows(history: DailyPricePoint[]): PspRow[] {
+  const sorted = history
+    .filter((h) => h.close > 0 && h.open > 0)
+    .sort((a, b) => a.gregorian.localeCompare(b.gregorian));
+  let peak = 0;
+  const closes: number[] = [];
+  const avg = (n: number) =>
+    closes.length >= n ? Math.round(closes.slice(-n).reduce((s, v) => s + v, 0) / n) : null;
+  return sorted.map((h, i) => {
+    const prev = h.prevClose && h.prevClose > 0 ? h.prevClose : sorted[i - 1]?.close;
+    closes.push(h.close);
+    peak = Math.max(peak, h.close);
+    return {
+      date: h.date, month: h.date.slice(0, 7), year: h.date.slice(0, 4), mm: h.date.slice(5, 7),
+      open: h.open, high: h.high, low: h.low, close: h.close, volume: h.volume, value: h.value,
+      returnPct: prev ? Number(((h.close / prev - 1) * 100).toFixed(2)) : null,
+      drawdownPct: Number(((h.close / peak - 1) * 100).toFixed(2)),
+      sma20: avg(20), sma50: avg(50),
+    };
+  });
+}
+
+function FePerspectiveStudio({
+  stock,
+  allStocks,
+  metrics,
+  factors,
+  valuation,
+  lhsSamples,
+}: {
+  stock: StockProfile;
+  allStocks: StockProfile[];
+  metrics: FeMetricResult<number>[];
+  factors: FeFactorRow[];
+  valuation: ReturnType<typeof feBuildValuationSuite>;
+  lhsSamples: number[];
+}) {
+  const [group, setGroup] = useState<PspGroup>('price');
+  const [range, setRange] = useState<number>(250);
+
+  const allPrice = useMemo(() => pspPriceRows(stock.history), [stock.history]);
+
+  const marketTmItems = useMemo<CleanTmItem[]>(
+    () => allStocks
+      .filter((s) => s.closePrice > 0 && s.prevClosePrice > 0 && s.todayValueBillionRial > 0)
+      .map((s) => ({
+        id: s.symbol,
+        label: s.symbol,
+        group: s.sector || 'نامشخص',
+        value: s.todayValueBillionRial,
+        changePct: Number(((s.closePrice / s.prevClosePrice - 1) * 100).toFixed(2)),
+        valueLabel: `${s.todayValueBillionRial.toFixed(1)} B Rial`,
+      })),
+    [allStocks],
+  );
+
+  const finTmItems = useMemo<CleanTmItem[]>(() => {
+    const items = (f: FinancialYearData) => [
+      ['سود و زیان', 'درآمد', f.revenue], ['سود و زیان', 'بهای تمام‌شده', f.cogs],
+      ['سود و زیان', 'سود ناخالص', f.grossProfit], ['سود و زیان', 'سود عملیاتی', f.ebit],
+      ['سود و زیان', 'هزینه مالی', f.financialExpenses], ['سود و زیان', 'سود خالص', f.netIncome],
+      ['ترازنامه', 'وجه نقد', f.cash],
+    ] as const;
+    const latestYear = stock.financials.map((f) => f.year).sort().at(-1);
+    const latest = stock.financials.find((f) => f.year === latestYear);
+    if (!latest) return [];
+    return items(latest)
+      .filter(([, , v]) => Number.isFinite(v) && (v as number) > 0)
+      .map(([section, item, v]) => ({
+        id: `${section}-${item}`,
+        label: item,
+        group: section,
+        value: Number(v),
+        valueLabel: `${Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 })} B Rial`,
+      }));
+  }, [stock.financials]);
+
+  const charts = useMemo<PspChartSpec[]>(() => {
+    const price = range ? allPrice.slice(-range) : allPrice;
+    const returns = price.filter((r) => r.returnPct !== null);
+    const sum = (col: string) => ({ [col]: 'sum' });
+
+    if (group === 'price') {
+      return [
+        { id: 'sma', wide: true, title: 'پایانی و میانگین‌های متحرک', tip: 'SMA20 و SMA50: میانگین ساده ۲۰ و ۵۰ قیمت پایانی آخر.', rows: price, config: { plugin: 'Y Line', group_by: ['date'], columns: ['close', 'sma20', 'sma50'], aggregates: { close: 'last', sma20: 'last', sma50: 'last' } } },
+        { id: 'dd', title: 'افت از سقف', tip: 'درصد فاصله پایانی از بالاترین پایانی بازه تاریخچه: (قیمت ÷ سقف) − ۱.', rows: price, config: { plugin: 'Y Area', group_by: ['date'], columns: ['drawdownPct'], aggregates: { drawdownPct: 'last' } } },
+        { id: 'vol', title: 'حجم معاملات', tip: 'تعداد سهام معامله‌شده در هر روز.', rows: price, config: { plugin: 'Y Bar', group_by: ['date'], columns: ['volume'], aggregates: sum('volume') } },
+        { id: 'ret', title: 'بازده روزانه', tip: 'درصد تغییر پایانی نسبت به پایانی روز قبل.', rows: returns, config: { plugin: 'Y Scatter', group_by: ['date'], columns: ['returnPct'], aggregates: { returnPct: 'last' } } },
+        { id: 'rv', title: 'رابطه حجم و بازده', tip: 'هر نقطه یک روز است. محور افقی حجم و محور عمودی بازده.', rows: returns, config: { plugin: 'X/Y Scatter', columns: ['volume', 'returnPct'] } },
+        { id: 'dens', title: 'تراکم حجم و بازده', tip: 'مناطق پررنگ ترکیب‌های پرتکرار حجم و بازده هستند.', rows: returns, config: { plugin: 'Density', columns: ['volume', 'returnPct'] } },
+        { id: 'box', title: 'پراکندگی بازده ماهانه', tip: 'چارک‌ها، میانه و داده‌های پرت بازده روزانه در هر ماه.', rows: returns, config: { plugin: 'Box', group_by: ['month'], columns: ['returnPct'] } },
+        { id: 'season', title: 'نقشه فصلی بازده', tip: 'میانگین ساده بازده روزانه در هر ماه از هر سال (درصد). از کل تاریخچه.', rows: allPrice.filter((r) => r.returnPct !== null), config: { plugin: 'Heatmap', group_by: ['mm'], split_by: ['year'], columns: ['returnPct'], aggregates: { returnPct: 'avg' } } },
+      ];
+    }
+
+    if (group === 'fin') {
+      const items = (f: FinancialYearData) => [
+        ['سود و زیان', 'درآمد', f.revenue], ['سود و زیان', 'بهای تمام‌شده', f.cogs],
+        ['سود و زیان', 'سود ناخالص', f.grossProfit], ['سود و زیان', 'سود عملیاتی', f.ebit],
+        ['سود و زیان', 'هزینه مالی', f.financialExpenses], ['سود و زیان', 'سود خالص', f.netIncome],
+        ['ترازنامه', 'وجه نقد', f.cash],
+      ] as const;
+      const long: PspRow[] = stock.financials.flatMap((f) =>
+        items(f).filter(([, , v]) => Number.isFinite(v)).map(([section, item, v]) => ({ year: f.year, section, item, amount: v as number })));
+      const latestYear = stock.financials.map((f) => f.year).sort().at(-1);
+      const size = long.filter((r) => r.year === latestYear && (r.amount as number) > 0);
+      const margins: PspRow[] = stock.financials.filter((f) => f.revenue > 0).map((f) => ({
+        year: f.year,
+        gross: Number(((f.grossProfit / f.revenue) * 100).toFixed(1)),
+        operating: Number(((f.ebit / f.revenue) * 100).toFixed(1)),
+        net: Number(((f.netIncome / f.revenue) * 100).toFixed(1)),
+      }));
+      return [
+        { id: 'fbar', wide: true, title: 'روند اقلام سود و زیان', tip: 'مبالغ گزارش‌شده هر سال (میلیارد ریال).', rows: long.filter((r) => r.section === 'سود و زیان'), config: { plugin: 'Y Bar', group_by: ['year'], split_by: ['item'], columns: ['amount'], aggregates: sum('amount') } },
+        { id: 'margin', title: 'حاشیه سود', tip: 'سود ناخالص، عملیاتی و خالص تقسیم بر درآمد (درصد).', rows: margins, config: { plugin: 'Y Line', group_by: ['year'], columns: ['gross', 'operating', 'net'], aggregates: { gross: 'last', operating: 'last', net: 'last' } } },
+        { id: 'xbar', title: 'اقلام آخرین دوره', tip: `مقایسه اقلام دوره ${latestYear ?? '—'} (میلیارد ریال).`, rows: size, config: { plugin: 'X Bar', group_by: ['item'], columns: ['amount'], aggregates: sum('amount') } },
+        { id: 'sun', title: 'نمودار خورشیدی دوره‌ها', tip: 'حلقه داخلی سال و حلقه بیرونی اقلام مثبت همان سال.', rows: long.filter((r) => (r.amount as number) > 0), config: { plugin: 'Sunburst', group_by: ['year', 'item'], columns: ['amount'], aggregates: sum('amount') } },
+        { id: 'fheat', title: 'نقشه حرارتی اقلام در سال‌ها', tip: 'رنگ، مبلغ هر قلم در هر سال را نشان می‌دهد (میلیارد ریال).', rows: long, config: { plugin: 'Heatmap', group_by: ['item'], split_by: ['year'], columns: ['amount'], aggregates: sum('amount') } },
+      ];
+    }
+
+    if (group === 'value') {
+      const models: PspRow[] = valuation.models
+        .filter((m) => m.perShareRial !== null && Number.isFinite(m.perShareRial))
+        .map((m) => ({ model: m.name, fairValue: Math.round(m.perShareRial!), upside: m.upsidePct === null ? null : Number(m.upsidePct.toFixed(1)) }));
+      let bins: PspRow[] = [];
+      if (lhsSamples.length > 1) {
+        const lo = lhsSamples.reduce((a, b) => Math.min(a, b), Infinity);
+        const hi = lhsSamples.reduce((a, b) => Math.max(a, b), -Infinity);
+        const step = (hi - lo) / 30 || 1;
+        const count = new Array(30).fill(0);
+        lhsSamples.forEach((v) => { count[Math.min(29, Math.floor((v - lo) / step))] += 1; });
+        bins = count.map((n, i) => ({ value: Math.round(lo + step * (i + 0.5)), scenarios: n }));
+      }
+      return [
+        { id: 'models', wide: true, title: 'ارزش ذاتی هر مدل', tip: 'ارزش هر سهم از دید هر مدل ارزش‌گذاری (ریال).', rows: models, config: { plugin: 'X Bar', group_by: ['model'], columns: ['fairValue'], aggregates: sum('fairValue') } },
+        { id: 'up', title: 'پتانسیل رشد یا ریزش', tip: '(ارزش مدل ÷ قیمت فعلی) − ۱ به درصد.', rows: models.filter((m) => m.upside !== null), config: { plugin: 'Y Bar', group_by: ['model'], columns: ['upside'], aggregates: sum('upside') } },
+        { id: 'mc', title: 'توزیع شبیه‌سازی ارزش', tip: 'فراوانی سناریوهای نمونه‌گیری لاتین‌هایپرکیوب در ۳۰ بازه (ریال). خط، تعداد سناریو در هر بازه است.', rows: bins, config: { plugin: 'X/Y Line', columns: ['value', 'scenarios'] } },
+      ];
+    }
+
+    const market: PspRow[] = allStocks
+      .filter((s) => s.closePrice > 0 && s.prevClosePrice > 0 && s.todayValueBillionRial > 0)
+      .map((s) => ({ symbol: s.symbol, sector: s.sector || 'نامشخص', change: Number(((s.closePrice / s.prevClosePrice - 1) * 100).toFixed(2)), value: s.todayValueBillionRial, buyerPower: s.buyerPowerRatio }));
+    const fz: PspRow[] = factors
+      .filter((f) => f.valueZ !== null && f.qualityZ !== null)
+      .map((f) => ({ symbol: f.symbol, valueZ: f.valueZ, qualityZ: f.qualityZ }));
+    return [
+      { id: 'vq', title: 'عامل ارزش در برابر کیفیت', tip: 'امتیاز Z نسبت به نمادهای بارگذاری‌شده. صفر یعنی میانگین گروه.', rows: fz, config: { plugin: 'X/Y Scatter', columns: ['valueZ', 'qualityZ', null, null, 'symbol'] } },
+      { id: 'chg', title: 'تغییر قیمت نمادها', tip: 'درصد تغییر پایانی نسبت به دیروز.', rows: market, config: { plugin: 'Y Bar', group_by: ['symbol'], columns: ['change'], aggregates: { change: 'avg' }, sort: [['change', 'desc']] } },
+    ];
+  }, [group, range, allPrice, stock, allStocks, metrics, factors, valuation, lhsSamples]);
+
+  return (
+    <div className="psp-root">
+      <div className="psp-bar">
+        <div className="psp-tabs" role="tablist">
+          {PSP_GROUPS.map((g) => (
+            <button key={g.id} type="button" role="tab" aria-selected={group === g.id} onClick={() => setGroup(g.id)}>{g.label}</button>
+          ))}
+        </div>
+        {group === 'price' && (
+          <label className="psp-range">
+            بازه
+            <select value={range} onChange={(e) => setRange(Number(e.target.value))}>
+              <option value={60}>۳ ماه</option>
+              <option value={125}>۶ ماه</option>
+              <option value={250}>۱ سال</option>
+              <option value={750}>۳ سال</option>
+              <option value={0}>همه</option>
+            </select>
+          </label>
+        )}
+      </div>
+      <div className="psp-grid">
+        {group === 'market' && (
+          <FeCleanTreemapCard
+            wide
+            mode="market"
+            title="نقشه بازار"
+            tip="مساحت: ارزش معاملات (میلیارد ریال). رنگ: درصد تغییر پایانی. فقط نمادهای بارگذاری‌شده."
+            items={marketTmItems}
+          />
+        )}
+        {group === 'fin' && (
+          <FeCleanTreemapCard
+            mode="fin"
+            title="نقشه درختی اقلام"
+            tip="مساحت هر خانه متناسب با مبلغ قلم در آخرین دوره است. اقلام هم‌پوشان‌اند و جمع آن‌ها معنی حسابداری ندارد."
+            items={finTmItems}
+          />
+        )}
+        {charts.map((c) => <PspCard key={`${group}-${c.id}`} spec={c} />)}
+      </div>
+    </div>
+  );
+}
+// === FE_PERSPECTIVE_END ===
+
+type FeSubTab = 'perspective' | 'profile' | 'quality' | 'valuation' | 'industry' | 'quant' | 'score';
+
+function FundamentalResearchHub({
+  stock,
+  allStocks,
+  dcfResult,
+  navResult,
+  riskFreeRatePct,
+  onNavigate,
+}: {
+  stock: StockProfile;
+  allStocks: StockProfile[];
+  dcfResult: DcfResult | null;
+  navResult: NavResult | null;
+  riskFreeRatePct: number;
+  onNavigate: (sec: NavSection) => void;
+}) {
+  const [subTab, setSubTab] = useState<FeSubTab>('perspective');
+  const [profilePane, setProfilePane] = useState<'recon' | 'metrics'>('recon');
+  const [selectedMetric, setSelectedMetric] = useState<FeMetricResult<number> | null>(null);
+  const [metricCat, setMetricCat] = useState<string>('all');
+  const [metricQuery, setMetricQuery] = useState<string>('');
+  const [metricOnlyMissing, setMetricOnlyMissing] = useState(false);
+
+  // Per-symbol persisted Valuation Assumptions (zero fake numbers — user-editable & saved)
+  const valStorageKey = `boursnegar_fe_val_v1_${stock.symbol}`;
+  const [valAssump, setValAssump] = useState<FeValuationAssumptions>(() => {
+    try {
+      const raw = localStorage.getItem(valStorageKey);
+      if (raw) return { ...feDefaultValuationAssumptions(stock), ...JSON.parse(raw) };
+    } catch { /* ignore storage errors */ }
+    return { ...feDefaultValuationAssumptions(stock), riskFreePct: riskFreeRatePct || 32 };
+  });
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(valStorageKey);
+      if (raw) setValAssump({ ...feDefaultValuationAssumptions(stock), ...JSON.parse(raw) });
+      else setValAssump({ ...feDefaultValuationAssumptions(stock), riskFreePct: riskFreeRatePct || 32 });
+    } catch {
+      setValAssump({ ...feDefaultValuationAssumptions(stock), riskFreePct: riskFreeRatePct || 32 });
+    }
+  }, [stock.symbol]);
+  const saveValAssump = (patch: Partial<FeValuationAssumptions>) => {
+    setValAssump((prev) => {
+      const next = { ...prev, ...patch };
+      try { localStorage.setItem(valStorageKey, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
+  // Per-symbol Industry Override + Manual Disclosures
+  const indStorageKey = `boursnegar_fe_ind_v1_${stock.symbol}`;
+  const [industryId, setIndustryId] = useState<FeIndustryId>(() => {
+    try {
+      const raw = localStorage.getItem(indStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { id?: FeIndustryId };
+        if (parsed.id) return parsed.id;
+      }
+    } catch { /* ignore */ }
+    return feDetectIndustry(stock);
+  });
+  const [sectorDisclosures, setSectorDisclosures] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem(indStorageKey);
+      if (raw) return (JSON.parse(raw) as { disc?: Record<string, string> }).disc ?? {};
+    } catch { /* ignore */ }
+    return {};
+  });
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(indStorageKey);
+      if (raw) {
+        const p = JSON.parse(raw) as { id?: FeIndustryId; disc?: Record<string, string> };
+        setIndustryId(p.id ?? feDetectIndustry(stock));
+        setSectorDisclosures(p.disc ?? {});
+        return;
+      }
+    } catch { /* ignore */ }
+    setIndustryId(feDetectIndustry(stock));
+    setSectorDisclosures({});
+  }, [stock.symbol]);
+  const persistIndustry = (id: FeIndustryId, disc: Record<string, string>) => {
+    setIndustryId(id);
+    setSectorDisclosures(disc);
+    try { localStorage.setItem(indStorageKey, JSON.stringify({ id, disc })); } catch { /* ignore */ }
+  };
+
+  // Manual reconciliation extras (Cash CFI/CFF & RE bridge & Reported EPS)
+  const [reconExtras, setReconExtras] = useState<{ cfi: string; cff: string; fx: string; begRe: string; reAdj: string; repEps: string }>({
+    cfi: '', cff: '', fx: '', begRe: '', reAdj: '', repEps: '',
+  });
+  // Optional Merton user inputs (never fabricated!)
+  const [mertonVolPct, setMertonVolPct] = useState<string>('');
+  const [mertonYears, setMertonYears] = useState<string>('1');
+  // SOTP segment draft
+  const [sotpDraft, setSotpDraft] = useState<{ name: string; valueB: string; stakePct: string; discountPct: string }>({ name: '', valueB: '', stakePct: '100', discountPct: '10' });
+  // Stress test inputs
+  const [stressWaccStd, setStressWaccStd] = useState(3);
+  const [stressGStd, setStressGStd] = useState(2);
+  const [stressMarginStd, setStressMarginStd] = useState(12);
+  // Econometrics method choice
+  const [regMethod, setRegMethod] = useState<'OLS' | 'Ridge' | 'Huber'>('OLS');
+
+  const industryProfile = useMemo(
+    () => FE_INDUSTRY_PROFILES.find((p) => p.id === industryId) ?? FE_INDUSTRY_PROFILES[3],
+    [industryId],
+  );
+  const { latest, previous } = useMemo(() => getLatestFinancials(stock.financials), [stock.financials]);
+  const numOrNull = (s: string): number | null => {
+    const cleaned = s.trim();
+    if (!cleaned) return null;
+    const n = parseFaNumber(cleaned);
+    return n !== null && Number.isFinite(n) ? n : null;
+  };
+  const recon = useMemo(() => feRunReconciliation(latest, previous, {
+    cfi: numOrNull(reconExtras.cfi),
+    cff: numOrNull(reconExtras.cff),
+    fxEffectOnCash: numOrNull(reconExtras.fx),
+    begRetainedEarnings: numOrNull(reconExtras.begRe),
+    reAdjustments: numOrNull(reconExtras.reAdj),
+    reportedEps: numOrNull(reconExtras.repEps),
+  }), [latest, previous, reconExtras]);
+
+  const metricsBundle = useMemo(() => feCompute106Metrics(stock, {
+    waccPct: dcfResult?.waccPct ?? undefined,
+    industry: industryId,
+  }), [stock, dcfResult?.waccPct, industryId]);
+
+  const dupont = useMemo(() => feComputeDupont(latest, previous), [latest, previous]);
+  const beneish = useMemo(() => feComputeBeneishMScore(latest, previous), [latest, previous]);
+  const pio = useMemo(() => (latest ? computePiotroskiScore(latest, previous ?? undefined) : { score: null, maxPossible: 0, items: [] }), [latest, previous]);
+  const peerPanelForJones = useMemo(() => allStocks
+    .filter((s) => s.symbol !== stock.symbol && s.financials.length >= 2)
+    .map((s) => {
+      const { latest: sc, previous: sp } = getLatestFinancials(s.financials);
+      if (!sc || !sp || !(sp.totalAssets > 0)) return null;
+      return {
+        symbol: s.symbol,
+        taRatio: (sc.netIncome - sc.cfo) / sp.totalAssets,
+        invAssets: 1 / sp.totalAssets,
+        dRevMinusDRec: (sc.revenue - sp.revenue - (sc.receivables - sp.receivables)) / sp.totalAssets,
+        ppeRatio: sc.fixedAssets / sp.totalAssets,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null), [allStocks, stock.symbol]);
+  const accruals = useMemo(() => feComputeAccrualSuite(stock.financials, peerPanelForJones), [stock.financials, peerPanelForJones]);
+
+  // Real historical annualized equity vol (only when history >= 20 real points)
+  const histVolAnnual = useMemo(() => {
+    const manual = numOrNull(mertonVolPct);
+    if (manual !== null && manual > 0) return manual / 100;
+    const rets: number[] = [];
+    for (let i = 1; i < stock.history.length; i++) {
+      if (stock.history[i - 1].close > 0) rets.push((stock.history[i].close - stock.history[i - 1].close) / stock.history[i - 1].close);
+    }
+    if (rets.length < 20) return null;
+    const sd = feStd(rets.slice(-252), true);
+    return sd !== null && sd > 0 ? sd * Math.sqrt(252) : null;
+  }, [mertonVolPct, stock.history]);
+
+  const distress = useMemo(() => feComputeDistressSuite(stock, latest, previous, {
+    equityVolAnnual: histVolAnnual,
+    riskFreeRate: valAssump.riskFreePct / 100,
+    maturityYears: numOrNull(mertonYears) ?? 1,
+  }), [stock, latest, previous, histVolAnnual, valAssump.riskFreePct, mertonYears]);
+
+  const valuation = useMemo(() => feBuildValuationSuite(stock, valAssump, dcfResult, navResult), [stock, valAssump, dcfResult, navResult]);
+  const score8d = useMemo(() => feCompute8DimensionScore({
+    stock, metrics: metricsBundle.metrics, pioScore: pio.score, pioMax: pio.maxPossible,
+    beneish, recon, valuationConsensusRial: valuation.consensus.medianRial,
+  }), [stock, metricsBundle.metrics, pio.score, pio.maxPossible, beneish, recon, valuation.consensus.medianRial]);
+
+  // Factor Lab, Econometrics, Time Series, Portfolio & Stress (strictly real data)
+  const factors = useMemo(() => feComputeCrossSectionalFactors(allStocks), [allStocks]);
+  const stockReturns = useMemo(() => {
+    const r: number[] = [];
+    for (let i = 1; i < stock.history.length; i++) {
+      if (stock.history[i - 1].close > 0) r.push((stock.history[i].close - stock.history[i - 1].close) / stock.history[i - 1].close);
+    }
+    return r;
+  }, [stock.history]);
+  const adfRes = useMemo(() => feAdfTest(stockReturns), [stockReturns]);
+  const garchRes = useMemo(() => feFitGarch11(stockReturns), [stockReturns]);
+  const arRes = useMemo(() => feFitAr(stockReturns, 2), [stockReturns]);
+  const wfRes = useMemo(() => {
+    if (stockReturns.length < 36) return null;
+    const X: number[][] = [];
+    const y: number[] = [];
+    for (let i = 5; i < stockReturns.length; i++) {
+      X.push([stockReturns[i - 1], stockReturns[i - 2], feMean(stockReturns.slice(i - 5, i)) ?? 0]);
+      y.push(stockReturns[i]);
+    }
+    return feWalkForwardValidate(X, y, 24, 6);
+  }, [stockReturns]);
+
+  // Cross-sectional regression: ValueZ & QualityZ -> ProfitabilityZ (only if >= 8 stocks loaded)
+  const csReg = useMemo(() => {
+    const rows = factors.filter((r) => r.valueZ !== null && r.qualityZ !== null && r.profitabilityZ !== null);
+    if (rows.length < 7) return null;
+    const X = rows.map((r) => [r.valueZ!, r.qualityZ!]);
+    const y = rows.map((r) => r.profitabilityZ!);
+    if (regMethod === 'Huber') return feFitHuberRobust(X, y);
+    if (regMethod === 'Ridge') return feFitLinearModel(X, y, { method: 'Ridge', lambda: 1.0 });
+    return feFitLinearModel(X, y, { method: 'OLS' });
+  }, [factors, regMethod]);
+
+  const portOpt = useMemo(() => {
+    const cands = allStocks.filter((s) => s.history.length >= 60).slice(0, 6);
+    if (cands.length < 2) return null;
+    const minLen = Math.min(...cands.map((s) => s.history.length), 180);
+    const rets = cands.map((s) => {
+      const h = s.history.slice(-minLen);
+      const r: number[] = [];
+      for (let i = 1; i < h.length; i++) r.push(h[i - 1].close > 0 ? (h[i].close - h[i - 1].close) / h[i - 1].close : 0);
+      return r;
+    });
+    return { symbols: cands.map((c) => c.symbol), res: feOptimizePortfolio(cands.map((c) => c.symbol), rets, valAssump.riskFreePct / 100) };
+  }, [allStocks, valAssump.riskFreePct]);
+
+  const lhsStress = useMemo(() => {
+    const base = valuation.consensus.medianRial;
+    if (!base || base <= 0) return null;
+    return feRunLhsValuationStress(base, {
+      waccMeanPct: valuation.hamada.waccPct,
+      waccStdPct: stressWaccStd,
+      gMeanPct: Math.min(valAssump.terminalGrowthPct, valuation.hamada.waccPct - 2),
+      gStdPct: stressGStd,
+      marginShockStdPct: stressMarginStd,
+      iterations: 500,
+    });
+  }, [valuation.consensus.medianRial, valuation.hamada.waccPct, valAssump.terminalGrowthPct, stressWaccStd, stressGStd, stressMarginStd]);
+
+  const filteredMetrics = useMemo(() => {
+    const q = metricQuery.trim().toLowerCase();
+    return metricsBundle.metrics.filter((m) => {
+      if (metricCat !== 'all' && m.category !== metricCat) return false;
+      if (metricOnlyMissing && m.status === 'OK') return false;
+      if (q && !(`${m.id} ${m.labelFa} ${m.labelEn} ${m.formulaDisplay}`.toLowerCase().includes(q))) return false;
+      return true;
+    });
+  }, [metricsBundle.metrics, metricCat, metricQuery, metricOnlyMissing]);
+
+  const exportMetricsExcel = () => {
+    const rows = metricsBundle.metrics.map((m) => ({
+      ID: m.id,
+      Category: m.category,
+      'نام فارسی': m.labelFa,
+      Name: m.labelEn,
+      Value: m.value,
+      Unit: m.unit,
+      Status: m.status,
+      Formula: m.formulaDisplay,
+      Basis: m.basis,
+      Period: m.periodLabel,
+    }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), '106_Metrics');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(score8d.dimensions.map((d) => ({
+      Dimension: d.labelFa, BaseWeightPct: d.baseWeightPct, EffectiveWeightPct: Number(d.effectiveWeightPct.toFixed(1)), Score: d.score !== null ? Number(d.score.toFixed(1)) : null, Status: d.status,
+    }))), '8D_Score');
+    XLSX.writeFile(wb, `Research_${stock.symbol}.xlsx`);
+  };
+  const exportReportJson = () => {
+    const payload = {
+      generatedAt: new Date().toISOString(),
+      symbol: stock.symbol,
+      name: stock.name,
+      industry: industryProfile.nameFa,
+      basis: feMapBasis(latest),
+      reconciliation: recon,
+      metricsSummary: metricsBundle.summary,
+      metrics: metricsBundle.metrics,
+      dupont, beneish, piotroski: pio, accruals, distress,
+      valuation, score8d,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `FundamentalReport_${stock.symbol}.json`; a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const tabs: Array<{ id: FeSubTab; label: string; tip: string }> = [
+    { id: 'perspective', label: 'استودیوی نمودار', tip: 'نمودارهای Perspective روی داده‌های بارگذاری‌شده، دسته‌بندی‌شده با تول‌تیپ و توضیح محاسبه.' },
+    { id: 'profile', label: `حسابداری و ۱۰۶ شاخص`, tip: 'کنترل‌های تطبیق ترازنامه و جریان نقد، دیوار آتش تلفیقی/جداگانه و کاوشگر ۱۰۶ شاخص.' },
+    { id: 'quality', label: 'کیفیت سود و نکول', tip: 'تجزیه دوپونت، بنیش ۸‌متغیره، پیوتروسکی، اسلون، جونز، دچو، آلتمن و مرتون.' },
+    { id: 'valuation', label: 'ارزش‌گذاری و استرس', tip: 'Hamada/WACC، ۱۰ مدل ارزش‌گذاری، SOTP، اختیار معامله حقیقی و تست استرس LHS.' },
+    { id: 'industry', label: 'پروفایل صنایع (۹)', tip: 'الگوی اختصاصی ۹ صنعت بورس ایران با افشاها و نسبت‌های نامناسب.' },
+    { id: 'quant', label: 'کوانت و پرتفوی', tip: 'ماتریس حرارتی فاکتورها، اقتصادسنجی مقطعی، ADF، GARCH، AR و بهینه‌سازی سبد.' },
+    { id: 'score', label: 'امتیاز ۸‌بعدی و گزارش', tip: 'رادار ۸‌بعدی شفاف با وزن‌دهی پویا و گزارش چاپی خلاصه پژوهش.' },
+  ];
+  const priceNow = stock.closePrice > 0 ? stock.closePrice : stock.lastPrice;
+  const catCoverageData = useMemo(() => {
+    const cats = ['profitability', 'liquidity', 'efficiency', 'solvency', 'growth', 'cashflow'];
+    return cats.map((cat) => {
+      const list = metricsBundle.metrics.filter((m) => m.category === cat);
+      const ok = list.filter((m) => m.status === 'OK').length;
+      return { name: FE_CATEGORY_LABELS[cat] ?? cat, ok, missing: list.length - ok, total: list.length };
+    });
+  }, [metricsBundle.metrics]);
+  const beneishBarData = useMemo(() => beneish.components
+    .filter((c) => c.contribution !== null)
+    .map((c) => ({ name: c.key, contribution: Number(c.contribution!.toFixed(3)), label: c.label })), [beneish.components]);
+  const factorHeatMatrix = useMemo(() => feBuildPerspectiveHeatmap('factors', stock, allStocks, factors), [stock, allStocks, factors]);
+  const portChartData = useMemo(() => {
+    if (!portOpt?.res) return [];
+    return (['equalWeight', 'minVar', 'maxSharpe', 'riskParity'] as const).map((k) => ({
+      name: k === 'equalWeight' ? 'وزن مساوی' : k === 'minVar' ? 'حداقل واریانس' : k === 'maxSharpe' ? 'حداکثر شارپ' : 'برابری ریسک',
+      ret: Number(portOpt.res!.stats[k].expReturnPct.toFixed(1)),
+      vol: Number(portOpt.res!.stats[k].volPct.toFixed(1)),
+      sharpe: portOpt.res!.stats[k].sharpe !== null ? Number(portOpt.res!.stats[k].sharpe!.toFixed(2)) : 0,
+    }));
+  }, [portOpt]);
+  const lhsBoxGroup = useMemo(() => {
+    if (!lhsStress?.samples?.length) return [];
+    const b = feBuildBoxPlotStats(lhsStress.samples, `توزیع ارزش ذاتی ${stock.symbol}`);
+    return b ? [b] : [];
+  }, [lhsStress, stock.symbol]);
+
+  return (
+    <section dir="rtl" className="space-y-3 text-xs">
+      {/* Header Bar */}
+      <div className="border p-3 space-y-3" style={feCardStyle}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5 min-w-0">
+            <h1 className="text-sm font-bold">پژوهش بنیادی — {stock.symbol} ({stock.name})</h1>
+            <p className="text-[11px] opacity-60">
+              {industryProfile.nameFa} · {latest ? `دوره ${latest.year}` : 'بدون صورت مالی'} · مبنای {recon.basis === 'consolidated' ? 'تلفیقی' : recon.basis === 'standalone' ? 'جداگانه' : 'دستی'} · بدون جعل داده
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button type="button" onClick={exportMetricsExcel} className="px-2.5 py-1.5 border text-[11px] font-semibold cursor-pointer whitespace-nowrap flex items-center gap-1" style={feInputStyle}>
+              <Download className="w-3.5 h-3.5" /> خروجی اکسل
+            </button>
+            <button type="button" onClick={exportReportJson} className="px-2.5 py-1.5 border text-[11px] font-semibold cursor-pointer whitespace-nowrap flex items-center gap-1" style={feInputStyle}>
+              <Copy className="w-3.5 h-3.5" /> JSON
+            </button>
+            <button type="button" onClick={() => window.print()} className="px-2.5 py-1.5 border text-[11px] font-semibold cursor-pointer whitespace-nowrap" style={feInputStyle}>
+              چاپ گزارش
+            </button>
+            <button type="button" onClick={() => onNavigate('codal')} className="px-2.5 py-1.5 border text-[11px] font-semibold cursor-pointer whitespace-nowrap" style={{ ...feInputStyle, borderColor: 'var(--term-accent)', color: 'var(--term-accent)' }}>
+              بارگذاری کدال
+            </button>
+          </div>
+        </div>
+
+        {/* Crisp 4-column unboxed summary strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t" style={{ borderColor: 'var(--term-border)' }}>
+          <div>
+            <div className="text-[10px] opacity-60">سلامت و تطبیق حسابداری</div>
+            <div className="text-sm font-bold mt-0.5" style={{ color: recon.failed > 0 ? '#ef4444' : '#10b981', fontVariantNumeric: 'tabular-nums' }}>
+              {recon.passed} تأیید / {recon.failed} رد
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] opacity-60">پوشش ۱۰۶ شاخص بنیادی</div>
+            <div className="text-sm font-bold mt-0.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {metricsBundle.summary.ok} از {metricsBundle.summary.total} معتبر
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] opacity-60">میانه ارزش‌گذاری ({valuation.consensus.count} مدل)</div>
+            <div className="text-sm font-bold mt-0.5" dir="ltr" style={{ fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>
+              {valuation.consensus.medianRial ? `${Math.round(valuation.consensus.medianRial).toLocaleString('en-US')} IRR` : 'N/A'}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] opacity-60">امتیاز ۸‌بعدی بنیادی</div>
+            <div className="text-sm font-bold mt-0.5" style={{ color: 'var(--term-accent)', fontVariantNumeric: 'tabular-nums' }}>
+              {score8d.overallScore !== null ? `${score8d.overallScore.toFixed(1)} / 100 · ${score8d.ratingLabel}` : 'داده ناکافی'}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Sub-navigation */}
+      <div className="flex items-center gap-1 overflow-x-auto pb-1 border-b" style={{ borderColor: 'var(--term-border)' }}>
+        {tabs.map((t) => {
+          const active = subTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              data-tip={t.tip}
+              onClick={() => setSubTab(t.id)}
+              className="px-3 py-1.5 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 border-b-2 transition-colors"
+              style={{
+                borderBottomColor: active ? 'var(--term-accent)' : 'transparent',
+                color: active ? 'var(--term-accent)' : 'var(--term-muted)',
+              }}
+            >
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ─── TAB 0: PERSPECTIVE ANALYTICS STUDIO ─── */}
+      {subTab === 'perspective' && (
+        <FePerspectiveStudio
+          stock={stock}
+          allStocks={allStocks}
+          metrics={metricsBundle.metrics}
+          factors={factors}
+          valuation={valuation}
+          lhsSamples={lhsStress?.samples ?? []}
+        />
+      )}
+
+      {/* ─── TAB 1: ACCOUNTING RECONCILIATION & 106 METRICS ─── */}
+      {subTab === 'profile' && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setProfilePane('recon')}
+                className="px-3 py-1 border text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                style={{
+                  ...feInputStyle,
+                  borderColor: profilePane === 'recon' ? 'var(--term-accent)' : 'var(--term-border)',
+                  color: profilePane === 'recon' ? 'var(--term-accent)' : 'var(--term-text)',
+                }}
+              >
+                کنترل‌های حسابداری و مبنا
+              </button>
+              <button
+                type="button"
+                onClick={() => setProfilePane('metrics')}
+                className="px-3 py-1 border text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                style={{
+                  ...feInputStyle,
+                  borderColor: profilePane === 'metrics' ? 'var(--term-accent)' : 'var(--term-border)',
+                  color: profilePane === 'metrics' ? 'var(--term-accent)' : 'var(--term-text)',
+                }}
+              >
+                کاوشگر ۱۰۶ شاخص ({metricsBundle.summary.ok}/{metricsBundle.summary.total})
+              </button>
+            </div>
+            <span className="text-[11px] opacity-60">کلیک روی هر شاخص، پنجره ردیابی فرمول و منبع را باز می‌کند</span>
+          </div>
+
+          {profilePane === 'recon' && (
+          <div className="space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="border p-2.5" style={feCardStyle}>
+              <div className="text-[11px] opacity-60">مبنای صورت مالی (Firewall)</div>
+              <div className="text-sm font-bold mt-0.5">{recon.basis === 'consolidated' ? 'تلفیقی' : recon.basis === 'standalone' ? 'جداگانه' : 'دستی'}</div>
+              <div className="text-[10px] opacity-60 mt-0.5">{recon.allBasisConsistent ? 'یکپارچگی مبنا تأیید شد' : 'هشدار اختلاط مبنا!'}</div>
+            </div>
+            <div className="border p-2.5" style={feCardStyle}>
+              <div className="text-[11px] opacity-60">کنترل‌های حسابداری</div>
+              <div className="text-sm font-bold mt-0.5" style={{ color: recon.failed > 0 ? '#ef4444' : '#10b981', fontVariantNumeric: 'tabular-nums' }}>
+                {recon.passed} قبول / {recon.failed} رد / {recon.skipped} غایب
+              </div>
+              <div className="text-[10px] opacity-60 mt-0.5">بدون اصلاح خودکار پنهان</div>
+            </div>
+            <div className="border p-2.5" style={feCardStyle}>
+              <div className="text-[11px] opacity-60">پوشش ۱۰۶ شاخص</div>
+              <div className="text-sm font-bold mt-0.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {metricsBundle.summary.ok} از {metricsBundle.summary.total} معتبر
+              </div>
+              <div className="text-[10px] opacity-60 mt-0.5">{metricsBundle.summary.missing} ورودی غایب</div>
+            </div>
+            <div className="border p-2.5" style={feCardStyle}>
+              <div className="text-[11px] opacity-60">امتیاز کل ۸‌بعدی</div>
+              <div className="text-sm font-bold mt-0.5" style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--term-accent)' }}>
+                {score8d.overallScore !== null ? `${score8d.overallScore.toFixed(1)} / 100` : 'N/A'}
+              </div>
+              <div className="text-[10px] opacity-60 mt-0.5">{score8d.ratingLabel} · پوشش {score8d.coveragePct}%</div>
+            </div>
+          </div>
+
+          <div className="border p-3 space-y-2" style={feCardStyle}>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h2 className="font-bold text-xs">ورودی‌های تکمیلی تطبیق جریان نقد و سود انباشته (اختیاری — میلیارد ریال)</h2>
+              <span className="text-[10px] opacity-60">در صورت خالی بودن، کنترل مربوطه SKIPPED می‌ماند.</span>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-6 gap-2">
+              {([['cfi', 'CFI (سرمایه‌گذاری)'], ['cff', 'CFF (تامین مالی)'], ['fx', 'اثر نرخ ارز نقد'], ['begRe', 'سود انباشته اول دوره'], ['reAdj', 'تعدیل سود انباشته'], ['repEps', 'EPS گزارشی (ریال)']] as const).map(([k, lbl]) => (
+                <label key={k} className="space-y-1 block">
+                  <span className="text-[10px] opacity-70">{lbl}</span>
+                  <input
+                    type="text" dir="ltr" placeholder="—"
+                    value={reconExtras[k]}
+                    onChange={(e) => setReconExtras((prev) => ({ ...prev, [k]: e.target.value }))}
+                    className="w-full px-2 py-1 border text-[11px] font-mono"
+                    style={feInputStyle}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="border overflow-x-auto" style={feCardStyle}>
+            <table className="w-full text-[11px]">
+              <thead>
+                <tr className="border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                  <th className="text-right p-2">کنترل</th>
+                  <th className="text-left p-2" dir="ltr">معادله</th>
+                  <th className="text-right p-2">مورد انتظار</th>
+                  <th className="text-right p-2">واقعی</th>
+                  <th className="text-right p-2">اختلاف</th>
+                  <th className="text-right p-2">وضعیت</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recon.checks.map((ch) => (
+                  <tr key={ch.id} className="border-b last:border-b-0" style={{ borderColor: 'var(--term-border)' }}>
+                    <td className="p-2 font-semibold">{ch.title}<div className="text-[10px] opacity-60 font-normal">{ch.note}</div></td>
+                    <td className="p-2 font-mono opacity-80" dir="ltr">{ch.equation}</td>
+                    <td className="p-2 font-mono" dir="ltr" style={{ fontVariantNumeric: 'tabular-nums' }}>{ch.expected !== null ? ch.expected.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—'}</td>
+                    <td className="p-2 font-mono" dir="ltr" style={{ fontVariantNumeric: 'tabular-nums' }}>{ch.actual !== null ? ch.actual.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—'}</td>
+                    <td className="p-2 font-mono" dir="ltr" style={{ fontVariantNumeric: 'tabular-nums' }}>{ch.absDiff !== null ? `${ch.absDiff.toFixed(2)} (${ch.pctDiff?.toFixed(2)}%)` : '—'}</td>
+                    <td className="p-2 font-bold" style={{ color: ch.status === 'PASS' ? '#10b981' : ch.status === 'FAIL' ? '#ef4444' : '#64748b' }}>
+                      {ch.status === 'PASS' ? 'تأیید' : ch.status === 'FAIL' ? 'عدم تطبیق' : 'ورودی غایب'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          </div>
+          )}
+
+          {/* ─── PANE B: 106-METRIC EXPLORER + COVERAGE CHART ─── */}
+          {profilePane === 'metrics' && (
+          <div className="space-y-3">
+            <div className="border p-3 space-y-2" style={feCardStyle}>
+              <h2 className="font-bold text-xs">پوشش داده‌ای ۱۰۶ شاخص به تفکیک دسته</h2>
+              <div style={{ height: 210 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={catCoverageData} layout="vertical" margin={{ top: 4, right: 20, left: 10, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.16)" />
+                    <XAxis type="number" tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                    <YAxis type="category" dataKey="name" width={120} tick={{ fontSize: 10, fill: '#cbd5e1' }} />
+                    <Tooltip content={<FeRechartsTooltip unitSuffix="شاخص" />} />
+                    <Legend wrapperStyle={{ fontSize: '11px' }} />
+                    <Bar dataKey="ok" name="معتبر" stackId="a" fill="#10b981" />
+                    <Bar dataKey="missing" name="غایب / هشدار" stackId="a" fill="#64748b" radius={[0, 3, 3, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+            <div className="border p-2.5 flex flex-wrap items-center gap-2" style={feCardStyle}>
+            <input
+              type="text" value={metricQuery} onChange={(e) => setMetricQuery(e.target.value)}
+              placeholder="جستجو در نام، فرمول یا شناسه (مثل ROIC, CCC, SGR)..."
+              className="px-2.5 py-1 border text-xs flex-1 min-w-[200px]"
+              style={feInputStyle}
+            />
+            <select value={metricCat} onChange={(e) => setMetricCat(e.target.value)} className="px-2 py-1 border text-xs cursor-pointer" style={feInputStyle}>
+              {Object.entries(FE_CATEGORY_LABELS).map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
+            </select>
+            <label className="flex items-center gap-1.5 text-[11px] cursor-pointer whitespace-nowrap">
+              <input type="checkbox" checked={metricOnlyMissing} onChange={(e) => setMetricOnlyMissing(e.target.checked)} />
+              فقط غایب/هشدار
+            </label>
+          </div>
+
+          <div className="border overflow-x-auto" style={feCardStyle}>
+            <table className="w-full text-[11px]">
+              <thead>
+                <tr className="border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                  <th className="text-left p-2" dir="ltr">ID</th>
+                  <th className="text-right p-2">شاخص</th>
+                  <th className="text-right p-2">مقدار</th>
+                  <th className="text-right p-2">وضعیت</th>
+                  <th className="text-left p-2" dir="ltr">فرمول</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredMetrics.map((m) => {
+                  const excluded = industryProfile.excludedMetricIds.includes(m.id);
+                  const sm = FE_STATUS_META[m.status];
+                  return (
+                    <tr
+                      key={m.id}
+                      onClick={() => setSelectedMetric(m)}
+                      className="border-b last:border-b-0 cursor-pointer hover:opacity-90"
+                      style={{ borderColor: 'var(--term-border)', opacity: excluded ? 0.55 : 1 }}
+                    >
+                      <td className="p-2 font-mono opacity-70" dir="ltr">{m.id}</td>
+                      <td className="p-2">
+                        <span className="font-semibold">{m.labelFa}</span>
+                        {excluded && <span className="mr-1.5 text-[10px]" style={{ color: '#f59e0b' }}>(نامناسب برای {industryProfile.nameFa})</span>}
+                        <div className="text-[10px] opacity-60" dir="ltr">{m.labelEn}</div>
+                      </td>
+                      <td className="p-2 font-mono font-bold" dir="ltr" style={{ fontVariantNumeric: 'tabular-nums' }}>{m.formatted}</td>
+                      <td className="p-2 font-semibold" style={{ color: sm.color }}>{sm.label}</td>
+                      <td className="p-2 font-mono opacity-70" dir="ltr">{m.formulaDisplay}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          </div>
+          )}
+        </div>
+      )}
+
+      {/* ─── TAB 3: EARNINGS QUALITY & DISTRESS ─── */}
+      {subTab === 'quality' && (
+        <div className="space-y-3">
+          {/* DuPont 3 & 5 Factor */}
+          <div className="border p-3 space-y-2" style={feCardStyle}>
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-xs">تجزیه دوپونت ۳ و ۵ عاملی (DuPont Decomposition)</h2>
+              <span className="text-[11px]" style={{ color: FE_STATUS_META[dupont.status].color }}>{FE_STATUS_META[dupont.status].label}</span>
+            </div>
+            {dupont.warning && <p className="text-[11px]" style={{ color: '#f59e0b' }}>{dupont.warning}</p>}
+            <div className="grid grid-cols-2 lg:grid-cols-6 gap-2 text-center">
+              {[
+                ['بار مالیاتی (NI/EBT)', dupont.taxBurden],
+                ['بار بهره (EBT/EBIT)', dupont.interestBurden],
+                ['حاشیه EBIT', dupont.ebitMargin !== null ? dupont.ebitMargin * 100 : null, '%'],
+                ['گردش دارایی', dupont.assetTurnover],
+                ['اهرم (A/E)', dupont.equityMultiplier],
+                ['ROE پنج‌عاملی', dupont.roe5Pct, '%'],
+              ].map(([lbl, val, sfx]) => (
+                <div key={String(lbl)} className="border p-2" style={feSubCardStyle}>
+                  <div className="text-[10px] opacity-60">{lbl}</div>
+                  <div className="text-sm font-bold mt-0.5" dir="ltr" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                    {typeof val === 'number' ? `${val.toFixed(2)}${sfx ?? '×'}` : 'N/A'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Beneish M-Score & Accruals */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className="border p-3 space-y-2" style={feCardStyle}>
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold text-xs">امتیاز M بنیش (۸ متغیره)</h2>
+                <span className="font-mono font-bold text-sm" dir="ltr" style={{
+                  color: beneish.classification === 'possible_manipulator' ? '#ef4444' : beneish.classification === 'grey' ? '#f59e0b' : beneish.classification === 'unlikely' ? '#10b981' : '#64748b',
+                }}>
+                  {beneish.mScore !== null ? beneish.mScore.toFixed(2) : 'N/A'}
+                </span>
+              </div>
+              <p className="text-[10px] opacity-70">{beneish.warning}</p>
+              {beneishBarData.length > 0 && (
+                <div style={{ height: 180 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={beneishBarData} margin={{ top: 6, right: 10, left: 0, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.16)" />
+                      <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#cbd5e1' }} />
+                      <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                      <ReferenceLine y={0} stroke="rgba(148,163,184,0.45)" />
+                      <Tooltip content={<FeRechartsTooltip />} />
+                      <Bar dataKey="contribution" name="اثر وزنی بر M-Score">
+                        {beneishBarData.map((d) => (
+                          <Cell key={d.name} fill={d.contribution > 0 ? '#ef4444' : '#10b981'} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+              {beneish.components.length > 0 && (
+                <table className="w-full text-[11px]">
+                  <thead>
+                    <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                      <th className="text-right p-1">شاخص</th>
+                      <th className="text-left p-1" dir="ltr">مقدار</th>
+                      <th className="text-left p-1" dir="ltr">وزن</th>
+                      <th className="text-left p-1" dir="ltr">سهم</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {beneish.components.map((c) => (
+                      <tr key={c.key} className="border-b last:border-b-0" style={{ borderColor: 'var(--term-border)' }}>
+                        <td className="p-1">{c.key} — {c.label}</td>
+                        <td className="p-1 font-mono" dir="ltr">{c.value !== null ? c.value.toFixed(3) : 'N/A'}</td>
+                        <td className="p-1 font-mono opacity-70" dir="ltr">{c.weight.toFixed(3)}</td>
+                        <td className="p-1 font-mono" dir="ltr">{c.contribution !== null ? c.contribution.toFixed(3) : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="border p-3 space-y-2" style={feCardStyle}>
+              <h2 className="font-bold text-xs">پیوتروسکی، اسلون، جونز، دچو و پایداری سود</h2>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="border p-2" style={feSubCardStyle}>
+                  <div className="text-[10px] opacity-60">Piotroski F-Score</div>
+                  <div className="text-sm font-bold" dir="ltr">{pio.score !== null ? `${pio.score} / ${pio.maxPossible}` : 'N/A'}</div>
+                </div>
+                <div className="border p-2" style={feSubCardStyle}>
+                  <div className="text-[10px] opacity-60">Sloan Accrual Ratio</div>
+                  <div className="text-sm font-bold" dir="ltr">{accruals.sloanPct !== null ? `${accruals.sloanPct.toFixed(2)}%` : 'N/A'}</div>
+                </div>
+                <div className="border p-2" style={feSubCardStyle}>
+                  <div className="text-[10px] opacity-60">Modified Jones DA (پنل هم‌گروه)</div>
+                  <div className="text-sm font-bold" dir="ltr">{accruals.modifiedJonesDiscretionary !== null ? accruals.modifiedJonesDiscretionary.toFixed(3) : 'N/A'}</div>
+                  <div className="text-[10px] opacity-60">{accruals.modifiedJonesNote}</div>
+                </div>
+                <div className="border p-2" style={feSubCardStyle}>
+                  <div className="text-[10px] opacity-60">Dechow-Dichev σ / F-Score</div>
+                  <div className="text-sm font-bold" dir="ltr">
+                    {accruals.dechowDichevStd !== null ? accruals.dechowDichevStd.toFixed(3) : 'N/A'} / {accruals.dechowFScore !== null ? accruals.dechowFScore.toFixed(2) : 'N/A'}
+                  </div>
+                  <div className="text-[10px] opacity-60">{accruals.dechowFNote}</div>
+                </div>
+              </div>
+              <div className="text-[11px] opacity-70 pt-1">
+                پایداری سود AR(1): <strong dir="ltr">{accruals.earningsPersistenceAr1 !== null ? accruals.earningsPersistenceAr1.toFixed(2) : 'N/A'}</strong> ·
+                هموارسازی سود (σNI/σCFO): <strong dir="ltr">{accruals.earningsSmoothness !== null ? accruals.earningsSmoothness.toFixed(2) : 'N/A'}</strong>
+              </div>
+            </div>
+          </div>
+
+          {/* Distress Risk Models + Merton DD */}
+          <div className="border p-3 space-y-2" style={feCardStyle}>
+            <h2 className="font-bold text-xs">مدل‌های ریسک نکول و درماندگی مالی (Altman / Ohlson / Zmijewski / Springate / Taffler)</h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px]">
+                <thead>
+                  <tr className="border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                    <th className="text-right p-2">مدل</th>
+                    <th className="text-left p-2" dir="ltr">امتیاز</th>
+                    <th className="text-right p-2">ناحیه</th>
+                    <th className="text-right p-2">آستانه‌های ادبیات</th>
+                    <th className="text-right p-2">یادداشت</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {distress.models.map((dm) => (
+                    <tr key={dm.id} className="border-b last:border-b-0" style={{ borderColor: 'var(--term-border)' }}>
+                      <td className="p-2 font-semibold">{dm.name}</td>
+                      <td className="p-2 font-mono font-bold" dir="ltr">{dm.score !== null ? dm.score.toFixed(3) : 'N/A'}</td>
+                      <td className="p-2 font-bold" style={{ color: dm.zone === 'safe' ? '#10b981' : dm.zone === 'grey' ? '#f59e0b' : dm.zone === 'distress' ? '#ef4444' : '#64748b' }}>
+                        {dm.zone === 'safe' ? 'امن' : dm.zone === 'grey' ? 'خاکستری' : dm.zone === 'distress' ? 'ریسک نکول' : 'غایب'}
+                      </td>
+                      <td className="p-2 opacity-70" dir="ltr">{dm.thresholds}</td>
+                      <td className="p-2 text-[10px] opacity-70">{dm.note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="pt-2 border-t grid grid-cols-1 sm:grid-cols-4 gap-2 items-end" style={{ borderColor: 'var(--term-border)' }}>
+              <label className="space-y-1">
+                <span className="text-[10px] opacity-70">نوسان سالانه سهام (%) — خالی = تاریخی</span>
+                <input type="text" dir="ltr" value={mertonVolPct} onChange={(e) => setMertonVolPct(e.target.value)} placeholder={histVolAnnual ? `${(histVolAnnual * 100).toFixed(1)}` : 'N/A'} className="w-full px-2 py-1 border text-xs font-mono" style={feInputStyle} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] opacity-70">افق سررسید بدهی (سال)</span>
+                <input type="text" dir="ltr" value={mertonYears} onChange={(e) => setMertonYears(e.target.value)} className="w-full px-2 py-1 border text-xs font-mono" style={feInputStyle} />
+              </label>
+              <div className="border p-2 col-span-2 flex items-center justify-between gap-2" style={feSubCardStyle}>
+                <div>
+                  <div className="text-[10px] opacity-60">مدل ساختاری مرتون (Distance to Default)</div>
+                  <div className="text-sm font-bold" dir="ltr">
+                    DD: {distress.merton.distanceToDefault !== null ? distress.merton.distanceToDefault.toFixed(2) : 'N/A'} ·
+                    PD(Q): {distress.merton.defaultProbPct !== null ? `${distress.merton.defaultProbPct.toFixed(2)}%` : 'N/A'}
+                  </div>
+                </div>
+                <span className="text-[10px] opacity-70 max-w-xs">{distress.merton.note}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── TAB 4: MULTI-MODEL VALUATION SUITE ─── */}
+      {subTab === 'valuation' && (
+        <div className="space-y-3">
+          {/* Editable saved assumptions */}
+          <div className="border p-3 space-y-2" style={feCardStyle}>
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <h2 className="font-bold text-xs">مفروضات ذخیره‌شونده ارزش‌گذاری (Hamada / WACC / Multi-Model)</h2>
+              <span className="text-[11px]" style={{ color: 'var(--term-accent)' }} dir="ltr">
+                βU: {valuation.hamada.unleveredBeta.toFixed(2)} · βL*: {valuation.hamada.releveredBeta.toFixed(2)} · Ke: {valuation.hamada.kePct.toFixed(1)}% · WACC: {valuation.hamada.waccPct.toFixed(1)}%
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
+              {([
+                ['riskFreePct', 'Rf اخزا (%)'], ['erpPct', 'ERP (%)'], ['leveredBeta', 'بتای اهرمی'],
+                ['targetDebtToEquity', 'D/E هدف'], ['taxRatePct', 'مالیات (%)'], ['costOfDebtPct', 'Kd پیش از مالیات (%)'],
+                ['revGrowthPct', 'رشد فروش (%)'], ['ebitMarginPct', 'حاشیه EBIT (%)'], ['terminalGrowthPct', 'رشد ابدی g (%)'],
+                ['peerPeMultiple', 'P/E هم‌گروه'], ['peerPbMultiple', 'P/B هم‌گروه'], ['peerEvEbitdaMultiple', 'EV/EBITDA هم‌گروه'],
+              ] as Array<[keyof FeValuationAssumptions, string]>).map(([k, lbl]) => (
+                <label key={k} className="space-y-0.5 block">
+                  <span className="text-[10px] opacity-70">{lbl}</span>
+                  <input
+                    type="number" step="0.1" dir="ltr"
+                    value={valAssump[k] as number}
+                    onChange={(e) => saveValAssump({ [k]: Number(e.target.value) } as Partial<FeValuationAssumptions>)}
+                    className="w-full px-2 py-1 border text-[11px] font-mono"
+                    style={feInputStyle}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {/* Consensus & Football Field Chart */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+            <div className="border p-3 space-y-2 lg:col-span-2" style={feCardStyle}>
+              <h2 className="font-bold text-xs">مقایسه ارزش ذاتی مدل‌ها (Football Field — ریال به ازای هر سهم)</h2>
+              <div style={{ height: 260 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={valuation.models.filter((m) => m.perShareRial !== null && m.perShareRial > 0).map((m) => ({ name: m.name, val: Math.round(m.perShareRial!) }))} layout="vertical" margin={{ left: 10, right: 20 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.18)" />
+                    <XAxis type="number" tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                    <YAxis type="category" dataKey="name" width={125} tick={{ fontSize: 10, fill: '#cbd5e1' }} />
+                    <Tooltip content={<FeRechartsTooltip unitSuffix="ریال" />} />
+                    {priceNow > 0 && <ReferenceLine x={priceNow} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: 'قیمت تابلو', fill: '#f59e0b', fontSize: 10 }} />}
+                    <Bar dataKey="val" fill="#10b981" radius={[0, 4, 4, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+            <div className="border p-3 space-y-2" style={feCardStyle}>
+              <h2 className="font-bold text-xs">اجماع و سناریوهای Bear / Base / Bull</h2>
+              <div className="space-y-1.5 text-[11px]">
+                <div className="flex justify-between"><span>میانه مدل‌ها ({valuation.consensus.count} مدل)</span><strong dir="ltr">{valuation.consensus.medianRial ? `${Math.round(valuation.consensus.medianRial).toLocaleString()} ریال` : 'N/A'}</strong></div>
+                <div className="flex justify-between"><span>پراکندگی مدل‌ها</span><strong dir="ltr">{valuation.consensus.dispersionPct !== null ? `${valuation.consensus.dispersionPct.toFixed(1)}%` : 'N/A'}</strong></div>
+                <div className="flex justify-between"><span>وضعیت همگرایی</span><strong>{valuation.consensus.agreementLabel}</strong></div>
+                <div className="border-t pt-2 space-y-1" style={{ borderColor: 'var(--term-border)' }}>
+                  <div className="flex justify-between" style={{ color: '#ef4444' }}><span>سناریو بدبینانه (Bear)</span><strong dir="ltr">{valuation.scenarios.bear ? Math.round(valuation.scenarios.bear).toLocaleString() : 'N/A'}</strong></div>
+                  <div className="flex justify-between" style={{ color: 'var(--term-accent)' }}><span>سناریو پایه (Base)</span><strong dir="ltr">{valuation.scenarios.base ? Math.round(valuation.scenarios.base).toLocaleString() : 'N/A'}</strong></div>
+                  <div className="flex justify-between" style={{ color: '#10b981' }}><span>سناریو خوش‌بینانه (Bull)</span><strong dir="ltr">{valuation.scenarios.bull ? Math.round(valuation.scenarios.bull).toLocaleString() : 'N/A'}</strong></div>
+                </div>
+                <div className="border-t pt-2 space-y-1" style={{ borderColor: 'var(--term-border)' }}>
+                  <div className="text-[10px] opacity-60">اختیار معامله حقیقی (Real Option)</div>
+                  <div className="flex justify-between"><span>Black-Scholes Call</span><strong dir="ltr">{valuation.bsm ? `${valuation.bsm.call.toFixed(1)} B` : 'N/A'}</strong></div>
+                  <div className="flex justify-between"><span>Binomial CRR (40 steps)</span><strong dir="ltr">{valuation.binomCall !== null ? `${valuation.binomCall.toFixed(1)} B` : 'N/A'}</strong></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Model table + SOTP editor */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className="border overflow-x-auto" style={feCardStyle}>
+              <table className="w-full text-[11px]">
+                <thead>
+                  <tr className="border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                    <th className="text-right p-2">مدل ارزش‌گذاری</th>
+                    <th className="text-left p-2" dir="ltr">ارزش (ریال)</th>
+                    <th className="text-left p-2" dir="ltr">فاصله</th>
+                    <th className="text-right p-2">وضعیت</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {valuation.models.map((vm) => (
+                    <tr key={vm.id} className="border-b last:border-b-0" style={{ borderColor: 'var(--term-border)' }}>
+                      <td className="p-2 font-semibold">{vm.name}<div className="text-[10px] opacity-60 font-normal">{vm.detail}</div></td>
+                      <td className="p-2 font-mono font-bold" dir="ltr">{vm.perShareRial !== null ? Math.round(vm.perShareRial).toLocaleString() : 'N/A'}</td>
+                      <td className="p-2 font-mono" dir="ltr" style={{ color: vm.upsidePct === null ? undefined : vm.upsidePct >= 0 ? '#10b981' : '#ef4444' }}>
+                        {vm.upsidePct !== null ? `${vm.upsidePct >= 0 ? '+' : ''}${vm.upsidePct.toFixed(1)}%` : '—'}
+                      </td>
+                      <td className="p-2 text-[10px] font-semibold" style={{ color: FE_STATUS_META[vm.status].color }}>{FE_STATUS_META[vm.status].label}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="border p-3 space-y-2" style={feCardStyle}>
+              <h2 className="font-bold text-xs">ویرایشگر جمع اجزا (SOTP Segments)</h2>
+              <div className="grid grid-cols-4 gap-1.5">
+                <input placeholder="نام بخش" value={sotpDraft.name} onChange={(e) => setSotpDraft((p) => ({ ...p, name: e.target.value }))} className="px-2 py-1 border text-[11px]" style={feInputStyle} />
+                <input placeholder="ارزش (B-IRR)" dir="ltr" value={sotpDraft.valueB} onChange={(e) => setSotpDraft((p) => ({ ...p, valueB: e.target.value }))} className="px-2 py-1 border text-[11px] font-mono" style={feInputStyle} />
+                <input placeholder="مالکیت %" dir="ltr" value={sotpDraft.stakePct} onChange={(e) => setSotpDraft((p) => ({ ...p, stakePct: e.target.value }))} className="px-2 py-1 border text-[11px] font-mono" style={feInputStyle} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const v = parseFaNumber(sotpDraft.valueB);
+                    const st = parseFaNumber(sotpDraft.stakePct) ?? 100;
+                    const d = parseFaNumber(sotpDraft.discountPct) ?? 0;
+                    if (!sotpDraft.name.trim() || v === null || v <= 0) return;
+                    saveValAssump({ sotpSegments: [...valAssump.sotpSegments, { id: String(Date.now()), name: sotpDraft.name.trim(), valueB: v, stakePct: st, discountPct: d }] });
+                    setSotpDraft({ name: '', valueB: '', stakePct: '100', discountPct: '10' });
+                  }}
+                  className="px-2 py-1 border text-[11px] font-semibold cursor-pointer"
+                  style={{ ...feInputStyle, borderColor: 'var(--term-accent)', color: 'var(--term-accent)' }}
+                >
+                  افزودن
+                </button>
+              </div>
+              {valAssump.sotpSegments.length === 0 ? (
+                <p className="text-[11px] opacity-60">هنوز بخشی تعریف نشده است.</p>
+              ) : (
+                <div className="space-y-1">
+                  {valAssump.sotpSegments.map((seg) => (
+                    <div key={seg.id} className="flex items-center justify-between border p-1.5 text-[11px]" style={feSubCardStyle}>
+                      <span>{seg.name} · <span dir="ltr">{seg.valueB}B × {seg.stakePct}% (−{seg.discountPct}%)</span></span>
+                      <button type="button" onClick={() => saveValAssump({ sotpSegments: valAssump.sotpSegments.filter((x) => x.id !== seg.id) })} className="p-0.5 cursor-pointer opacity-70 hover:opacity-100"><Trash2 className="w-3.5 h-3.5" /></button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── TAB 5: 9 IRANIAN INDUSTRY PROFILES ─── */}
+      {subTab === 'industry' && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 gap-2">
+            {FE_INDUSTRY_PROFILES.map((prof) => {
+              const on = prof.id === industryId;
+              return (
+                <button
+                  key={prof.id}
+                  type="button"
+                  onClick={() => persistIndustry(prof.id, sectorDisclosures)}
+                  className="border p-2.5 text-right cursor-pointer"
+                  style={{
+                    ...feCardStyle,
+                    borderColor: on ? 'var(--term-accent)' : 'var(--term-border)',
+                  }}
+                >
+                  <div className="font-bold text-xs">{prof.nameFa}</div>
+                  <div className="text-[10px] opacity-60 mt-0.5" dir="ltr">{prof.nameEn}</div>
+                </button>
+              );
+            })}
+          </div>
+          <div className="border p-3 space-y-3" style={feCardStyle}>
+            <h2 className="font-bold text-sm">{industryProfile.nameFa}</h2>
+            <p className="text-[11px] opacity-80 leading-relaxed">{industryProfile.iranNote}</p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="border p-2.5 space-y-1" style={feSubCardStyle}>
+                <div className="font-semibold text-[11px]">مدل‌های ارزش‌گذاری پیشنهادی</div>
+                <div className="text-xs font-mono" dir="ltr">{industryProfile.recommendedModels.join(' · ')}</div>
+              </div>
+              <div className="border p-2.5 space-y-1" style={feSubCardStyle}>
+                <div className="font-semibold text-[11px]">محرک‌های اصلی صنعت</div>
+                <ul className="space-y-0.5 text-[11px] opacity-80">{industryProfile.keyDriversFa.map((d) => <li key={d}>• {d}</li>)}</ul>
+              </div>
+              <div className="border p-2.5 space-y-1" style={feSubCardStyle}>
+                <div className="font-semibold text-[11px]">نسبت‌های غیرکاربردی (هشدار)</div>
+                <div className="text-[11px] font-mono opacity-80" dir="ltr">
+                  {industryProfile.excludedMetricIds.length > 0 ? industryProfile.excludedMetricIds.join(', ') : 'همه نسبت‌های عمومی قابل استفاده هستند'}
+                </div>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <div className="font-semibold text-xs">افشاهای اختصاصی صنعت (ورودی دستی کاربر — بدون جعل)</div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {industryProfile.specialDisclosures.map((sd) => (
+                  <label key={sd.key} className="space-y-0.5 block">
+                    <span className="text-[10px] opacity-70">{sd.label} ({sd.unit})</span>
+                    <input
+                      type="text" dir="ltr" placeholder="وارد نشده"
+                      value={sectorDisclosures[sd.key] ?? ''}
+                      onChange={(e) => persistIndustry(industryId, { ...sectorDisclosures, [sd.key]: e.target.value })}
+                      className="w-full px-2 py-1 border text-[11px] font-mono"
+                      style={feInputStyle}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── TAB 6: FACTOR, ECONOMETRICS, PORTFOLIO & STRESS ─── */}
+      {subTab === 'quant' && (
+        <div className="space-y-3">
+          {/* Interactive Factor Heatmap */}
+          <div className="border p-3 space-y-2" style={feCardStyle}>
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <h2 className="font-bold text-xs">نقشه حرارتی فاکتورها (Heatmap — Robust Z-Score)</h2>
+              <span className="text-[10px] opacity-60" dir="ltr">RZ = (X − Median) / (1.4826 × MAD)</span>
+            </div>
+            <FeSvgHeatmapChart matrix={factorHeatMatrix} />
+          </div>
+
+          {/* Factor Table */}
+          <div className="border p-3 space-y-2" style={feCardStyle}>
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <h2 className="font-bold text-xs">جدول عددی فاکتورهای مقطعی ({factors.length} نماد بارگذاری‌شده)</h2>
+            </div>
+            <div className="overflow-x-auto max-h-72">
+              <table className="w-full text-[11px]">
+                <thead>
+                  <tr className="border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+                    <th className="text-right p-1.5">نماد</th>
+                    <th className="text-left p-1.5" dir="ltr">Value</th>
+                    <th className="text-left p-1.5" dir="ltr">Quality</th>
+                    <th className="text-left p-1.5" dir="ltr">Profit</th>
+                    <th className="text-left p-1.5" dir="ltr">Invest</th>
+                    <th className="text-left p-1.5" dir="ltr">Mom</th>
+                    <th className="text-left p-1.5" dir="ltr">LowVol</th>
+                    <th className="text-left p-1.5" dir="ltr">Div</th>
+                    <th className="text-left p-1.5" dir="ltr">Score</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {factors.slice(0, 20).map((fr) => {
+                    const cell = (v: number | null) => v !== null ? v.toFixed(2) : '—';
+                    return (
+                      <tr key={fr.symbol} className="border-b last:border-b-0" style={{ borderColor: 'var(--term-border)' }}>
+                        <td className="p-1.5 font-semibold">{fr.symbol}</td>
+                        <td className="p-1.5 font-mono" dir="ltr">{cell(fr.valueZ)}</td>
+                        <td className="p-1.5 font-mono" dir="ltr">{cell(fr.qualityZ)}</td>
+                        <td className="p-1.5 font-mono" dir="ltr">{cell(fr.profitabilityZ)}</td>
+                        <td className="p-1.5 font-mono" dir="ltr">{cell(fr.investmentZ)}</td>
+                        <td className="p-1.5 font-mono" dir="ltr">{cell(fr.momentumZ)}</td>
+                        <td className="p-1.5 font-mono" dir="ltr">{cell(fr.lowVolZ)}</td>
+                        <td className="p-1.5 font-mono" dir="ltr">{cell(fr.dividendZ)}</td>
+                        <td className="p-1.5 font-mono font-bold" dir="ltr" style={{ color: 'var(--term-accent)' }}>{cell(fr.compositeScore)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Econometrics & Time Series */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className="border p-3 space-y-2" style={feCardStyle}>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-bold text-xs">رگرسیون مقطعی (Profitability ~ Value + Quality)</h2>
+                <select value={regMethod} onChange={(e) => setRegMethod(e.target.value as 'OLS' | 'Ridge' | 'Huber')} className="px-2 py-0.5 border text-[11px]" style={feInputStyle}>
+                  <option value="OLS">OLS</option>
+                  <option value="Ridge">Ridge (L2)</option>
+                  <option value="Huber">Huber Robust</option>
+                </select>
+              </div>
+              {csReg ? (
+                <div className="space-y-1 text-[11px]" dir="ltr">
+                  <div>n = {csReg.n} | R² = {csReg.r2.toFixed(3)} | Adj R² = {csReg.adjR2.toFixed(3)} | DW = {csReg.durbinWatson?.toFixed(2) ?? '—'}</div>
+                  <div>F = {csReg.fStat?.toFixed(2) ?? '—'} (p={csReg.fPValue?.toFixed(3) ?? '—'}) | BP-LM = {csReg.breuschPaganLm?.toFixed(2) ?? '—'} (p={csReg.breuschPaganP?.toFixed(3) ?? '—'})</div>
+                  <div>β₀={csReg.coef[0].toFixed(3)} | β_Val={csReg.coef[1].toFixed(3)} (p={csReg.pValues[1].toFixed(3)}, VIF={csReg.vif[0]?.toFixed(2)}) | β_Qual={csReg.coef[2].toFixed(3)} (p={csReg.pValues[2].toFixed(3)}, VIF={csReg.vif[1]?.toFixed(2)})</div>
+                </div>
+              ) : (
+                <p className="text-[11px] opacity-60">حداقل ۷ نماد با صورت مالی کامل در دیده‌بان برای رگرسیون مقطعی لازم است.</p>
+              )}
+              <div className="border-t pt-2 space-y-1 text-[11px]" style={{ borderColor: 'var(--term-border)' }}>
+                <div>آزمون ایستایی بازده (ADF): <strong dir="ltr">{adfRes ? `t=${adfRes.tStatGamma.toFixed(2)} (${adfRes.stationaryApprox ? 'ایستا' : 'غیرایستا'})` : 'N/A'}</strong></div>
+                <div>مدل GARCH(1,1): <strong dir="ltr">{garchRes ? `α=${garchRes.alpha}, β=${garchRes.beta}, Vol=${garchRes.currentVolPct.toFixed(1)}%` : 'نیازمند حداقل ۳۰ روز تاریخچه'}</strong></div>
+                <div>AR(2) بازده: <strong dir="ltr">{arRes ? `R²=${arRes.r2.toFixed(3)}, DW=${arRes.durbinWatson?.toFixed(2) ?? '—'}` : 'N/A'}</strong></div>
+                <div>Walk-Forward ML (جدا از ارزش‌گذاری): <strong dir="ltr">{wfRes ? `${wfRes.folds} folds, RMSE=${wfRes.rmse?.toFixed(4)}, Dir=${wfRes.dirAccuracyPct?.toFixed(1)}%` : 'نیازمند تاریخچه بیشتر'}</strong></div>
+              </div>
+            </div>
+
+            <div className="border p-3 space-y-2" style={feCardStyle}>
+              <h2 className="font-bold text-xs">بهینه‌سازی پرتفوی و تست استرس Latin Hypercube</h2>
+              {portOpt?.res ? (
+                <div className="space-y-2">
+                  <div style={{ height: 180 }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={portChartData} margin={{ top: 6, right: 10, left: 0, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.16)" />
+                        <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#cbd5e1' }} />
+                        <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                        <Tooltip content={<FeRechartsTooltip unitSuffix="%" />} />
+                        <Legend wrapperStyle={{ fontSize: '10px' }} />
+                        <Bar dataKey="ret" name="بازده انتظاری %" fill="#10b981" radius={[3, 3, 0, 0]} />
+                        <Bar dataKey="vol" name="نوسان سالانه %" fill="#f59e0b" radius={[3, 3, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[11px]">
+                      <thead>
+                        <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                          <th className="text-right p-1">روش</th>
+                          <th className="text-left p-1" dir="ltr">بازده%</th>
+                          <th className="text-left p-1" dir="ltr">نوسان%</th>
+                          <th className="text-left p-1" dir="ltr">Sharpe</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(['equalWeight', 'minVar', 'maxSharpe', 'riskParity'] as const).map((k) => {
+                          const st = portOpt.res!.stats[k];
+                          return (
+                            <tr key={k} className="border-b last:border-b-0" style={{ borderColor: 'var(--term-border)' }}>
+                              <td className="p-1 font-semibold">{k === 'equalWeight' ? 'وزن مساوی' : k === 'minVar' ? 'حداقل واریانس' : k === 'maxSharpe' ? 'حداکثر شارپ' : 'برابری ریسک'}</td>
+                              <td className="p-1 font-mono" dir="ltr">{st.expReturnPct.toFixed(1)}</td>
+                              <td className="p-1 font-mono" dir="ltr">{st.volPct.toFixed(1)}</td>
+                              <td className="p-1 font-mono" dir="ltr">{st.sharpe !== null ? st.sharpe.toFixed(2) : '—'}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] opacity-60">حداقل ۲ نماد با ۶۰ روز تاریخچه واقعی برای بهینه‌سازی سبد لازم است.</p>
+              )}
+              <div className="border-t pt-2 space-y-2" style={{ borderColor: 'var(--term-border)' }}>
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="space-y-0.5"><span className="text-[10px] opacity-60">σ WACC (%)</span><input type="number" dir="ltr" value={stressWaccStd} onChange={(e) => setStressWaccStd(Number(e.target.value))} className="w-full px-1.5 py-0.5 border text-[11px] font-mono" style={feInputStyle} /></label>
+                  <label className="space-y-0.5"><span className="text-[10px] opacity-60">σ g (%)</span><input type="number" dir="ltr" value={stressGStd} onChange={(e) => setStressGStd(Number(e.target.value))} className="w-full px-1.5 py-0.5 border text-[11px] font-mono" style={feInputStyle} /></label>
+                  <label className="space-y-0.5"><span className="text-[10px] opacity-60">σ شوک حاشیه (%)</span><input type="number" dir="ltr" value={stressMarginStd} onChange={(e) => setStressMarginStd(Number(e.target.value))} className="w-full px-1.5 py-0.5 border text-[11px] font-mono" style={feInputStyle} /></label>
+                </div>
+                {lhsStress ? (
+                  <div className="space-y-2">
+                    <div className="text-[11px]" dir="ltr">
+                      LHS (500 runs) — P5: <strong>{Math.round(lhsStress.p5).toLocaleString()}</strong> | Median: <strong>{Math.round(lhsStress.median).toLocaleString()}</strong> | P95: <strong>{Math.round(lhsStress.p95).toLocaleString()}</strong> | P(&lt;Base): <strong>{lhsStress.probBelowBasePct.toFixed(1)}%</strong>
+                    </div>
+                    <FeSvgBoxPlotChart groups={lhsBoxGroup} unit="ریال" height={200} />
+                  </div>
+                ) : (
+                  <p className="text-[11px] opacity-60">برای تست استرس حداقل یک مدل ارزش‌گذاری معتبر لازم است.</p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── TAB 7: 8-DIMENSION SCORE & RESEARCH REPORT ─── */}
+      {subTab === 'score' && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className="border p-3 space-y-2" style={feCardStyle}>
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold text-xs">رادار ۸ بعدی بنیادی ({score8d.ratingLabel})</h2>
+                <span className="text-sm font-bold" dir="ltr" style={{ color: 'var(--term-accent)' }}>
+                  {score8d.overallScore !== null ? `${score8d.overallScore.toFixed(1)} / 100` : 'N/A'}
+                </span>
+              </div>
+              <p className="text-[10px] opacity-70">{score8d.warning}</p>
+              <div style={{ height: 260 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <RadarChart data={score8d.dimensions.map((d) => ({ dim: d.labelFa, score: d.score ?? 0 }))}>
+                    <PolarGrid stroke="rgba(148,163,184,0.22)" />
+                    <PolarAngleAxis dataKey="dim" tick={{ fontSize: 10, fill: '#cbd5e1' }} />
+                    <PolarRadiusAxis domain={[0, 100]} tick={{ fontSize: 9, fill: '#94a3b8' }} />
+                    <Radar name={stock.symbol} dataKey="score" stroke="#10b981" fill="#10b981" fillOpacity={0.28} />
+                    <Tooltip content={<FeRechartsTooltip unitSuffix="از ۱۰۰" />} />
+                  </RadarChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="pt-2 border-t" style={{ borderColor: 'var(--term-border)', height: 190 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={score8d.dimensions.map((d) => ({ name: d.labelFa, score: d.score !== null ? Number(d.score.toFixed(1)) : 0 }))} layout="vertical" margin={{ top: 4, right: 16, left: 6, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.16)" />
+                    <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                    <YAxis type="category" dataKey="name" width={118} tick={{ fontSize: 10, fill: '#cbd5e1' }} />
+                    <Tooltip content={<FeRechartsTooltip unitSuffix="از ۱۰۰" />} />
+                    <Bar dataKey="score" name="امتیاز بعد" radius={[0, 3, 3, 0]}>
+                      {score8d.dimensions.map((d) => (
+                        <Cell key={d.id} fill={d.score === null ? '#64748b' : d.score >= 70 ? '#10b981' : d.score >= 45 ? '#f59e0b' : '#ef4444'} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="border p-3 space-y-2 overflow-x-auto" style={feCardStyle}>
+              <h2 className="font-bold text-xs">جزئیات شفاف وزن‌ها و سیگنال‌ها</h2>
+              <table className="w-full text-[11px]">
+                <thead>
+                  <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
+                    <th className="text-right p-1.5">بعد</th>
+                    <th className="text-left p-1.5" dir="ltr">وزن پایه</th>
+                    <th className="text-left p-1.5" dir="ltr">وزن موثر</th>
+                    <th className="text-left p-1.5" dir="ltr">امتیاز</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {score8d.dimensions.map((d) => (
+                    <tr key={d.id} className="border-b last:border-b-0" style={{ borderColor: 'var(--term-border)' }}>
+                      <td className="p-1.5 font-semibold">
+                        {d.labelFa}
+                        <div className="text-[10px] opacity-60 font-normal">
+                          {d.signals.map((s) => `${s.name}: ${s.valueText}`).join(' · ')}
+                        </div>
+                      </td>
+                      <td className="p-1.5 font-mono" dir="ltr">{d.baseWeightPct}%</td>
+                      <td className="p-1.5 font-mono" dir="ltr">{d.effectiveWeightPct.toFixed(1)}%</td>
+                      <td className="p-1.5 font-mono font-bold" dir="ltr" style={{ color: d.score === null ? '#64748b' : d.score >= 70 ? '#10b981' : d.score >= 45 ? '#f59e0b' : '#ef4444' }}>
+                        {d.score !== null ? d.score.toFixed(1) : 'N/A'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="border p-3 space-y-2" style={feCardStyle}>
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <h2 className="font-bold text-xs">خلاصه گزارش پژوهش بنیادی ({stock.symbol})</h2>
+              <button type="button" onClick={() => window.print()} className="px-2.5 py-1 border text-[11px] font-semibold cursor-pointer" style={feInputStyle}>
+                چاپ گزارش
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed opacity-90">
+              شرکت <strong>{stock.name}</strong> در صنعت <strong>{industryProfile.nameFa}</strong> بررسی شد. مبنای صورت مالی فعلی{' '}
+              <strong>{recon.basis === 'consolidated' ? 'تلفیقی' : recon.basis === 'standalone' ? 'جداگانه' : 'دستی'}</strong> است؛ از{' '}
+              {recon.passed + recon.failed} کنترل حسابداری فعال، {recon.passed} مورد تأیید و {recon.failed} مورد نیازمند بررسی گزارش شده‌اند.{' '}
+              پوشش داده‌ای امتیاز ۸‌بعدی <strong>{score8d.coveragePct}%</strong> و نتیجه کلی{' '}
+              <strong>{score8d.overallScore !== null ? `${score8d.overallScore.toFixed(1)} از ۱۰۰ (${score8d.ratingLabel})` : 'داده ناکافی'}</strong> است.{' '}
+              {valuation.consensus.medianRial ? `میانه ${valuation.consensus.count} مدل ارزش‌گذاری برابر ${Math.round(valuation.consensus.medianRial).toLocaleString()} ریال با همگرایی «${valuation.consensus.agreementLabel}» برآورد شده است.` : 'برای برآورد ارزش ذاتی اجماعی، صورت مالی و ورودی‌های مدل را تکمیل کنید.'}
+            </p>
+            <p className="text-[10px] opacity-60">
+              این گزارش صرفاً خروجی مدل‌های ریاضی قطعی روی داده‌های واقعی بارگذاری‌شده است و هیچ عددی جعل نشده است.
+            </p>
+          </div>
+        </div>
+      )}
+
+      <FeTraceDrawer metric={selectedMetric} onClose={() => setSelectedMetric(null)} />
+    </section>
+  );
+}
+
 function App() {
   useEffect(() => { safeStorage.set(PARSER_KEY, '2'); }, []);
   const initialSaved = useMemo(() => loadPersisted(), []);
@@ -51257,8 +58151,16 @@ function App() {
   );
 
   const [activeSection, setActiveSection] = useState<NavSection>(
-    initialRoute.valid ? initialRoute.section : 'overview',
+    initialRoute.valid ? initialRoute.section : 'market',
   );
+  const [eduMode, setEduMode] = useState<boolean>(() => safeStorage.get('boursnegar_edu_mode_v1') !== '0');
+  const toggleEduMode = useCallback(() => {
+    setEduMode((prev) => {
+      const next = !prev;
+      safeStorage.set('boursnegar_edu_mode_v1', next ? '1' : '0');
+      return next;
+    });
+  }, []);
   const [stocks, setStocks] = useState<StockProfile[]>(
     dropSubsidiaryData ? (initialSaved.realStocks ?? []).map((x) => ({ ...x, financials: [] })) : initialSaved.realStocks ?? [],
   );
@@ -51343,7 +58245,6 @@ function App() {
   >({});
   const [previewStock, setPreviewStock] = useState<StockProfile | null>(null);
   const [lastBatchSyncAt, setLastBatchSyncAt] = useState<string | null>(null);
-  const [proxyConfigured, setProxyConfigured] = useState<boolean>(false);
   const [mirrors, setMirrors] = useState<MirrorProbeItem[]>([]);
   const [probeCheckedAt, setProbeCheckedAt] = useState<string | null>(null);
   const [probing, setProbing] = useState<boolean>(false);
@@ -51357,15 +58258,6 @@ function App() {
   const [parseDiagnosticsBySymbol, setParseDiagnosticsBySymbol] = useState<
     Record<string, CodalParseDiagnostics>
   >({});
-  const [debugOpen, setDebugOpen] = useState(false);
-  const [debugInitialTab, setDebugInitialTab] = useState<'logs' | 'mapping' | 'server' | 'state'>('logs');
-  const [debugTabNonce, setDebugTabNonce] = useState(0);
-  const openDebugMapping = useCallback(() => {
-    setDebugInitialTab('mapping');
-    setDebugTabNonce((n) => n + 1);
-    setDebugOpen(true);
-  }, []);
-  const [debugErrorCount, setDebugErrorCount] = useState(0);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [themeConfig, setThemeConfig] = useState<SavedThemeConfig>(() => loadSavedThemeConfig());
   const [adjustEventsBySymbol, setAdjustEventsBySymbol] = useState<
@@ -51391,9 +58283,63 @@ function App() {
   const [akhzaLoading, setAkhzaLoading] = useState(false);
   const [akhzaError, setAkhzaError] = useState<string | null>(null);
   const [akhzaManualOverride, setAkhzaManualOverride] = useState(false);
-  const [notice, setNotice] = useState<{ tone: 'info' | 'success' | 'warning'; text: string } | null>(
+  const [notice, setNoticeRaw] = useState<{ id: number; tone: 'info' | 'success' | 'warning'; text: string } | null>(
     null,
   );
+  const [noticePaused, setNoticePaused] = useState(false);
+  const shownNoticeKeysRef = useRef<Set<string>>(new Set());
+  const noticeSeqRef = useRef(0);
+  const noticeRemainingRef = useRef(5000);
+  const noticeStartedAtRef = useRef(0);
+
+  const setNotice = useCallback(
+    (next: { tone: 'info' | 'success' | 'warning'; text: string } | null, opts?: { force?: boolean; key?: string }) => {
+      if (!next) {
+        setNoticeRaw(null);
+        return;
+      }
+      const txt = next.text.trim();
+      if (!txt) return;
+      const autoKey = opts?.key ?? (
+        txt.includes('دریافت شد') && (txt.includes('صورت‌های مالی') || txt.includes('کدال')) ? 'dedupe:codal-received'
+          : txt.includes('نماد از') && txt.includes('به‌روز شد') ? 'dedupe:batch-sync-ok'
+            : txt.includes('سرورهای TSETMC و کدال فعلاً در دسترس نیستند') ? 'dedupe:servers-offline'
+              : txt.includes('سرور زنده فعلاً پاسخگو نیست') ? 'dedupe:live-stale'
+                : txt.includes('خطا در اتصال به سرویس همگام‌سازی') ? 'dedupe:sync-err'
+                  : txt.includes('خطا در اتصال به سرویس دریافت چندساله کدال') ? 'dedupe:codal-err'
+                    : txt.includes('خطا در همگام‌سازی زنده') ? 'dedupe:refresh-err'
+                      : txt.includes('در حال بارگذاری پیش‌نمایش') ? 'dedupe:preview-loading'
+                        : txt.includes('پیش‌نمایش') && txt.includes('بارگذاری شد') ? 'dedupe:preview-loaded'
+                          : txt.includes('←') && txt.includes('پرتفوی NAV') ? 'dedupe:live-sync-summary'
+                            : `msg:${txt}`
+      );
+      if (!opts?.force && shownNoticeKeysRef.current.has(autoKey)) {
+        return;
+      }
+      shownNoticeKeysRef.current.add(autoKey);
+      noticeSeqRef.current += 1;
+      noticeRemainingRef.current = 5000;
+      noticeStartedAtRef.current = Date.now();
+      setNoticePaused(false);
+      setNoticeRaw({ id: noticeSeqRef.current, tone: next.tone, text: txt });
+    },
+    [],
+  );
+
+  // Auto-dismiss floating toast strictly after 5s of visible display (pauses on hover)
+  useEffect(() => {
+    if (!notice || noticePaused) return;
+    noticeStartedAtRef.current = Date.now();
+    const delay = Math.max(250, noticeRemainingRef.current);
+    const timer = window.setTimeout(() => {
+      setNoticeRaw(null);
+    }, delay);
+    return () => {
+      window.clearTimeout(timer);
+      const elapsed = Date.now() - noticeStartedAtRef.current;
+      noticeRemainingRef.current = Math.max(0, noticeRemainingRef.current - elapsed);
+    };
+  }, [notice, noticePaused]);
 
   const fetchAkhza = useCallback(async (force = false) => {
     setAkhzaLoading(true);
@@ -51740,7 +58686,7 @@ function App() {
     saveThemeConfig(themeConfig);
   }, [themeConfig]);
 
-  // Global terminal workspace shortcuts covering ALL NAV_ITEMS + Theme (Alt+8) + Debug (Alt+9)
+  // Global terminal workspace shortcuts covering ALL NAV_ITEMS + Theme (Alt+8)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -51754,7 +58700,6 @@ function App() {
         '6': () => setActiveSection('nav'),
         '7': () => setActiveSection('risk'),
         '8': () => setThemeModalOpen((v) => !v),
-        '9': () => setDebugOpen((v) => !v),
         '0': () => setActiveSection('models3d'),
         l: () => setActiveSection('quantlab'),
         r: () => setActiveSection('report'),
@@ -51770,7 +58715,6 @@ function App() {
         Digit6: () => setActiveSection('nav'),
         Digit7: () => setActiveSection('risk'),
         Digit8: () => setThemeModalOpen((v) => !v),
-        Digit9: () => setDebugOpen((v) => !v),
         Digit0: () => setActiveSection('models3d'),
         KeyL: () => setActiveSection('quantlab'),
         KeyR: () => setActiveSection('report'),
@@ -51855,11 +58799,9 @@ function App() {
       if (!res.ok) throw new Error('Probe failed');
       const data = (await res.json()) as {
         ok: boolean;
-        proxyConfigured: boolean;
         checkedAt: string;
         mirrors: MirrorProbeItem[];
       };
-      setProxyConfigured(Boolean(data.proxyConfigured));
       setProbeCheckedAt(data.checkedAt);
       setMirrors(Array.isArray(data.mirrors) ? data.mirrors : []);
       pushClientDebug({
@@ -51873,7 +58815,6 @@ function App() {
     } catch {
       setMirrors([
         { host: 'cdn.tsetmc.com', reachable: false, latencyMs: 1, reason: 'Server probe error' },
-        { host: 'old.tsetmc.com', reachable: false, latencyMs: 1, reason: 'Server probe error' },
         { host: 'search.codal.ir', reachable: false, latencyMs: 1, reason: 'Server probe error' },
       ]);
       setProbeCheckedAt(new Date().toISOString());
@@ -51919,7 +58860,6 @@ function App() {
 
       const data = (await res.json()) as {
         ok: boolean;
-        proxyConfigured: boolean;
         liveCount: number;
         cachedCount: number;
         totalCount: number;
@@ -51933,7 +58873,6 @@ function App() {
         }>;
       };
 
-      setProxyConfigured(Boolean(data.proxyConfigured));
       setLastBatchSyncAt(data.syncedAt);
 
       const newMeta: Record<string, SymbolSyncMeta> = {};
@@ -52088,7 +59027,6 @@ function App() {
       if (!snapshotRes.ok) throw new Error('Snapshot failed');
 
       const data = (await snapshotRes.json()) as {
-        proxyConfigured?: boolean;
         tsetmcConnected: boolean;
         codalConnected: boolean;
         cached?: boolean;
@@ -52103,7 +59041,6 @@ function App() {
         fetchedAt?: string;
       };
 
-      setProxyConfigured(Boolean(data.proxyConfigured));
       const fetchedAt = data.fetchedAt ?? new Date().toISOString();
 
       if (!data.tsetmcConnected && !data.codalConnected) {
@@ -52837,7 +59774,7 @@ function App() {
       if (reqId !== codalReqIdRef.current) return;
       setNotice({
         tone: 'warning',
-        text: 'خطا در اتصال به سرویس دریافت چندساله کدال. وضعیت شبکه را در پنل دیباگ بررسی کنید.',
+        text: 'خطا در اتصال به سرویس دریافت چندساله کدال. اتصال اینترنت را بررسی کرده و دوباره تلاش کنید.',
       });
     } finally {
       codalInFlightRef.current.delete(keySym);
@@ -53036,9 +59973,17 @@ function App() {
         ? ' هشدار: نام فایل ممکن است متعلق به نماد دیگری باشد؛ پیش از تحلیل، تطابق نماد را بررسی کنید.'
         : '';
 
+      const formatSummary =
+        combinedDiagnostics.sourceFormat === 'pdf'
+          ? 'PDF'
+          : combinedDiagnostics.sourceFormat === 'html-datasource'
+            ? 'HTML'
+            : 'اکسل';
+      const unbalancedCnt = mergedFinancials.filter((f) => f.isBalanced === false).length;
+      const balanceNote = unbalancedCnt > 0 ? ` · هشدار: ${unbalancedCnt} سال تراز نیست` : '';
       setNotice({
-        tone: combinedDiagnostics.warnings.length > 0 || maybeMismatch ? 'warning' : 'success',
-        text: `${files.length} فایل اکسل کدال با موفقیت پارس و ادغام شد (${mergedFinancials.length} سال مالی ۱۲ ماهه: ${mergedFinancials.map((f) => f.year).join('، ')}). ${unitNotes[0] ?? ''}${mismatchNote}`,
+        tone: combinedDiagnostics.warnings.length > 0 || maybeMismatch || unbalancedCnt > 0 ? 'warning' : 'success',
+        text: `${files.length} فایل ${formatSummary} کدال با موفقیت پارس و ادغام شد (${mergedFinancials.length} سال مالی: ${mergedFinancials.map((f) => f.year).join('، ')}). ${unitNotes[0] ?? ''}${balanceNote}${mismatchNote}`,
       });
     } catch {
       setNotice({
@@ -53094,6 +60039,18 @@ function App() {
     activeSyncMeta.status === 'offline' &&
     Boolean(activeStock.lastLiveFetchedAt || activeStock.lastCodalFetchedAt);
 
+  // Route stale offline status through the deduplicated 5s toast once instead of pinning a banner over charts
+  useEffect(() => {
+    if (!showStaleBanner || !activeStock) return;
+    setNotice(
+      {
+        tone: 'warning',
+        text: `نمایش آخرین داده واقعی دریافت‌شده (${formatFaDateTime(activeStock.lastLiveFetchedAt ?? activeStock.lastCodalFetchedAt)}) — سرور زنده فعلاً پاسخگو نیست.`,
+      },
+      { key: 'dedupe:live-stale' },
+    );
+  }, [showStaleBanner, activeStock, setNotice]);
+
   return (
     <div className="hg-shell min-h-screen flex overflow-x-clip">
       <Sidebar
@@ -53121,10 +60078,6 @@ function App() {
         remoteSearchBusy={remoteSearchBusy}
         themeModalOpen={themeModalOpen}
         onOpenThemeCustomizer={() => setThemeModalOpen(true)}
-        debugOpen={debugOpen}
-        onToggleDebug={() => setDebugOpen((v) => !v)}
-        debugErrorCount={debugErrorCount}
-        proxyConfigured={proxyConfigured}
         liveCount={syncCounts.liveCount}
         cachedCount={syncCounts.cachedCount}
         totalCount={syncCounts.totalCount}
@@ -53149,13 +60102,47 @@ function App() {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebarCollapse={() => setSidebarCollapsed((v) => !v)}
-          debugOpen={debugOpen}
-          debugErrorCount={debugErrorCount}
-          onToggleDebug={() => setDebugOpen((v) => !v)}
           onOpenThemeCustomizer={() => setThemeModalOpen(true)}
+          eduMode={eduMode}
+          onToggleEduMode={toggleEduMode}
+          mirrors={mirrors}
+          probing={probing}
+          probeCheckedAt={probeCheckedAt}
+          onRunProbe={runProbe}
+          onClearCacheScope={async (scope) => {
+            await otClearClientCacheScope(scope);
+            await fetch(`/api/cache/clear?scope=${encodeURIComponent(scope)}`, { method: 'POST' }).catch(() => null);
+            const labels: Record<string, string> = {
+              tsetmc: 'کش قیمت، حجم و CVD (TSETMC)',
+              codal: 'کش کدال و صورت‌های مالی',
+              indices: 'کش شاخص‌های بورس و فرابورس',
+              market: 'کش نقشه بازار و تابلو',
+              macro: 'کش کلان‌اقتصاد (دلار، طلا، اخزا)',
+              all: 'تمام کش‌های محلی و سرور',
+            };
+            setNotice({ tone: 'success', text: `${labels[scope] ?? 'کش انتخاب‌شده'} با موفقیت پاک شد.` });
+          }}
+          onForceRefreshAll={async () => {
+            if (activeStock?.insCode) {
+              await fetch(`/api/market/full-history?insCode=${encodeURIComponent(activeStock.insCode)}&force=1`).then(async (r) => {
+                if (r.ok) {
+                  const body = await r.text();
+                  await otIdbSet(`GET:/api/market/full-history?insCode=${encodeURIComponent(activeStock.insCode)}`, {
+                    scope: 'tsetmc',
+                    body,
+                    status: r.status,
+                    contentType: r.headers.get('content-type') || 'application/json',
+                    bytes: body.length,
+                    savedAt: Date.now(),
+                  });
+                }
+              }).catch(() => undefined);
+            }
+            await handleRefreshLive();
+          }}
         />
         <TopNavTabs activeSection={activeSection} onSelectSection={setActiveSection} />
-        <GlobalTips />
+        <GlobalTips enabled={eduMode} />
         <LiveBar
           codes={[...new Set([activeStock?.insCode, ...stocks.map((x) => x.insCode)].filter(Boolean))].slice(0, 20).join(',')}
           activeCode={activeStock?.insCode}
@@ -53194,37 +60181,7 @@ function App() {
               </div>
             </div>
           )}
-          {notice && (
-            <div
-              role="status"
-              className={`flex items-start justify-between gap-3 px-4 py-2.5 text-xs sm:text-sm rounded-lg border ${
-                notice.tone === 'success'
-                  ? 'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-[#04261f] dark:text-[#00e676] dark:border-[#00e676]/40'
-                  : notice.tone === 'warning'
-                    ? 'bg-amber-50 text-amber-900 border-amber-200 dark:bg-[#04232c] dark:text-[#00e5ff] dark:border-[#00e5ff]/40'
-                    : 'bg-slate-100 text-slate-800 border-slate-200 dark:bg-[#04151c] dark:text-[#c8e4ea] dark:border-[#153d4a]'
-              }`}
-            >
-              <span>{notice.text}</span>
-              <button
-                type="button"
-                aria-label="بستن پیام"
-                onClick={() => setNotice(null)}
-                className="p-0.5 opacity-70 hover:opacity-100 shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          )}
-
-          {showStaleBanner && activeStock && (
-            <div className="flex items-center gap-2 px-4 py-2 text-xs rounded-lg border bg-amber-50/70 text-amber-900 border-amber-200 dark:bg-[#042028] dark:text-[#00e5ff] dark:border-[#00e5ff]/40">
-              <Clock className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                نمایش آخرین داده واقعی دریافت‌شده ({formatFaDateTime(activeStock.lastLiveFetchedAt ?? activeStock.lastCodalFetchedAt)}) — سرور زنده فعلاً پاسخگو نیست.
-              </span>
-            </div>
-          )}
+          {/* Inline notice/stale banners moved to non-blocking 5s floating toast at bottom-left */}
 
           {activeSection === 'report' ? (
             <ReportView
@@ -53233,33 +60190,74 @@ function App() {
               sharedBenchmark={benchmark}
               currencyUnit={currencyUnit}
             />
-          ) : !activeStock ? (
-            <LiveConnectionEmptyView
-              mirrors={mirrors}
-              proxyConfigured={proxyConfigured}
-              checkedAt={probeCheckedAt}
-              probing={probing}
-              onRunProbe={() => void runProbe()}
-              onRemoteSearch={handleRemoteSearch}
-              remoteSearchBusy={remoteSearchBusy}
-              onImportCodalExcelFile={handleImportCodalExcelFile}
-              onImportCodalExcelFiles={handleImportCodalExcelFiles}
+          ) : activeSection === 'market' ? (
+            <MarketCenter
+              stocks={mergedStocks}
+              activeSymbol={activeStock?.symbol ?? ''}
+              digitLocale={digitLocale}
+              onSelect={(sym) => { setSelectedSymbol(sym); setActiveSection('overview'); }}
+              onOpen={(row) => {
+                const known = mergedStocks.find((x) => canonicalSymbolKey(x.symbol) === canonicalSymbolKey(row.symbol));
+                if (known) {
+                  setSelectedSymbol(known.symbol);
+                  setActiveSection('overview');
+                } else if (row.insCode) {
+                  void handleAddToWatchlist({ insCode: row.insCode, symbol: row.symbol, name: row.name, market: row.sector }, { select: true });
+                }
+              }}
             />
+          ) : !activeStock ? (
+            <section dir="rtl" className="ot-inline-picker">
+              <div className="space-y-1">
+                <h2 className="text-sm font-bold" style={{ color: 'var(--term-text)' }}>
+                  برای استفاده از «{SECTION_TITLES[activeSection]}» یک نماد انتخاب کنید
+                </h2>
+                <p className="text-xs" style={{ color: 'var(--term-muted)' }}>
+                  از نقشه بازار یک سهم را انتخاب کنید، نام نماد را جستجو نمایید یا فایل اکسل/PDF صورت مالی کدال را بارگذاری کنید.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('market')}
+                  className="px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                  style={{
+                    borderRadius: 'var(--ot-radius)',
+                    backgroundColor: 'var(--term-accent)',
+                    color: 'var(--term-bg)',
+                    border: 0,
+                  }}
+                >
+                  رفتن به نقشه بازار و صنایع
+                </button>
+                <label
+                  className="px-3 py-1.5 text-xs font-semibold border cursor-pointer"
+                  style={{
+                    borderRadius: 'var(--ot-radius)',
+                    borderColor: 'var(--term-border-strong)',
+                    color: 'var(--term-text)',
+                    backgroundColor: 'var(--term-elevated)',
+                  }}
+                >
+                  بارگذاری اکسل / PDF کدال
+                  <input
+                    type="file"
+                    multiple
+                    accept=".xlsx,.xls,.csv,.pdf,.html,.htm"
+                    className="hidden"
+                    onChange={(e) => {
+                      const files = e.target.files;
+                      if (!files?.length) return;
+                      if (handleImportCodalExcelFiles) void handleImportCodalExcelFiles(files);
+                      else void handleImportCodalExcelFile(files[0]);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+            </section>
           ) : (
             <>
-              {activeSection === 'market' && activeStock && (
-                <MarketCenter
-                  stocks={mergedStocks}
-                  activeSymbol={activeStock.symbol}
-                  digitLocale={digitLocale}
-                  onSelect={setSelectedSymbol}
-                  onOpen={(row) => {
-                    const known = mergedStocks.find((x) => canonicalSymbolKey(x.symbol) === canonicalSymbolKey(row.symbol));
-                    if (known) setSelectedSymbol(known.symbol);
-                    else if (row.insCode) void handleAddToWatchlist({ insCode: row.insCode, symbol: row.symbol, name: row.name, market: row.sector }, { select: true });
-                  }}
-                />
-              )}
 
               {activeSection === 'overview' && ratios && dcfResult && navResult && (
                 <MarketOverviewView
@@ -53333,7 +60331,6 @@ function App() {
                   multiYearBusy={multiYearBusy}
                   multiYearCoverage={multiYearCoverageBySymbol[activeStock.symbol] ?? []}
                   parseDiagnostics={parseDiagnosticsBySymbol[activeStock.symbol] ?? null}
-                  onOpenDebugMapping={openDebugMapping}
                   onImportMultipleFiles={(files) => void handleImportCodalExcelFiles(files, activeStock.symbol)}
                   onFetchMonthlySales={(force) => void handleFetchMonthlySalesForSymbol(activeStock.symbol, Boolean(force))}
                   monthlySalesLoading={monthlySalesLoading}
@@ -53354,7 +60351,6 @@ function App() {
                   onCleanAndRefetch={() => void handleFetchMultiYearCodal(activeStock.symbol, true)}
                   multiYearBusy={multiYearBusy}
                   multiYearCoverage={multiYearCoverageBySymbol[activeStock.symbol] ?? []}
-                  onOpenDebugMapping={openDebugMapping}
                 />
               )}
 
@@ -53513,11 +60509,26 @@ function App() {
                   onRefreshLive={() => void handleRefreshLive()}
                 />
               )}
+
+              {activeSection === 'research' && (
+                <FundamentalResearchHub
+                  stock={activeStock}
+                  allStocks={mergedStocks}
+                  dcfResult={dcfResult}
+                  navResult={navResult}
+                  riskFreeRatePct={
+                    riskFreeOverridePct ??
+                    activeDcfAssumptions?.riskFreeRatePct ??
+                    activeStock.dcfDefaults.riskFreeRatePct
+                  }
+                  onNavigate={setActiveSection}
+                />
+              )}
             </>
           )}
         </main>
 
-        <footer className={`px-3 sm:px-5 py-3 border-t border-slate-200 dark:border-[#0f2e38] text-[11px] text-slate-500 dark:text-[#4b6d7a] flex flex-col sm:flex-row items-center justify-between gap-2 max-w-[1680px] w-full mx-auto ${debugOpen ? 'pb-[calc(48vh+22px)]' : 'pb-6'}`}>
+        <footer className="px-3 sm:px-5 py-3 pb-6 border-t border-slate-200 dark:border-[#0f2e38] text-[12px] text-slate-600 dark:text-[#8fa5bd] flex flex-col sm:flex-row items-center justify-between gap-2 max-w-[1680px] w-full mx-auto">
           <span>
             بورس‌نگار · حالت ۱۰۰٪ زنده بدون داده ساختگی
           </span>
@@ -53525,7 +60536,7 @@ function App() {
             {syncCounts.totalCount > 0
               ? `همگام‌سازی: ${syncCounts.liveCount + syncCounts.cachedCount} از ${syncCounts.totalCount} نماد متصل`
               : 'دیده‌بان خالی (آماده اتصال زنده)'}
-            {proxyConfigured ? ' · رله پروکسی فعال' : ' · اتصال مستقیم TSETMC/کدال'}
+            {' · اتصال مستقیم TSETMC/کدال'}
           </span>
         </footer>
       </div>
@@ -53538,19 +60549,46 @@ function App() {
         />
       )}
 
-      <DebugConsoleDrawer
-        open={debugOpen}
-        onClose={() => setDebugOpen(false)}
-        stocks={mergedStocks}
-        activeStock={activeStock}
-        mirrors={mirrors}
-        probing={probing}
-        onRunProbe={() => void runProbe()}
-        onErrorCountChange={setDebugErrorCount}
-        parseDiagnostics={activeStock ? parseDiagnosticsBySymbol[activeStock.symbol] ?? null : null}
-        initialTab={debugInitialTab}
-        tabRequestNonce={debugTabNonce}
-      />
+      {/* Sleek Bottom-Left Floating Toast Popup (5s auto-dismiss, deduplicated, pauses on hover) */}
+      {notice && (
+        <div
+          key={notice.id}
+          role="status"
+          aria-live="polite"
+          dir="rtl"
+          className={`ot-toast ${
+            notice.tone === 'success'
+              ? 'ot-toast-success'
+              : notice.tone === 'warning'
+                ? 'ot-toast-warning'
+                : 'ot-toast-info'
+          } ${noticePaused ? 'ot-toast-paused' : ''}`}
+          onMouseEnter={() => setNoticePaused(true)}
+          onMouseLeave={() => setNoticePaused(false)}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              {notice.tone === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-[#00e676]" />
+              ) : notice.tone === 'warning' ? (
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-[#f5c542]" />
+              ) : (
+                <Info className="w-4 h-4 shrink-0 mt-0.5 text-sky-600 dark:text-[#38bdf8]" />
+              )}
+              <span className="leading-relaxed break-words">{notice.text}</span>
+            </div>
+            <button
+              type="button"
+              aria-label="بستن اعلان"
+              onClick={() => setNotice(null)}
+              className="ot-toast-close"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="ot-toast-bar" />
+        </div>
+      )}
     </div>
   );
 }
@@ -53558,14 +60596,21 @@ function App() {
 
 // ============ Bootstrap (Browser + Server) ============
 const APP_CSS = "/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */\n@layer properties{@supports (((-webkit-hyphens:none)) and (not (margin-trim:block))) or ((-moz-orient:inline) and (not (color:rgb(from red r g b)))){*,:before,:after,::backdrop{--tw-translate-x:0;--tw-translate-y:0;--tw-translate-z:0;--tw-scale-x:1;--tw-scale-y:1;--tw-scale-z:1;--tw-rotate-x:initial;--tw-rotate-y:initial;--tw-rotate-z:initial;--tw-skew-x:initial;--tw-skew-y:initial;--tw-space-y-reverse:0;--tw-divide-x-reverse:0;--tw-border-style:solid;--tw-divide-y-reverse:0;--tw-leading:initial;--tw-font-weight:initial;--tw-tracking:initial;--tw-ordinal:initial;--tw-slashed-zero:initial;--tw-numeric-figure:initial;--tw-numeric-spacing:initial;--tw-numeric-fraction:initial;--tw-shadow:0 0 #0000;--tw-shadow-color:initial;--tw-shadow-alpha:100%;--tw-inset-shadow:0 0 #0000;--tw-inset-shadow-color:initial;--tw-inset-shadow-alpha:100%;--tw-ring-color:initial;--tw-ring-shadow:0 0 #0000;--tw-inset-ring-color:initial;--tw-inset-ring-shadow:0 0 #0000;--tw-ring-inset:initial;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-offset-shadow:0 0 #0000;--tw-outline-style:solid;--tw-blur:initial;--tw-brightness:initial;--tw-contrast:initial;--tw-grayscale:initial;--tw-hue-rotate:initial;--tw-invert:initial;--tw-opacity:initial;--tw-saturate:initial;--tw-sepia:initial;--tw-drop-shadow:initial;--tw-drop-shadow-color:initial;--tw-drop-shadow-alpha:100%;--tw-drop-shadow-size:initial;--tw-backdrop-blur:initial;--tw-backdrop-brightness:initial;--tw-backdrop-contrast:initial;--tw-backdrop-grayscale:initial;--tw-backdrop-hue-rotate:initial;--tw-backdrop-invert:initial;--tw-backdrop-opacity:initial;--tw-backdrop-saturate:initial;--tw-backdrop-sepia:initial;--tw-duration:initial;--tw-ease:initial}}}@layer theme{:root,:host{--font-sans:-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", \"Noto Sans\", Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\";--font-mono:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace;--color-amber-50:oklch(98.7% .022 95.277);--color-amber-100:oklch(96.2% .059 95.617);--color-amber-200:oklch(92.4% .12 95.746);--color-amber-300:oklch(87.9% .169 91.605);--color-amber-400:oklch(82.8% .189 84.429);--color-amber-500:oklch(76.9% .188 70.08);--color-amber-600:oklch(66.6% .179 58.318);--color-amber-700:oklch(55.5% .163 48.998);--color-amber-800:oklch(47.3% .137 46.201);--color-amber-900:oklch(41.4% .112 45.904);--color-emerald-50:oklch(97.9% .021 166.113);--color-emerald-100:oklch(95% .052 163.051);--color-emerald-200:oklch(90.5% .093 164.15);--color-emerald-300:oklch(84.5% .143 164.978);--color-emerald-400:oklch(76.5% .177 163.223);--color-emerald-500:oklch(69.6% .17 162.48);--color-emerald-600:oklch(59.6% .145 163.225);--color-emerald-700:oklch(50.8% .118 165.612);--color-emerald-800:oklch(43.2% .095 166.913);--color-emerald-900:oklch(37.8% .077 168.94);--color-emerald-950:oklch(26.2% .051 172.552);--color-teal-50:oklch(98.4% .014 180.72);--color-teal-100:oklch(95.3% .051 180.801);--color-teal-200:oklch(91% .096 180.426);--color-teal-300:oklch(85.5% .138 181.071);--color-teal-400:oklch(77.7% .152 181.912);--color-teal-500:oklch(70.4% .14 182.503);--color-teal-600:oklch(60% .118 184.704);--color-teal-700:oklch(51.1% .096 186.391);--color-teal-800:oklch(43.7% .078 188.216);--color-teal-900:oklch(38.6% .063 188.416);--color-sky-50:oklch(97.7% .013 236.62);--color-sky-200:oklch(90.1% .058 230.902);--color-sky-400:oklch(74.6% .16 232.661);--color-sky-500:oklch(68.5% .169 237.323);--color-sky-600:oklch(58.8% .158 241.966);--color-sky-700:oklch(50% .134 242.749);--color-sky-800:oklch(44.3% .11 240.79);--color-purple-50:oklch(97.7% .014 308.299);--color-purple-300:oklch(82.7% .119 306.383);--color-purple-400:oklch(71.4% .203 305.504);--color-purple-500:oklch(62.7% .265 303.9);--color-purple-600:oklch(55.8% .288 302.321);--color-purple-700:oklch(49.6% .265 301.924);--color-purple-950:oklch(29.1% .149 302.717);--color-rose-50:oklch(96.9% .015 12.422);--color-rose-100:oklch(94.1% .03 12.58);--color-rose-200:oklch(89.2% .058 10.001);--color-rose-300:oklch(81% .117 11.638);--color-rose-400:oklch(71.2% .194 13.428);--color-rose-500:oklch(64.5% .246 16.439);--color-rose-600:oklch(58.6% .253 17.585);--color-rose-700:oklch(51.4% .222 16.935);--color-rose-800:oklch(45.5% .188 13.697);--color-rose-900:oklch(41% .159 10.272);--color-rose-950:oklch(27.1% .105 12.094);--color-slate-50:oklch(98.4% .003 247.858);--color-slate-100:oklch(96.8% .007 247.896);--color-slate-200:oklch(92.9% .013 255.508);--color-slate-300:oklch(86.9% .022 252.894);--color-slate-400:oklch(70.4% .04 256.788);--color-slate-500:oklch(55.4% .046 257.417);--color-slate-600:oklch(44.6% .043 257.281);--color-slate-700:oklch(37.2% .044 257.287);--color-slate-800:oklch(27.9% .041 260.031);--color-slate-900:oklch(20.8% .042 265.755);--color-black:#000;--color-white:#fff;--spacing:.25rem;--container-xs:20rem;--container-sm:24rem;--container-lg:32rem;--container-2xl:42rem;--container-3xl:48rem;--container-4xl:56rem;--text-xs:.75rem;--text-xs--line-height:calc(1 / .75);--text-sm:.875rem;--text-sm--line-height:calc(1.25 / .875);--text-base:1rem;--text-base--line-height:calc(1.5 / 1);--text-lg:1.125rem;--text-lg--line-height:calc(1.75 / 1.125);--text-xl:1.25rem;--text-xl--line-height:calc(1.75 / 1.25);--text-2xl:1.5rem;--text-2xl--line-height:calc(2 / 1.5);--text-3xl:1.875rem;--text-3xl--line-height:calc(2.25 / 1.875);--text-4xl:2.25rem;--text-4xl--line-height:calc(2.5 / 2.25);--font-weight-normal:400;--font-weight-medium:500;--font-weight-semibold:600;--font-weight-bold:700;--tracking-tight:-.025em;--leading-snug:1.375;--leading-relaxed:1.625;--radius-sm:.25rem;--radius-md:.375rem;--radius-lg:.5rem;--radius-xl:.75rem;--radius-2xl:1rem;--ease-in-out:cubic-bezier(.4, 0, .2, 1);--animate-spin:spin 1s linear infinite;--blur-sm:8px;--blur-md:12px;--blur-xl:24px;--default-transition-duration:.15s;--default-transition-timing-function:cubic-bezier(.4, 0, .2, 1);--default-font-family:var(--font-sans);--default-mono-font-family:var(--font-mono)}}@layer base{*,:after,:before,::backdrop{box-sizing:border-box;border:0 solid;margin:0;padding:0}::file-selector-button{box-sizing:border-box;border:0 solid;margin:0;padding:0}html,:host{-webkit-text-size-adjust:100%;tab-size:4;line-height:1.5;font-family:var(--default-font-family,-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", \"Noto Sans\", Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\");font-feature-settings:var(--default-font-feature-settings,normal);font-variation-settings:var(--default-font-variation-settings,normal);-webkit-tap-highlight-color:transparent}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,samp,pre{font-family:var(--default-mono-font-family,ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace);font-feature-settings:var(--default-mono-font-feature-settings,normal);font-variation-settings:var(--default-mono-font-variation-settings,normal);font-size:1em}small{font-size:80%}sub,sup{vertical-align:baseline;font-size:75%;line-height:0;position:relative}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}:-moz-focusring:where(:not(iframe)){outline:auto}progress{vertical-align:baseline}summary{display:list-item}ol,ul,menu{list-style:none}img,svg,video,canvas,audio,iframe,embed,object{vertical-align:middle;display:block}img,video{max-width:100%;height:auto}button,input,select,optgroup,textarea{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}::file-selector-button{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}:where(select:is([multiple],[size])) optgroup{font-weight:bolder}:where(select:is([multiple],[size])) optgroup option{padding-inline-start:20px}::file-selector-button{margin-inline-end:4px}::placeholder{opacity:1}@supports (not ((-webkit-appearance:-apple-pay-button))) or (contain-intrinsic-size:1px){::placeholder{color:currentColor}@supports (color:color-mix(in lab, red, red)){::placeholder{color:color-mix(in oklab, currentcolor 50%, transparent)}}}textarea{resize:vertical}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-date-and-time-value{min-height:1lh;text-align:inherit}::-webkit-datetime-edit{display:inline-flex}::-webkit-datetime-edit-fields-wrapper{padding:0}::-webkit-datetime-edit{padding-block:0}::-webkit-datetime-edit-year-field{padding-block:0}::-webkit-datetime-edit-month-field{padding-block:0}::-webkit-datetime-edit-day-field{padding-block:0}::-webkit-datetime-edit-hour-field{padding-block:0}::-webkit-datetime-edit-minute-field{padding-block:0}::-webkit-datetime-edit-second-field{padding-block:0}::-webkit-datetime-edit-millisecond-field{padding-block:0}::-webkit-datetime-edit-meridiem-field{padding-block:0}::-webkit-calendar-picker-indicator{line-height:1}:-moz-ui-invalid{box-shadow:none}button,input:where([type=button],[type=reset],[type=submit]){appearance:button}::file-selector-button{appearance:button}::-webkit-inner-spin-button{height:auto}::-webkit-outer-spin-button{height:auto}[hidden]:where(:not([hidden=until-found])){display:none!important}html{direction:rtl;font-family:Vazirmatn,system-ui,-apple-system,sans-serif}body{font-family:Vazirmatn,system-ui,-apple-system,sans-serif;overflow-x:hidden}html.dark,html.dark body{background-color:var(--term-bg);color:var(--term-text)}}@layer components;@layer utilities{.pointer-events-auto{pointer-events:auto}.pointer-events-none{pointer-events:none}.collapse{visibility:collapse}.visible{visibility:visible}.absolute{position:absolute}.fixed{position:fixed}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0}.inset-x-0{inset-inline:0}.inset-y-0{inset-block:0}.top-0{top:0}.top-1{top:var(--spacing)}.top-1\\/2{top:50%}.top-2{top:calc(var(--spacing) * 2)}.top-3{top:calc(var(--spacing) * 3)}.top-7{top:calc(var(--spacing) * 7)}.top-\\[-2px\\]{top:-2px}.top-auto{top:auto}.top-full{top:100%}.right-0{right:0}.right-2{right:calc(var(--spacing) * 2)}.right-2\\.5{right:calc(var(--spacing) * 2.5)}.right-12{right:calc(var(--spacing) * 12)}.right-24{right:calc(var(--spacing) * 24)}.bottom-0{bottom:0}.bottom-\\[-2px\\]{bottom:-2px}.bottom-full{bottom:100%}.left-0{left:0}.left-1{left:var(--spacing)}.left-1\\/2{left:50%}.left-2{left:calc(var(--spacing) * 2)}.z-10{z-index:10}.z-20{z-index:20}.z-30{z-index:30}.z-40{z-index:40}.z-50{z-index:50}.z-\\[70\\]{z-index:70}.col-span-2{grid-column:span 2/span 2}.col-span-3{grid-column:span 3/span 3}.container{width:100%}@media (min-width:40rem){.container{max-width:40rem}}@media (min-width:48rem){.container{max-width:48rem}}@media (min-width:64rem){.container{max-width:64rem}}@media (min-width:80rem){.container{max-width:80rem}}@media (min-width:96rem){.container{max-width:96rem}}.mx-0{margin-inline:0}.mx-0\\.5{margin-inline:calc(var(--spacing) * .5)}.mx-1{margin-inline:var(--spacing)}.mx-auto{margin-inline:auto}.my-1{margin-block:var(--spacing)}.mt-0{margin-top:0}.mt-0\\.5{margin-top:calc(var(--spacing) * .5)}.mt-1{margin-top:var(--spacing)}.mt-1\\.5{margin-top:calc(var(--spacing) * 1.5)}.mt-2{margin-top:calc(var(--spacing) * 2)}.mt-3{margin-top:calc(var(--spacing) * 3)}.mt-4{margin-top:calc(var(--spacing) * 4)}.mt-5{margin-top:calc(var(--spacing) * 5)}.mr-1{margin-right:var(--spacing)}.mr-1\\.5{margin-right:calc(var(--spacing) * 1.5)}.mr-2{margin-right:calc(var(--spacing) * 2)}.mr-2\\.5{margin-right:calc(var(--spacing) * 2.5)}.mr-auto{margin-right:auto}.mb-1{margin-bottom:var(--spacing)}.mb-1\\.5{margin-bottom:calc(var(--spacing) * 1.5)}.mb-2{margin-bottom:calc(var(--spacing) * 2)}.mb-3{margin-bottom:calc(var(--spacing) * 3)}.mb-4{margin-bottom:calc(var(--spacing) * 4)}.ml-1{margin-left:var(--spacing)}.ml-3{margin-left:calc(var(--spacing) * 3)}.block{display:block}.contents{display:contents}.flex{display:flex}.grid{display:grid}.hidden{display:none}.inline-block{display:inline-block}.inline-flex{display:inline-flex}.table{display:table}.h-1{height:var(--spacing)}.h-1\\.5{height:calc(var(--spacing) * 1.5)}.h-2{height:calc(var(--spacing) * 2)}.h-2\\.5{height:calc(var(--spacing) * 2.5)}.h-3{height:calc(var(--spacing) * 3)}.h-3\\.5{height:calc(var(--spacing) * 3.5)}.h-4{height:calc(var(--spacing) * 4)}.h-5{height:calc(var(--spacing) * 5)}.h-6{height:calc(var(--spacing) * 6)}.h-7{height:calc(var(--spacing) * 7)}.h-8{height:calc(var(--spacing) * 8)}.h-11{height:calc(var(--spacing) * 11)}.h-\\[48vh\\]{height:48vh}.h-\\[240px\\]{height:240px}.h-\\[260px\\]{height:260px}.h-\\[280px\\]{height:280px}.h-\\[290px\\]{height:290px}.h-\\[300px\\]{height:300px}.h-\\[340px\\]{height:340px}.h-full{height:100%}.h-screen{height:100vh}.max-h-40{max-height:calc(var(--spacing) * 40)}.max-h-48{max-height:calc(var(--spacing) * 48)}.max-h-52{max-height:calc(var(--spacing) * 52)}.max-h-56{max-height:calc(var(--spacing) * 56)}.max-h-72{max-height:calc(var(--spacing) * 72)}.max-h-80{max-height:calc(var(--spacing) * 80)}.max-h-\\[44vh\\]{max-height:44vh}.max-h-\\[65vh\\]{max-height:65vh}.max-h-\\[68vh\\]{max-height:68vh}.max-h-\\[72vh\\]{max-height:72vh}.max-h-\\[88vh\\]{max-height:88vh}.max-h-\\[220px\\]{max-height:220px}.max-h-\\[580px\\]{max-height:580px}.min-h-0{min-height:0}.min-h-\\[36px\\]{min-height:36px}.min-h-\\[320px\\]{min-height:320px}.min-h-screen{min-height:100vh}.w-1{width:var(--spacing)}.w-1\\.5{width:calc(var(--spacing) * 1.5)}.w-1\\/2{width:50%}.w-2{width:calc(var(--spacing) * 2)}.w-2\\.5{width:calc(var(--spacing) * 2.5)}.w-3{width:calc(var(--spacing) * 3)}.w-3\\.5{width:calc(var(--spacing) * 3.5)}.w-4{width:calc(var(--spacing) * 4)}.w-5{width:calc(var(--spacing) * 5)}.w-6{width:calc(var(--spacing) * 6)}.w-8{width:calc(var(--spacing) * 8)}.w-10{width:calc(var(--spacing) * 10)}.w-12{width:calc(var(--spacing) * 12)}.w-14{width:calc(var(--spacing) * 14)}.w-16{width:calc(var(--spacing) * 16)}.w-20{width:calc(var(--spacing) * 20)}.w-24{width:calc(var(--spacing) * 24)}.w-28{width:calc(var(--spacing) * 28)}.w-32{width:calc(var(--spacing) * 32)}.w-40{width:calc(var(--spacing) * 40)}.w-44{width:calc(var(--spacing) * 44)}.w-48{width:calc(var(--spacing) * 48)}.w-52{width:calc(var(--spacing) * 52)}.w-56{width:calc(var(--spacing) * 56)}.w-60{width:calc(var(--spacing) * 60)}.w-64{width:calc(var(--spacing) * 64)}.w-68{width:calc(var(--spacing) * 68)}.w-72{width:calc(var(--spacing) * 72)}.w-\\[2px\\]{width:2px}.w-\\[min\\(19rem\\,92vw\\)\\]{width:min(19rem,92vw)}.w-\\[min\\(21rem\\,calc\\(100vw-1rem\\)\\)\\]{width:min(21rem,100vw - 1rem)}.w-\\[min\\(24rem\\,94vw\\)\\]{width:min(24rem,94vw)}.w-\\[min\\(360px\\,94vw\\)\\]{width:min(360px,94vw)}.w-fit{width:fit-content}.w-full{width:100%}.w-px{width:1px}.max-w-2xl{max-width:var(--container-2xl)}.max-w-3xl{max-width:var(--container-3xl)}.max-w-4xl{max-width:var(--container-4xl)}.max-w-\\[85vw\\]{max-width:85vw}.max-w-\\[115px\\]{max-width:115px}.max-w-\\[120px\\]{max-width:120px}.max-w-\\[140px\\]{max-width:140px}.max-w-\\[220px\\]{max-width:220px}.max-w-\\[260px\\]{max-width:260px}.max-w-\\[360px\\]{max-width:360px}.max-w-\\[1680px\\]{max-width:1680px}.max-w-\\[calc\\(100\\%-96px\\)\\]{max-width:calc(100% - 96px)}.max-w-full{max-width:100%}.max-w-lg{max-width:var(--container-lg)}.max-w-sm{max-width:var(--container-sm)}.max-w-xs{max-width:var(--container-xs)}.min-w-0{min-width:0}.min-w-\\[40px\\]{min-width:40px}.min-w-\\[90px\\]{min-width:90px}.min-w-\\[115px\\]{min-width:115px}.min-w-\\[120px\\]{min-width:120px}.min-w-\\[125px\\]{min-width:125px}.min-w-\\[160px\\]{min-width:160px}.min-w-\\[165px\\]{min-width:165px}.min-w-\\[170px\\]{min-width:170px}.min-w-\\[200px\\]{min-width:200px}.min-w-\\[230px\\]{min-width:230px}.min-w-\\[260px\\]{min-width:260px}.flex-1{flex:1}.flex-shrink{flex-shrink:1}.shrink-0{flex-shrink:0}.border-collapse{border-collapse:collapse}.-translate-x-1{--tw-translate-x:calc(var(--spacing) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.-translate-x-1\\/2{--tw-translate-x:calc(calc(1 / 2 * 100%) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.-translate-y-1{--tw-translate-y:calc(var(--spacing) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.-translate-y-1\\/2{--tw-translate-y:calc(calc(1 / 2 * 100%) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.scale-115{--tw-scale-x:115%;--tw-scale-y:115%;--tw-scale-z:115%;scale:var(--tw-scale-x) var(--tw-scale-y)}.-rotate-90{rotate:-90deg}.rotate-180{rotate:180deg}.transform{transform:var(--tw-rotate-x, ) var(--tw-rotate-y, ) var(--tw-rotate-z, ) var(--tw-skew-x, ) var(--tw-skew-y, )}.animate-spin{animation:var(--animate-spin)}.cursor-cell{cursor:cell}.cursor-col-resize{cursor:col-resize}.cursor-crosshair{cursor:crosshair}.cursor-default{cursor:default}.cursor-ew-resize{cursor:ew-resize}.cursor-grabbing{cursor:grabbing}.cursor-ns-resize{cursor:ns-resize}.cursor-pointer{cursor:pointer}.cursor-row-resize{cursor:row-resize}.cursor-zoom-in{cursor:zoom-in}.touch-none{touch-action:none}.resize{resize:both}.appearance-none{appearance:none}.grid-cols-1{grid-template-columns:repeat(1,minmax(0,1fr))}.grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.grid-cols-5{grid-template-columns:repeat(5,minmax(0,1fr))}.grid-cols-6{grid-template-columns:repeat(6,minmax(0,1fr))}.grid-cols-\\[1fr_auto_1fr\\]{grid-template-columns:1fr auto 1fr}.flex-col{flex-direction:column}.flex-row{flex-direction:row}.flex-wrap{flex-wrap:wrap}.items-baseline{align-items:baseline}.items-center{align-items:center}.items-end{align-items:flex-end}.items-start{align-items:flex-start}.justify-between{justify-content:space-between}.justify-center{justify-content:center}.justify-end{justify-content:flex-end}.justify-start{justify-content:flex-start}.gap-0{gap:0}.gap-0\\.5{gap:calc(var(--spacing) * .5)}.gap-1{gap:var(--spacing)}.gap-1\\.5{gap:calc(var(--spacing) * 1.5)}.gap-2{gap:calc(var(--spacing) * 2)}.gap-2\\.5{gap:calc(var(--spacing) * 2.5)}.gap-3{gap:calc(var(--spacing) * 3)}.gap-4{gap:calc(var(--spacing) * 4)}.gap-5{gap:calc(var(--spacing) * 5)}.gap-6{gap:calc(var(--spacing) * 6)}:where(.space-y-0>:not(:last-child)){--tw-space-y-reverse:0;margin-block:0}:where(.space-y-0\\.5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * .5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * .5) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-1>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(var(--spacing) * var(--tw-space-y-reverse));margin-block-end:calc(var(--spacing) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-1\\.5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 1.5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 1.5) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-2>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 2) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 2) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-2\\.5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 2.5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 2.5) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-3>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 3) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 3) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-4>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 4) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 4) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 5) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-6>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 6) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 6) * calc(1 - var(--tw-space-y-reverse)))}.gap-x-2{column-gap:calc(var(--spacing) * 2)}.gap-x-2\\.5{column-gap:calc(var(--spacing) * 2.5)}.gap-x-3{column-gap:calc(var(--spacing) * 3)}.gap-x-6{column-gap:calc(var(--spacing) * 6)}.gap-y-0{row-gap:0}.gap-y-0\\.5{row-gap:calc(var(--spacing) * .5)}.gap-y-1{row-gap:var(--spacing)}:where(.divide-x>:not(:last-child)){--tw-divide-x-reverse:0;border-inline-style:var(--tw-border-style);border-inline-start-width:calc(1px * var(--tw-divide-x-reverse));border-inline-end-width:calc(1px * calc(1 - var(--tw-divide-x-reverse)))}:where(.divide-y>:not(:last-child)){--tw-divide-y-reverse:0;border-bottom-style:var(--tw-border-style);border-top-style:var(--tw-border-style);border-top-width:calc(1px * var(--tw-divide-y-reverse));border-bottom-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)))}:where(.divide-\\[\\#0a212a\\]>:not(:last-child)){border-color:#0a212a}:where(.divide-slate-100>:not(:last-child)){border-color:var(--color-slate-100)}:where(.divide-slate-200>:not(:last-child)){border-color:var(--color-slate-200)}.self-start{align-self:flex-start}.truncate{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}.overflow-auto{overflow:auto}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-x-clip{overflow-x:clip}.overflow-y-auto{overflow-y:auto}.overscroll-contain{overscroll-behavior:contain}.rounded{border-radius:.25rem}.rounded-2xl{border-radius:var(--radius-2xl)}.rounded-full{border-radius:2147483647px}.rounded-lg{border-radius:var(--radius-lg)}.rounded-md{border-radius:var(--radius-md)}.rounded-sm{border-radius:var(--radius-sm)}.rounded-xl{border-radius:var(--radius-xl)}.border{border-style:var(--tw-border-style);border-width:1px}.border-2{border-style:var(--tw-border-style);border-width:2px}.border-t{border-top-style:var(--tw-border-style);border-top-width:1px}.border-t-2{border-top-style:var(--tw-border-style);border-top-width:2px}.border-r{border-right-style:var(--tw-border-style);border-right-width:1px}.border-b{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.border-b-2{border-bottom-style:var(--tw-border-style);border-bottom-width:2px}.border-l{border-left-style:var(--tw-border-style);border-left-width:1px}.border-\\[\\#0d2933\\]{border-color:#0d2933}.border-\\[\\#0f2e38\\]{border-color:#0f2e38}.border-\\[\\#00e5ff\\]{border-color:#00e5ff}.border-\\[\\#00e5ff\\]\\/40{border-color:oklab(84.4151% -.127039 -.0712476/.4)}.border-\\[\\#00e5ff\\]\\/50{border-color:oklab(84.4151% -.127039 -.0712476/.5)}.border-\\[\\#00e676\\]\\/40{border-color:oklab(80.9872% -.188673 .101297/.4)}.border-\\[\\#1a4957\\]{border-color:#1a4957}.border-\\[\\#f5c542\\]\\/40{border-color:oklab(84.3919% .00563622 .15122/.4)}.border-\\[\\#f5c542\\]\\/50{border-color:oklab(84.3919% .00563622 .15122/.5)}.border-\\[\\#f06e5e\\]\\/40{border-color:oklab(69.1682% .143004 .0794442/.4)}.border-\\[\\#ff4d4f\\]\\/40{border-color:oklab(67.3245% .195098 .088769/.4)}.border-\\[\\#ff4d4f\\]\\/50{border-color:oklab(67.3245% .195098 .088769/.5)}.border-\\[var\\(--term-accent\\)\\],.border-\\[var\\(--term-accent\\)\\]\\/40{border-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.border-\\[var\\(--term-accent\\)\\]\\/40{border-color:color-mix(in oklab, var(--term-accent) 40%, transparent)}}.border-\\[var\\(--term-accent\\)\\]\\/50{border-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.border-\\[var\\(--term-accent\\)\\]\\/50{border-color:color-mix(in oklab, var(--term-accent) 50%, transparent)}}.border-\\[var\\(--term-accent\\)\\]\\/60{border-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.border-\\[var\\(--term-accent\\)\\]\\/60{border-color:color-mix(in oklab, var(--term-accent) 60%, transparent)}}.border-\\[var\\(--term-border\\)\\]{border-color:var(--term-border)}.border-\\[var\\(--term-warning\\)\\],.border-\\[var\\(--term-warning\\)\\]\\/40{border-color:var(--term-warning)}@supports (color:color-mix(in lab, red, red)){.border-\\[var\\(--term-warning\\)\\]\\/40{border-color:color-mix(in oklab, var(--term-warning) 40%, transparent)}}.border-\\[var\\(--term-warning\\)\\]\\/60{border-color:var(--term-warning)}@supports (color:color-mix(in lab, red, red)){.border-\\[var\\(--term-warning\\)\\]\\/60{border-color:color-mix(in oklab, var(--term-warning) 60%, transparent)}}.border-amber-200{border-color:var(--color-amber-200)}.border-amber-300{border-color:var(--color-amber-300)}.border-amber-300\\/60{border-color:#ffd23699}@supports (color:color-mix(in lab, red, red)){.border-amber-300\\/60{border-color:color-mix(in oklab, var(--color-amber-300) 60%, transparent)}}.border-amber-400{border-color:var(--color-amber-400)}.border-amber-400\\/30{border-color:#fcbb004d}@supports (color:color-mix(in lab, red, red)){.border-amber-400\\/30{border-color:color-mix(in oklab, var(--color-amber-400) 30%, transparent)}}.border-amber-400\\/50{border-color:#fcbb0080}@supports (color:color-mix(in lab, red, red)){.border-amber-400\\/50{border-color:color-mix(in oklab, var(--color-amber-400) 50%, transparent)}}.border-amber-400\\/60{border-color:#fcbb0099}@supports (color:color-mix(in lab, red, red)){.border-amber-400\\/60{border-color:color-mix(in oklab, var(--color-amber-400) 60%, transparent)}}.border-amber-500{border-color:var(--color-amber-500)}.border-amber-500\\/20{border-color:#f99c0033}@supports (color:color-mix(in lab, red, red)){.border-amber-500\\/20{border-color:color-mix(in oklab, var(--color-amber-500) 20%, transparent)}}.border-amber-500\\/30{border-color:#f99c004d}@supports (color:color-mix(in lab, red, red)){.border-amber-500\\/30{border-color:color-mix(in oklab, var(--color-amber-500) 30%, transparent)}}.border-emerald-200{border-color:var(--color-emerald-200)}.border-emerald-300{border-color:var(--color-emerald-300)}.border-emerald-400\\/50{border-color:#00d29480}@supports (color:color-mix(in lab, red, red)){.border-emerald-400\\/50{border-color:color-mix(in oklab, var(--color-emerald-400) 50%, transparent)}}.border-emerald-500{border-color:var(--color-emerald-500)}.border-emerald-500\\/30{border-color:#00bb7f4d}@supports (color:color-mix(in lab, red, red)){.border-emerald-500\\/30{border-color:color-mix(in oklab, var(--color-emerald-500) 30%, transparent)}}.border-purple-400\\/40{border-color:#c07eff66}@supports (color:color-mix(in lab, red, red)){.border-purple-400\\/40{border-color:color-mix(in oklab, var(--color-purple-400) 40%, transparent)}}.border-purple-400\\/50{border-color:#c07eff80}@supports (color:color-mix(in lab, red, red)){.border-purple-400\\/50{border-color:color-mix(in oklab, var(--color-purple-400) 50%, transparent)}}.border-purple-500{border-color:var(--color-purple-500)}.border-rose-200{border-color:var(--color-rose-200)}.border-rose-300{border-color:var(--color-rose-300)}.border-rose-300\\/70{border-color:#ffa2aeb3}@supports (color:color-mix(in lab, red, red)){.border-rose-300\\/70{border-color:color-mix(in oklab, var(--color-rose-300) 70%, transparent)}}.border-rose-400\\/50{border-color:#ff667f80}@supports (color:color-mix(in lab, red, red)){.border-rose-400\\/50{border-color:color-mix(in oklab, var(--color-rose-400) 50%, transparent)}}.border-rose-500{border-color:var(--color-rose-500)}.border-rose-500\\/30{border-color:#ff23574d}@supports (color:color-mix(in lab, red, red)){.border-rose-500\\/30{border-color:color-mix(in oklab, var(--color-rose-500) 30%, transparent)}}.border-sky-200{border-color:var(--color-sky-200)}.border-sky-400{border-color:var(--color-sky-400)}.border-sky-400\\/50{border-color:#00bcfe80}@supports (color:color-mix(in lab, red, red)){.border-sky-400\\/50{border-color:color-mix(in oklab, var(--color-sky-400) 50%, transparent)}}.border-slate-100{border-color:var(--color-slate-100)}.border-slate-200{border-color:var(--color-slate-200)}.border-slate-200\\/80{border-color:#e2e8f0cc}@supports (color:color-mix(in lab, red, red)){.border-slate-200\\/80{border-color:color-mix(in oklab, var(--color-slate-200) 80%, transparent)}}.border-slate-300{border-color:var(--color-slate-300)}.border-teal-200{border-color:var(--color-teal-200)}.border-teal-200\\/70{border-color:#96f7e4b3}@supports (color:color-mix(in lab, red, red)){.border-teal-200\\/70{border-color:color-mix(in oklab, var(--color-teal-200) 70%, transparent)}}.border-teal-300{border-color:var(--color-teal-300)}.border-teal-400\\/50{border-color:#00d3bd80}@supports (color:color-mix(in lab, red, red)){.border-teal-400\\/50{border-color:color-mix(in oklab, var(--color-teal-400) 50%, transparent)}}.border-teal-500\\/50{border-color:#00baa780}@supports (color:color-mix(in lab, red, red)){.border-teal-500\\/50{border-color:color-mix(in oklab, var(--color-teal-500) 50%, transparent)}}.border-teal-600{border-color:var(--color-teal-600)}.border-teal-700{border-color:var(--color-teal-700)}.border-transparent{border-color:#0000}.border-white{border-color:var(--color-white)}.border-white\\/5{border-color:#ffffff0d}@supports (color:color-mix(in lab, red, red)){.border-white\\/5{border-color:color-mix(in oklab, var(--color-white) 5%, transparent)}}.border-white\\/10{border-color:#ffffff1a}@supports (color:color-mix(in lab, red, red)){.border-white\\/10{border-color:color-mix(in oklab, var(--color-white) 10%, transparent)}}.border-white\\/15{border-color:#ffffff26}@supports (color:color-mix(in lab, red, red)){.border-white\\/15{border-color:color-mix(in oklab, var(--color-white) 15%, transparent)}}.border-white\\/20{border-color:#fff3}@supports (color:color-mix(in lab, red, red)){.border-white\\/20{border-color:color-mix(in oklab, var(--color-white) 20%, transparent)}}.border-white\\/25{border-color:#ffffff40}@supports (color:color-mix(in lab, red, red)){.border-white\\/25{border-color:color-mix(in oklab, var(--color-white) 25%, transparent)}}.bg-\\[\\#0a212a\\]{background-color:#0a212a}.bg-\\[\\#0f2e38\\]{background-color:#0f2e38}.bg-\\[\\#00e5ff\\]{background-color:#00e5ff}.bg-\\[\\#00e5ff\\]\\/15{background-color:oklab(84.4151% -.127039 -.0712476/.15)}.bg-\\[\\#00e5ff\\]\\/20{background-color:oklab(84.4151% -.127039 -.0712476/.2)}.bg-\\[\\#00e676\\]{background-color:#00e676}.bg-\\[\\#00e676\\]\\/10{background-color:oklab(80.9872% -.188673 .101297/.1)}.bg-\\[\\#00e676\\]\\/15{background-color:oklab(80.9872% -.188673 .101297/.15)}.bg-\\[\\#1a2b44\\]{background-color:#1a2b44}.bg-\\[\\#4b6d7a\\]{background-color:#4b6d7a}.bg-\\[\\#020a0d\\]{background-color:#020a0d}.bg-\\[\\#020c10\\]{background-color:#020c10}.bg-\\[\\#090a0d\\]{background-color:#090a0d}.bg-\\[\\#01090c\\]{background-color:#01090c}.bg-\\[\\#04151c\\]{background-color:#04151c}.bg-\\[\\#f5c542\\]{background-color:#f5c542}.bg-\\[\\#f5c542\\]\\/15{background-color:oklab(84.3919% .00563622 .15122/.15)}.bg-\\[\\#f5c542\\]\\/20{background-color:oklab(84.3919% .00563622 .15122/.2)}.bg-\\[\\#ff4d4f\\]{background-color:#ff4d4f}.bg-\\[\\#ff4d4f\\]\\/10{background-color:oklab(67.3245% .195098 .088769/.1)}.bg-\\[\\#ff4d4f\\]\\/15{background-color:oklab(67.3245% .195098 .088769/.15)}.bg-\\[\\#ff4d4f\\]\\/20{background-color:oklab(67.3245% .195098 .088769/.2)}.bg-\\[var\\(--term-accent\\)\\],.bg-\\[var\\(--term-accent\\)\\]\\/10{background-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-accent\\)\\]\\/10{background-color:color-mix(in oklab, var(--term-accent) 10%, transparent)}}.bg-\\[var\\(--term-accent\\)\\]\\/12{background-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-accent\\)\\]\\/12{background-color:color-mix(in oklab, var(--term-accent) 12%, transparent)}}.bg-\\[var\\(--term-accent\\)\\]\\/15{background-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-accent\\)\\]\\/15{background-color:color-mix(in oklab, var(--term-accent) 15%, transparent)}}.bg-\\[var\\(--term-bg\\)\\]\\/65{background-color:var(--term-bg)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-bg\\)\\]\\/65{background-color:color-mix(in oklab, var(--term-bg) 65%, transparent)}}.bg-\\[var\\(--term-elevated\\)\\],.bg-\\[var\\(--term-elevated\\)\\]\\/95{background-color:var(--term-elevated)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-elevated\\)\\]\\/95{background-color:color-mix(in oklab, var(--term-elevated) 95%, transparent)}}.bg-\\[var\\(--term-panel\\)\\]{background-color:var(--term-panel)}.bg-\\[var\\(--term-surface\\)\\]{background-color:var(--term-surface)}.bg-\\[var\\(--term-warning\\)\\]\\/10{background-color:var(--term-warning)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-warning\\)\\]\\/10{background-color:color-mix(in oklab, var(--term-warning) 10%, transparent)}}.bg-\\[var\\(--term-warning\\)\\]\\/12{background-color:var(--term-warning)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-warning\\)\\]\\/12{background-color:color-mix(in oklab, var(--term-warning) 12%, transparent)}}.bg-\\[var\\(--term-warning\\)\\]\\/15{background-color:var(--term-warning)}@supports (color:color-mix(in lab, red, red)){.bg-\\[var\\(--term-warning\\)\\]\\/15{background-color:color-mix(in oklab, var(--term-warning) 15%, transparent)}}.bg-amber-50{background-color:var(--color-amber-50)}.bg-amber-50\\/50{background-color:#fffbeb80}@supports (color:color-mix(in lab, red, red)){.bg-amber-50\\/50{background-color:color-mix(in oklab, var(--color-amber-50) 50%, transparent)}}.bg-amber-50\\/60{background-color:#fffbeb99}@supports (color:color-mix(in lab, red, red)){.bg-amber-50\\/60{background-color:color-mix(in oklab, var(--color-amber-50) 60%, transparent)}}.bg-amber-50\\/70{background-color:#fffbebb3}@supports (color:color-mix(in lab, red, red)){.bg-amber-50\\/70{background-color:color-mix(in oklab, var(--color-amber-50) 70%, transparent)}}.bg-amber-50\\/90{background-color:#fffbebe6}@supports (color:color-mix(in lab, red, red)){.bg-amber-50\\/90{background-color:color-mix(in oklab, var(--color-amber-50) 90%, transparent)}}.bg-amber-500{background-color:var(--color-amber-500)}.bg-amber-500\\/10{background-color:#f99c001a}@supports (color:color-mix(in lab, red, red)){.bg-amber-500\\/10{background-color:color-mix(in oklab, var(--color-amber-500) 10%, transparent)}}.bg-amber-600{background-color:var(--color-amber-600)}.bg-amber-700{background-color:var(--color-amber-700)}.bg-black{background-color:var(--color-black)}.bg-black\\/20{background-color:#0003}@supports (color:color-mix(in lab, red, red)){.bg-black\\/20{background-color:color-mix(in oklab, var(--color-black) 20%, transparent)}}.bg-black\\/30{background-color:#0000004d}@supports (color:color-mix(in lab, red, red)){.bg-black\\/30{background-color:color-mix(in oklab, var(--color-black) 30%, transparent)}}.bg-black\\/40{background-color:#0006}@supports (color:color-mix(in lab, red, red)){.bg-black\\/40{background-color:color-mix(in oklab, var(--color-black) 40%, transparent)}}.bg-black\\/45{background-color:#00000073}@supports (color:color-mix(in lab, red, red)){.bg-black\\/45{background-color:color-mix(in oklab, var(--color-black) 45%, transparent)}}.bg-black\\/50{background-color:#00000080}@supports (color:color-mix(in lab, red, red)){.bg-black\\/50{background-color:color-mix(in oklab, var(--color-black) 50%, transparent)}}.bg-black\\/65{background-color:#000000a6}@supports (color:color-mix(in lab, red, red)){.bg-black\\/65{background-color:color-mix(in oklab, var(--color-black) 65%, transparent)}}.bg-black\\/70{background-color:#000000b3}@supports (color:color-mix(in lab, red, red)){.bg-black\\/70{background-color:color-mix(in oklab, var(--color-black) 70%, transparent)}}.bg-black\\/75{background-color:#000000bf}@supports (color:color-mix(in lab, red, red)){.bg-black\\/75{background-color:color-mix(in oklab, var(--color-black) 75%, transparent)}}.bg-emerald-50{background-color:var(--color-emerald-50)}.bg-emerald-50\\/60{background-color:#ecfdf599}@supports (color:color-mix(in lab, red, red)){.bg-emerald-50\\/60{background-color:color-mix(in oklab, var(--color-emerald-50) 60%, transparent)}}.bg-emerald-100{background-color:var(--color-emerald-100)}.bg-emerald-500{background-color:var(--color-emerald-500)}.bg-emerald-500\\/12{background-color:#00bb7f1f}@supports (color:color-mix(in lab, red, red)){.bg-emerald-500\\/12{background-color:color-mix(in oklab, var(--color-emerald-500) 12%, transparent)}}.bg-emerald-500\\/15{background-color:#00bb7f26}@supports (color:color-mix(in lab, red, red)){.bg-emerald-500\\/15{background-color:color-mix(in oklab, var(--color-emerald-500) 15%, transparent)}}.bg-emerald-500\\/18{background-color:#00bb7f2e}@supports (color:color-mix(in lab, red, red)){.bg-emerald-500\\/18{background-color:color-mix(in oklab, var(--color-emerald-500) 18%, transparent)}}.bg-emerald-500\\/75{background-color:#00bb7fbf}@supports (color:color-mix(in lab, red, red)){.bg-emerald-500\\/75{background-color:color-mix(in oklab, var(--color-emerald-500) 75%, transparent)}}.bg-emerald-600{background-color:var(--color-emerald-600)}.bg-inherit{background-color:inherit}.bg-purple-50{background-color:var(--color-purple-50)}.bg-purple-500\\/15{background-color:#ac4bff26}@supports (color:color-mix(in lab, red, red)){.bg-purple-500\\/15{background-color:color-mix(in oklab, var(--color-purple-500) 15%, transparent)}}.bg-purple-600{background-color:var(--color-purple-600)}.bg-rose-50{background-color:var(--color-rose-50)}.bg-rose-50\\/70{background-color:#fff1f2b3}@supports (color:color-mix(in lab, red, red)){.bg-rose-50\\/70{background-color:color-mix(in oklab, var(--color-rose-50) 70%, transparent)}}.bg-rose-100{background-color:var(--color-rose-100)}.bg-rose-500{background-color:var(--color-rose-500)}.bg-rose-500\\/12{background-color:#ff23571f}@supports (color:color-mix(in lab, red, red)){.bg-rose-500\\/12{background-color:color-mix(in oklab, var(--color-rose-500) 12%, transparent)}}.bg-rose-500\\/15{background-color:#ff235726}@supports (color:color-mix(in lab, red, red)){.bg-rose-500\\/15{background-color:color-mix(in oklab, var(--color-rose-500) 15%, transparent)}}.bg-rose-500\\/18{background-color:#ff23572e}@supports (color:color-mix(in lab, red, red)){.bg-rose-500\\/18{background-color:color-mix(in oklab, var(--color-rose-500) 18%, transparent)}}.bg-rose-500\\/20{background-color:#ff235733}@supports (color:color-mix(in lab, red, red)){.bg-rose-500\\/20{background-color:color-mix(in oklab, var(--color-rose-500) 20%, transparent)}}.bg-rose-500\\/30{background-color:#ff23574d}@supports (color:color-mix(in lab, red, red)){.bg-rose-500\\/30{background-color:color-mix(in oklab, var(--color-rose-500) 30%, transparent)}}.bg-rose-500\\/75{background-color:#ff2357bf}@supports (color:color-mix(in lab, red, red)){.bg-rose-500\\/75{background-color:color-mix(in oklab, var(--color-rose-500) 75%, transparent)}}.bg-rose-600{background-color:var(--color-rose-600)}.bg-sky-50{background-color:var(--color-sky-50)}.bg-sky-500{background-color:var(--color-sky-500)}.bg-sky-500\\/30{background-color:#00a5ef4d}@supports (color:color-mix(in lab, red, red)){.bg-sky-500\\/30{background-color:color-mix(in oklab, var(--color-sky-500) 30%, transparent)}}.bg-sky-600{background-color:var(--color-sky-600)}.bg-slate-50{background-color:var(--color-slate-50)}.bg-slate-50\\/40{background-color:#f8fafc66}@supports (color:color-mix(in lab, red, red)){.bg-slate-50\\/40{background-color:color-mix(in oklab, var(--color-slate-50) 40%, transparent)}}.bg-slate-50\\/70{background-color:#f8fafcb3}@supports (color:color-mix(in lab, red, red)){.bg-slate-50\\/70{background-color:color-mix(in oklab, var(--color-slate-50) 70%, transparent)}}.bg-slate-50\\/90{background-color:#f8fafce6}@supports (color:color-mix(in lab, red, red)){.bg-slate-50\\/90{background-color:color-mix(in oklab, var(--color-slate-50) 90%, transparent)}}.bg-slate-50\\/95{background-color:#f8fafcf2}@supports (color:color-mix(in lab, red, red)){.bg-slate-50\\/95{background-color:color-mix(in oklab, var(--color-slate-50) 95%, transparent)}}.bg-slate-100{background-color:var(--color-slate-100)}.bg-slate-200{background-color:var(--color-slate-200)}.bg-slate-200\\/70{background-color:#e2e8f0b3}@supports (color:color-mix(in lab, red, red)){.bg-slate-200\\/70{background-color:color-mix(in oklab, var(--color-slate-200) 70%, transparent)}}.bg-slate-200\\/80{background-color:#e2e8f0cc}@supports (color:color-mix(in lab, red, red)){.bg-slate-200\\/80{background-color:color-mix(in oklab, var(--color-slate-200) 80%, transparent)}}.bg-slate-900{background-color:var(--color-slate-900)}.bg-teal-50{background-color:var(--color-teal-50)}.bg-teal-50\\/70{background-color:#f0fdfab3}@supports (color:color-mix(in lab, red, red)){.bg-teal-50\\/70{background-color:color-mix(in oklab, var(--color-teal-50) 70%, transparent)}}.bg-teal-600{background-color:var(--color-teal-600)}.bg-teal-700{background-color:var(--color-teal-700)}.bg-transparent{background-color:#0000}.bg-white{background-color:var(--color-white)}.bg-white\\/5{background-color:#ffffff0d}@supports (color:color-mix(in lab, red, red)){.bg-white\\/5{background-color:color-mix(in oklab, var(--color-white) 5%, transparent)}}.bg-white\\/10{background-color:#ffffff1a}@supports (color:color-mix(in lab, red, red)){.bg-white\\/10{background-color:color-mix(in oklab, var(--color-white) 10%, transparent)}}.bg-white\\/15{background-color:#ffffff26}@supports (color:color-mix(in lab, red, red)){.bg-white\\/15{background-color:color-mix(in oklab, var(--color-white) 15%, transparent)}}.bg-white\\/60{background-color:#fff9}@supports (color:color-mix(in lab, red, red)){.bg-white\\/60{background-color:color-mix(in oklab, var(--color-white) 60%, transparent)}}.bg-white\\/70{background-color:#ffffffb3}@supports (color:color-mix(in lab, red, red)){.bg-white\\/70{background-color:color-mix(in oklab, var(--color-white) 70%, transparent)}}.bg-white\\/80{background-color:#fffc}@supports (color:color-mix(in lab, red, red)){.bg-white\\/80{background-color:color-mix(in oklab, var(--color-white) 80%, transparent)}}.bg-white\\/85{background-color:#ffffffd9}@supports (color:color-mix(in lab, red, red)){.bg-white\\/85{background-color:color-mix(in oklab, var(--color-white) 85%, transparent)}}.bg-white\\/95{background-color:#fffffff2}@supports (color:color-mix(in lab, red, red)){.bg-white\\/95{background-color:color-mix(in oklab, var(--color-white) 95%, transparent)}}.bg-white\\/\\[0\\.02\\]{background-color:#ffffff05}@supports (color:color-mix(in lab, red, red)){.bg-white\\/\\[0\\.02\\]{background-color:color-mix(in oklab, var(--color-white) 2%, transparent)}}.bg-white\\/\\[0\\.03\\]{background-color:#ffffff08}@supports (color:color-mix(in lab, red, red)){.bg-white\\/\\[0\\.03\\]{background-color:color-mix(in oklab, var(--color-white) 3%, transparent)}}.fill-\\[\\#00e5ff\\]{fill:#00e5ff}.p-0{padding:0}.p-0\\.5{padding:calc(var(--spacing) * .5)}.p-1{padding:var(--spacing)}.p-1\\.5{padding:calc(var(--spacing) * 1.5)}.p-2{padding:calc(var(--spacing) * 2)}.p-2\\.5{padding:calc(var(--spacing) * 2.5)}.p-3{padding:calc(var(--spacing) * 3)}.p-3\\.5{padding:calc(var(--spacing) * 3.5)}.p-4{padding:calc(var(--spacing) * 4)}.p-5{padding:calc(var(--spacing) * 5)}.p-6{padding:calc(var(--spacing) * 6)}.p-8{padding:calc(var(--spacing) * 8)}.px-0{padding-inline:0}.px-0\\.5{padding-inline:calc(var(--spacing) * .5)}.px-1{padding-inline:var(--spacing)}.px-1\\.5{padding-inline:calc(var(--spacing) * 1.5)}.px-2{padding-inline:calc(var(--spacing) * 2)}.px-2\\.5{padding-inline:calc(var(--spacing) * 2.5)}.px-3{padding-inline:calc(var(--spacing) * 3)}.px-3\\.5{padding-inline:calc(var(--spacing) * 3.5)}.px-4{padding-inline:calc(var(--spacing) * 4)}.px-5{padding-inline:calc(var(--spacing) * 5)}.px-6{padding-inline:calc(var(--spacing) * 6)}.py-0{padding-block:0}.py-0\\.5{padding-block:calc(var(--spacing) * .5)}.py-1{padding-block:var(--spacing)}.py-1\\.5{padding-block:calc(var(--spacing) * 1.5)}.py-2{padding-block:calc(var(--spacing) * 2)}.py-2\\.5{padding-block:calc(var(--spacing) * 2.5)}.py-3{padding-block:calc(var(--spacing) * 3)}.py-3\\.5{padding-block:calc(var(--spacing) * 3.5)}.py-6{padding-block:calc(var(--spacing) * 6)}.py-8{padding-block:calc(var(--spacing) * 8)}.pt-0{padding-top:0}.pt-0\\.5{padding-top:calc(var(--spacing) * .5)}.pt-1{padding-top:var(--spacing)}.pt-1\\.5{padding-top:calc(var(--spacing) * 1.5)}.pt-2{padding-top:calc(var(--spacing) * 2)}.pt-3{padding-top:calc(var(--spacing) * 3)}.pt-4{padding-top:calc(var(--spacing) * 4)}.pt-16{padding-top:calc(var(--spacing) * 16)}.pr-7{padding-right:calc(var(--spacing) * 7)}.pr-8{padding-right:calc(var(--spacing) * 8)}.pb-0{padding-bottom:0}.pb-0\\.5{padding-bottom:calc(var(--spacing) * .5)}.pb-1{padding-bottom:var(--spacing)}.pb-2{padding-bottom:calc(var(--spacing) * 2)}.pb-3{padding-bottom:calc(var(--spacing) * 3)}.pb-4{padding-bottom:calc(var(--spacing) * 4)}.pb-6{padding-bottom:calc(var(--spacing) * 6)}.pb-\\[calc\\(48vh\\+22px\\)\\]{padding-bottom:calc(48vh + 22px)}.pl-0{padding-left:0}.pl-0\\.5{padding-left:calc(var(--spacing) * .5)}.pl-1{padding-left:var(--spacing)}.pl-2{padding-left:calc(var(--spacing) * 2)}.pl-2\\.5{padding-left:calc(var(--spacing) * 2.5)}.text-center{text-align:center}.text-left{text-align:left}.text-right{text-align:right}.font-mono{font-family:var(--font-mono)}.font-sans{font-family:var(--font-sans)}.text-2xl{font-size:var(--text-2xl);line-height:var(--tw-leading,var(--text-2xl--line-height))}.text-3xl{font-size:var(--text-3xl);line-height:var(--tw-leading,var(--text-3xl--line-height))}.text-base{font-size:var(--text-base);line-height:var(--tw-leading,var(--text-base--line-height))}.text-lg{font-size:var(--text-lg);line-height:var(--tw-leading,var(--text-lg--line-height))}.text-sm{font-size:var(--text-sm);line-height:var(--tw-leading,var(--text-sm--line-height))}.text-xl{font-size:var(--text-xl);line-height:var(--tw-leading,var(--text-xl--line-height))}.text-xs{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}.text-\\[8\\.5px\\]{font-size:8.5px}.text-\\[9\\.5px\\]{font-size:9.5px}.text-\\[9px\\]{font-size:9px}.text-\\[10\\.5px\\]{font-size:10.5px}.text-\\[10px\\]{font-size:10px}.text-\\[11px\\]{font-size:11px}.text-\\[13px\\]{font-size:13px}.leading-relaxed{--tw-leading:var(--leading-relaxed);line-height:var(--leading-relaxed)}.leading-snug{--tw-leading:var(--leading-snug);line-height:var(--leading-snug)}.font-bold{--tw-font-weight:var(--font-weight-bold);font-weight:var(--font-weight-bold)}.font-medium{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}.font-normal{--tw-font-weight:var(--font-weight-normal);font-weight:var(--font-weight-normal)}.font-semibold{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.tracking-tight{--tw-tracking:var(--tracking-tight);letter-spacing:var(--tracking-tight)}.whitespace-nowrap{white-space:nowrap}.text-\\[\\#00e5ff\\]{color:#00e5ff}.text-\\[\\#00e676\\]{color:#00e676}.text-\\[\\#4b6d7a\\]{color:#4b6d7a}.text-\\[\\#4ee6b8\\]{color:#4ee6b8}.text-\\[\\#5c7f8c\\]{color:#5c7f8c}.text-\\[\\#6e93a0\\]{color:#6e93a0}.text-\\[\\#8ad8ea\\]{color:#8ad8ea}.text-\\[\\#8b93a1\\]{color:#8b93a1}.text-\\[\\#8fb8c2\\]{color:#8fb8c2}.text-\\[\\#38bdf8\\]{color:#38bdf8}.text-\\[\\#84a9b5\\]{color:#84a9b5}.text-\\[\\#090a0d\\]{color:#090a0d}.text-\\[\\#93c5fd\\]{color:#93c5fd}.text-\\[\\#94a3b8\\]{color:#94a3b8}.text-\\[\\#05080f\\]{color:#05080f}.text-\\[\\#64748b\\]{color:#64748b}.text-\\[\\#a3cad3\\]{color:#a3cad3}.text-\\[\\#b4bcc9\\]{color:#b4bcc9}.text-\\[\\#b4d6de\\]{color:#b4d6de}.text-\\[\\#c8e4ea\\]{color:#c8e4ea}.text-\\[\\#cbd5e1\\]{color:#cbd5e1}.text-\\[\\#d8eef2\\]{color:#d8eef2}.text-\\[\\#e2e8f0\\]{color:#e2e8f0}.text-\\[\\#e6c27a\\]{color:#e6c27a}.text-\\[\\#eceff4\\]{color:#eceff4}.text-\\[\\#f5c542\\]{color:#f5c542}.text-\\[\\#f06e5e\\]{color:#f06e5e}.text-\\[\\#ff4d4f\\]{color:#ff4d4f}.text-\\[\\#ff5252\\]{color:#ff5252}.text-\\[var\\(--term-accent\\)\\]{color:var(--term-accent)}.text-\\[var\\(--term-muted\\)\\]{color:var(--term-muted)}.text-\\[var\\(--term-negative\\)\\]{color:var(--term-negative)}.text-\\[var\\(--term-positive\\)\\]{color:var(--term-positive)}.text-\\[var\\(--term-text\\)\\]{color:var(--term-text)}.text-\\[var\\(--term-warning\\)\\]{color:var(--term-warning)}.text-amber-200{color:var(--color-amber-200)}.text-amber-400{color:var(--color-amber-400)}.text-amber-600{color:var(--color-amber-600)}.text-amber-700{color:var(--color-amber-700)}.text-amber-800{color:var(--color-amber-800)}.text-amber-900{color:var(--color-amber-900)}.text-black{color:var(--color-black)}.text-emerald-600{color:var(--color-emerald-600)}.text-emerald-700{color:var(--color-emerald-700)}.text-emerald-800{color:var(--color-emerald-800)}.text-emerald-900{color:var(--color-emerald-900)}.text-emerald-950{color:var(--color-emerald-950)}.text-purple-400{color:var(--color-purple-400)}.text-purple-600{color:var(--color-purple-600)}.text-purple-700{color:var(--color-purple-700)}.text-rose-400{color:var(--color-rose-400)}.text-rose-500{color:var(--color-rose-500)}.text-rose-600{color:var(--color-rose-600)}.text-rose-700{color:var(--color-rose-700)}.text-rose-800{color:var(--color-rose-800)}.text-rose-900{color:var(--color-rose-900)}.text-rose-950{color:var(--color-rose-950)}.text-sky-200{color:var(--color-sky-200)}.text-sky-700{color:var(--color-sky-700)}.text-sky-800{color:var(--color-sky-800)}.text-slate-300{color:var(--color-slate-300)}.text-slate-400{color:var(--color-slate-400)}.text-slate-500{color:var(--color-slate-500)}.text-slate-500\\/40{color:#62748e66}@supports (color:color-mix(in lab, red, red)){.text-slate-500\\/40{color:color-mix(in oklab, var(--color-slate-500) 40%, transparent)}}.text-slate-600{color:var(--color-slate-600)}.text-slate-700{color:var(--color-slate-700)}.text-slate-800{color:var(--color-slate-800)}.text-slate-900{color:var(--color-slate-900)}.text-teal-600{color:var(--color-teal-600)}.text-teal-700{color:var(--color-teal-700)}.text-teal-800{color:var(--color-teal-800)}.text-teal-900{color:var(--color-teal-900)}.text-white{color:var(--color-white)}.text-white\\/90{color:#ffffffe6}@supports (color:color-mix(in lab, red, red)){.text-white\\/90{color:color-mix(in oklab, var(--color-white) 90%, transparent)}}.uppercase{text-transform:uppercase}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal, ) var(--tw-slashed-zero, ) var(--tw-numeric-figure, ) var(--tw-numeric-spacing, ) var(--tw-numeric-fraction, )}.line-through{text-decoration-line:line-through}.underline{text-decoration-line:underline}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.placeholder-\\[\\#64748b\\]::placeholder{color:#64748b}.accent-\\[var\\(--term-accent\\)\\]{accent-color:var(--term-accent)}.accent-amber-400{accent-color:var(--color-amber-400)}.accent-amber-500{accent-color:var(--color-amber-500)}.accent-teal-600{accent-color:var(--color-teal-600)}.accent-teal-700{accent-color:var(--color-teal-700)}.opacity-40{opacity:.4}.opacity-50{opacity:.5}.opacity-55{opacity:.55}.opacity-60{opacity:.6}.opacity-70{opacity:.7}.opacity-80{opacity:.8}.opacity-90{opacity:.9}.shadow{--tw-shadow:0 1px 3px 0 var(--tw-shadow-color,#0000001a), 0 1px 2px -1px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-2xl{--tw-shadow:0 25px 50px -12px var(--tw-shadow-color,#00000040);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px var(--tw-shadow-color,#0000001a), 0 4px 6px -4px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 3px 0 var(--tw-shadow-color,#0000001a), 0 1px 2px -1px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-xl{--tw-shadow:0 20px 25px -5px var(--tw-shadow-color,#0000001a), 0 8px 10px -6px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-1{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-2{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-slate-200{--tw-ring-color:var(--color-slate-200)}.ring-slate-900{--tw-ring-color:var(--color-slate-900)}.ring-teal-300{--tw-ring-color:var(--color-teal-300)}.outline,.outline-1{outline-style:var(--tw-outline-style);outline-width:1px}.outline-amber-400\\/60{outline-color:#fcbb0099}@supports (color:color-mix(in lab, red, red)){.outline-amber-400\\/60{outline-color:color-mix(in oklab, var(--color-amber-400) 60%, transparent)}}.filter{filter:var(--tw-blur, ) var(--tw-brightness, ) var(--tw-contrast, ) var(--tw-grayscale, ) var(--tw-hue-rotate, ) var(--tw-invert, ) var(--tw-saturate, ) var(--tw-sepia, ) var(--tw-drop-shadow, )}.backdrop-blur{--tw-backdrop-blur:blur(8px);-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.backdrop-blur-\\[1px\\]{--tw-backdrop-blur:blur(1px);-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.backdrop-blur-\\[2px\\]{--tw-backdrop-blur:blur(2px);-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.backdrop-blur-md{--tw-backdrop-blur:blur(var(--blur-md));-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.backdrop-blur-sm{--tw-backdrop-blur:blur(var(--blur-sm));-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.backdrop-blur-xl{--tw-backdrop-blur:blur(var(--blur-xl));-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.backdrop-filter{-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.transition-\\[width\\]{transition-property:width;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-all{transition-property:all;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-colors{transition-property:color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-opacity{transition-property:opacity;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-transform{transition-property:transform,translate,scale,rotate;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.duration-150{--tw-duration:.15s;transition-duration:.15s}.duration-200{--tw-duration:.2s;transition-duration:.2s}.duration-300{--tw-duration:.3s;transition-duration:.3s}.ease-in-out{--tw-ease:var(--ease-in-out);transition-timing-function:var(--ease-in-out)}.outline-none{--tw-outline-style:none;outline-style:none}.select-none{-webkit-user-select:none;user-select:none}:where(.divide-x-reverse>:not(:last-child)){--tw-divide-x-reverse:1}.ring-inset{--tw-ring-inset:inset}.placeholder\\:text-\\[\\#4b6d7a\\]::placeholder{color:#4b6d7a}.placeholder\\:text-slate-400::placeholder{color:var(--color-slate-400)}.last\\:border-b-0:last-child{border-bottom-style:var(--tw-border-style);border-bottom-width:0}.last\\:pb-0:last-child{padding-bottom:0}@media (hover:hover){.hover\\:scale-110:hover{--tw-scale-x:110%;--tw-scale-y:110%;--tw-scale-z:110%;scale:var(--tw-scale-x) var(--tw-scale-y)}.hover\\:border-\\[\\#00e5ff\\]:hover{border-color:#00e5ff}.hover\\:border-\\[\\#00e5ff\\]\\/60:hover{border-color:oklab(84.4151% -.127039 -.0712476/.6)}.hover\\:border-\\[\\#ff4d4f\\]\\/50:hover{border-color:oklab(67.3245% .195098 .088769/.5)}.hover\\:border-\\[var\\(--term-accent\\)\\]:hover{border-color:var(--term-accent)}.hover\\:border-amber-500:hover{border-color:var(--color-amber-500)}.hover\\:border-teal-500:hover{border-color:var(--color-teal-500)}.hover\\:border-teal-600:hover{border-color:var(--color-teal-600)}.hover\\:border-teal-600\\/60:hover{border-color:#00958899}@supports (color:color-mix(in lab, red, red)){.hover\\:border-teal-600\\/60:hover{border-color:color-mix(in oklab, var(--color-teal-600) 60%, transparent)}}.hover\\:bg-\\[\\#00e5ff\\]\\/15:hover{background-color:oklab(84.4151% -.127039 -.0712476/.15)}.hover\\:bg-\\[\\#00e676\\]\\/15:hover{background-color:oklab(80.9872% -.188673 .101297/.15)}.hover\\:bg-\\[\\#051a22\\]\\/60:hover{background-color:oklab(20.4789% -.0220398 -.0225339/.6)}.hover\\:bg-\\[\\#08242e\\]:hover{background-color:#08242e}.hover\\:bg-\\[\\#f5c542\\]\\/15:hover{background-color:oklab(84.3919% .00563622 .15122/.15)}.hover\\:bg-\\[var\\(--term-accent\\)\\]\\/10:hover{background-color:var(--term-accent)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-\\[var\\(--term-accent\\)\\]\\/10:hover{background-color:color-mix(in oklab, var(--term-accent) 10%, transparent)}}.hover\\:bg-amber-100:hover{background-color:var(--color-amber-100)}.hover\\:bg-amber-700:hover{background-color:var(--color-amber-700)}.hover\\:bg-emerald-700:hover{background-color:var(--color-emerald-700)}.hover\\:bg-purple-500\\/10:hover{background-color:#ac4bff1a}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-purple-500\\/10:hover{background-color:color-mix(in oklab, var(--color-purple-500) 10%, transparent)}}.hover\\:bg-rose-50:hover{background-color:var(--color-rose-50)}.hover\\:bg-rose-100:hover{background-color:var(--color-rose-100)}.hover\\:bg-rose-500\\/10:hover{background-color:#ff23571a}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-rose-500\\/10:hover{background-color:color-mix(in oklab, var(--color-rose-500) 10%, transparent)}}.hover\\:bg-rose-700:hover{background-color:var(--color-rose-700)}.hover\\:bg-slate-50:hover{background-color:var(--color-slate-50)}.hover\\:bg-slate-50\\/60:hover{background-color:#f8fafc99}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-slate-50\\/60:hover{background-color:color-mix(in oklab, var(--color-slate-50) 60%, transparent)}}.hover\\:bg-slate-50\\/70:hover{background-color:#f8fafcb3}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-slate-50\\/70:hover{background-color:color-mix(in oklab, var(--color-slate-50) 70%, transparent)}}.hover\\:bg-slate-100:hover{background-color:var(--color-slate-100)}.hover\\:bg-slate-200:hover{background-color:var(--color-slate-200)}.hover\\:bg-slate-200\\/70:hover{background-color:#e2e8f0b3}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-slate-200\\/70:hover{background-color:color-mix(in oklab, var(--color-slate-200) 70%, transparent)}}.hover\\:bg-teal-50:hover{background-color:var(--color-teal-50)}.hover\\:bg-teal-100:hover{background-color:var(--color-teal-100)}.hover\\:bg-teal-800:hover{background-color:var(--color-teal-800)}.hover\\:bg-white\\/5:hover{background-color:#ffffff0d}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-white\\/5:hover{background-color:color-mix(in oklab, var(--color-white) 5%, transparent)}}.hover\\:bg-white\\/10:hover{background-color:#ffffff1a}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-white\\/10:hover{background-color:color-mix(in oklab, var(--color-white) 10%, transparent)}}.hover\\:bg-white\\/\\[0\\.08\\]:hover{background-color:#ffffff14}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-white\\/\\[0\\.08\\]:hover{background-color:color-mix(in oklab, var(--color-white) 8%, transparent)}}.hover\\:text-\\[\\#00e5ff\\]:hover{color:#00e5ff}.hover\\:text-\\[\\#ff4d4f\\]:hover{color:#ff4d4f}.hover\\:text-\\[var\\(--term-accent\\)\\]:hover{color:var(--term-accent)}.hover\\:text-\\[var\\(--term-negative\\)\\]:hover{color:var(--term-negative)}.hover\\:text-\\[var\\(--term-text\\)\\]:hover{color:var(--term-text)}.hover\\:text-amber-400:hover{color:var(--color-amber-400)}.hover\\:text-rose-600:hover{color:var(--color-rose-600)}.hover\\:text-slate-700:hover{color:var(--color-slate-700)}.hover\\:text-slate-800:hover{color:var(--color-slate-800)}.hover\\:text-slate-900:hover{color:var(--color-slate-900)}.hover\\:text-teal-700:hover{color:var(--color-teal-700)}.hover\\:text-white:hover{color:var(--color-white)}.hover\\:underline:hover{text-decoration-line:underline}.hover\\:opacity-90:hover{opacity:.9}.hover\\:opacity-100:hover{opacity:1}}.focus\\:border-\\[\\#00e5ff\\]:focus{border-color:#00e5ff}.focus\\:border-\\[var\\(--term-accent\\)\\]:focus{border-color:var(--term-accent)}.focus\\:border-teal-600:focus{border-color:var(--color-teal-600)}.focus\\:ring-1:focus{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus\\:ring-2:focus{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus\\:ring-\\[\\#00e5ff\\]:focus{--tw-ring-color:#00e5ff}.focus\\:ring-teal-500:focus{--tw-ring-color:var(--color-teal-500)}.focus\\:ring-teal-600:focus{--tw-ring-color:var(--color-teal-600)}.focus\\:outline-none:focus{--tw-outline-style:none;outline-style:none}.focus-visible\\:ring-2:focus-visible{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus-visible\\:ring-\\[\\#00e5ff\\]:focus-visible{--tw-ring-color:#00e5ff}.focus-visible\\:ring-\\[var\\(--term-accent\\)\\]:focus-visible{--tw-ring-color:var(--term-accent)}.active\\:scale-95:active{--tw-scale-x:95%;--tw-scale-y:95%;--tw-scale-z:95%;scale:var(--tw-scale-x) var(--tw-scale-y)}.disabled\\:opacity-35:disabled{opacity:.35}.disabled\\:opacity-40:disabled{opacity:.4}.disabled\\:opacity-45:disabled{opacity:.45}.disabled\\:opacity-50:disabled{opacity:.5}.disabled\\:opacity-60:disabled{opacity:.6}@media (min-width:40rem){.sm\\:absolute{position:absolute}.sm\\:top-full{top:100%}.sm\\:left-0{left:0}.sm\\:col-span-2{grid-column:span 2/span 2}.sm\\:col-span-3{grid-column:span 3/span 3}.sm\\:col-span-4{grid-column:span 4/span 4}.sm\\:flex{display:flex}.sm\\:inline{display:inline}.sm\\:inline-block{display:inline-block}.sm\\:h-\\[420px\\]{height:420px}.sm\\:w-2\\/5{width:40%}.sm\\:w-3\\/5{width:60%}.sm\\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.sm\\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.sm\\:grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.sm\\:grid-cols-5{grid-template-columns:repeat(5,minmax(0,1fr))}.sm\\:grid-cols-6{grid-template-columns:repeat(6,minmax(0,1fr))}.sm\\:flex-row{flex-direction:row}.sm\\:items-center{align-items:center}.sm\\:gap-1\\.5{gap:calc(var(--spacing) * 1.5)}.sm\\:gap-2{gap:calc(var(--spacing) * 2)}.sm\\:gap-3{gap:calc(var(--spacing) * 3)}:where(.sm\\:space-y-5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 5) * calc(1 - var(--tw-space-y-reverse)))}:where(.sm\\:divide-x>:not(:last-child)){--tw-divide-x-reverse:0;border-inline-style:var(--tw-border-style);border-inline-start-width:calc(1px * var(--tw-divide-x-reverse));border-inline-end-width:calc(1px * calc(1 - var(--tw-divide-x-reverse)))}:where(.sm\\:divide-y-0>:not(:last-child)){--tw-divide-y-reverse:0;border-bottom-style:var(--tw-border-style);border-top-style:var(--tw-border-style);border-top-width:calc(0px * var(--tw-divide-y-reverse));border-bottom-width:calc(0px * calc(1 - var(--tw-divide-y-reverse)))}.sm\\:p-4{padding:calc(var(--spacing) * 4)}.sm\\:p-5{padding:calc(var(--spacing) * 5)}.sm\\:p-6{padding:calc(var(--spacing) * 6)}.sm\\:px-3{padding-inline:calc(var(--spacing) * 3)}.sm\\:px-4{padding-inline:calc(var(--spacing) * 4)}.sm\\:px-5{padding-inline:calc(var(--spacing) * 5)}.sm\\:py-10{padding-block:calc(var(--spacing) * 10)}.sm\\:text-3xl{font-size:var(--text-3xl);line-height:var(--tw-leading,var(--text-3xl--line-height))}.sm\\:text-4xl{font-size:var(--text-4xl);line-height:var(--tw-leading,var(--text-4xl--line-height))}.sm\\:text-base{font-size:var(--text-base);line-height:var(--tw-leading,var(--text-base--line-height))}.sm\\:text-lg{font-size:var(--text-lg);line-height:var(--tw-leading,var(--text-lg--line-height))}.sm\\:text-sm{font-size:var(--text-sm);line-height:var(--tw-leading,var(--text-sm--line-height))}.sm\\:text-xl{font-size:var(--text-xl);line-height:var(--tw-leading,var(--text-xl--line-height))}.sm\\:text-\\[11px\\]{font-size:11px}.sm\\:text-\\[12\\.5px\\]{font-size:12.5px}.sm\\:opacity-0{opacity:0}:where(.sm\\:divide-x-reverse>:not(:last-child)){--tw-divide-x-reverse:1}@media (hover:hover){:is(:where(.group):hover .sm\\:group-hover\\:opacity-100){opacity:1}}}@media (min-width:48rem){.md\\:absolute{position:absolute}.md\\:static{position:static}.md\\:top-0{top:0}.md\\:right-full{right:100%}.md\\:mx-0{margin-inline:0}.md\\:my-1{margin-block:var(--spacing)}.md\\:hidden{display:none}.md\\:inline-flex{display:inline-flex}.md\\:h-px{height:1px}.md\\:w-6{width:calc(var(--spacing) * 6)}.md\\:w-10{width:calc(var(--spacing) * 10)}.md\\:w-52{width:calc(var(--spacing) * 52)}.md\\:w-72{width:calc(var(--spacing) * 72)}.md\\:w-\\[360px\\]{width:360px}.md\\:min-w-\\[340px\\]{min-width:340px}.md\\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.md\\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.md\\:flex-col{flex-direction:column}.md\\:flex-row{flex-direction:row}.md\\:items-center{align-items:center}.md\\:gap-1\\.5{gap:calc(var(--spacing) * 1.5)}:where(.md\\:divide-x>:not(:last-child)){--tw-divide-x-reverse:0;border-inline-style:var(--tw-border-style);border-inline-start-width:calc(1px * var(--tw-divide-x-reverse));border-inline-end-width:calc(1px * calc(1 - var(--tw-divide-x-reverse)))}:where(.md\\:divide-y-0>:not(:last-child)){--tw-divide-y-reverse:0;border-bottom-style:var(--tw-border-style);border-top-style:var(--tw-border-style);border-top-width:calc(0px * var(--tw-divide-y-reverse));border-bottom-width:calc(0px * calc(1 - var(--tw-divide-y-reverse)))}.md\\:overflow-visible{overflow:visible}.md\\:overflow-y-auto{overflow-y:auto}.md\\:border-b-0{border-bottom-style:var(--tw-border-style);border-bottom-width:0}.md\\:border-l{border-left-style:var(--tw-border-style);border-left-width:1px}.md\\:px-0{padding-inline:0}.md\\:py-2{padding-block:calc(var(--spacing) * 2)}.md\\:pt-0{padding-top:0}.md\\:pr-6{padding-right:calc(var(--spacing) * 6)}.md\\:shadow-none{--tw-shadow:0 0 #0000;box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:where(.md\\:divide-x-reverse>:not(:last-child)){--tw-divide-x-reverse:1}}@media (min-width:64rem){.lg\\:col-span-2{grid-column:span 2/span 2}.lg\\:col-span-5{grid-column:span 5/span 5}.lg\\:col-span-6{grid-column:span 6/span 6}.lg\\:col-span-7{grid-column:span 7/span 7}.lg\\:block{display:block}.lg\\:flex{display:flex}.lg\\:hidden{display:none}.lg\\:inline-flex{display:inline-flex}.lg\\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.lg\\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.lg\\:grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.lg\\:grid-cols-6{grid-template-columns:repeat(6,minmax(0,1fr))}.lg\\:grid-cols-7{grid-template-columns:repeat(7,minmax(0,1fr))}.lg\\:grid-cols-8{grid-template-columns:repeat(8,minmax(0,1fr))}.lg\\:grid-cols-9{grid-template-columns:repeat(9,minmax(0,1fr))}.lg\\:grid-cols-12{grid-template-columns:repeat(12,minmax(0,1fr))}.lg\\:flex-row{flex-direction:row}.lg\\:flex-nowrap{flex-wrap:nowrap}.lg\\:items-center{align-items:center}:where(.lg\\:divide-x>:not(:last-child)){--tw-divide-x-reverse:0;border-inline-style:var(--tw-border-style);border-inline-start-width:calc(1px * var(--tw-divide-x-reverse));border-inline-end-width:calc(1px * calc(1 - var(--tw-divide-x-reverse)))}:where(.lg\\:divide-y-0>:not(:last-child)){--tw-divide-y-reverse:0;border-bottom-style:var(--tw-border-style);border-top-style:var(--tw-border-style);border-top-width:calc(0px * var(--tw-divide-y-reverse));border-bottom-width:calc(0px * calc(1 - var(--tw-divide-y-reverse)))}.lg\\:self-auto{align-self:auto}.lg\\:p-5{padding:calc(var(--spacing) * 5)}:where(.lg\\:divide-x-reverse>:not(:last-child)){--tw-divide-x-reverse:1}}@media (min-width:80rem){.xl\\:col-span-3{grid-column:span 3/span 3}.xl\\:col-span-4{grid-column:span 4/span 4}.xl\\:col-span-5{grid-column:span 5/span 5}.xl\\:col-span-6{grid-column:span 6/span 6}.xl\\:col-span-7{grid-column:span 7/span 7}.xl\\:col-span-8{grid-column:span 8/span 8}.xl\\:inline{display:inline}.xl\\:w-72{width:calc(var(--spacing) * 72)}.xl\\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.xl\\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.xl\\:grid-cols-12{grid-template-columns:repeat(12,minmax(0,1fr))}.xl\\:flex-row{flex-direction:row}.xl\\:items-center{align-items:center}.xl\\:items-end{align-items:flex-end}}@media (min-width:96rem){.\\32 xl\\:inline{display:inline}}:where(.dark\\:divide-\\[\\#0a212a\\]:where(.dark,.dark *)>:not(:last-child)){border-color:#0a212a}:where(.dark\\:divide-\\[\\#0c232b\\]:where(.dark,.dark *)>:not(:last-child)){border-color:#0c232b}:where(.dark\\:divide-\\[\\#0d2933\\]:where(.dark,.dark *)>:not(:last-child)){border-color:#0d2933}:where(.dark\\:divide-\\[\\#0f2e38\\]:where(.dark,.dark *)>:not(:last-child)){border-color:#0f2e38}.dark\\:border:where(.dark,.dark *){border-style:var(--tw-border-style);border-width:1px}.dark\\:border-\\[\\#0a212a\\]:where(.dark,.dark *){border-color:#0a212a}.dark\\:border-\\[\\#0c232b\\]:where(.dark,.dark *){border-color:#0c232b}.dark\\:border-\\[\\#0d4e5e\\]:where(.dark,.dark *){border-color:#0d4e5e}.dark\\:border-\\[\\#0d2933\\]:where(.dark,.dark *){border-color:#0d2933}.dark\\:border-\\[\\#0f2e38\\]:where(.dark,.dark *){border-color:#0f2e38}.dark\\:border-\\[\\#00e5ff\\]:where(.dark,.dark *){border-color:#00e5ff}.dark\\:border-\\[\\#00e5ff\\]\\/40:where(.dark,.dark *){border-color:oklab(84.4151% -.127039 -.0712476/.4)}.dark\\:border-\\[\\#00e5ff\\]\\/45:where(.dark,.dark *){border-color:oklab(84.4151% -.127039 -.0712476/.45)}.dark\\:border-\\[\\#00e5ff\\]\\/50:where(.dark,.dark *){border-color:oklab(84.4151% -.127039 -.0712476/.5)}.dark\\:border-\\[\\#00e5ff\\]\\/60:where(.dark,.dark *){border-color:oklab(84.4151% -.127039 -.0712476/.6)}.dark\\:border-\\[\\#00e676\\]\\/40:where(.dark,.dark *){border-color:oklab(80.9872% -.188673 .101297/.4)}.dark\\:border-\\[\\#1a4957\\]:where(.dark,.dark *){border-color:#1a4957}.dark\\:border-\\[\\#38bdf8\\]\\/40:where(.dark,.dark *){border-color:oklab(75.3513% -.0842999 -.110505/.4)}.dark\\:border-\\[\\#153d4a\\]:where(.dark,.dark *){border-color:#153d4a}.dark\\:border-\\[\\#f5c542\\]\\/40:where(.dark,.dark *){border-color:oklab(84.3919% .00563622 .15122/.4)}.dark\\:border-\\[\\#f5c542\\]\\/50:where(.dark,.dark *){border-color:oklab(84.3919% .00563622 .15122/.5)}.dark\\:border-\\[\\#f5c542\\]\\/60:where(.dark,.dark *){border-color:oklab(84.3919% .00563622 .15122/.6)}.dark\\:border-\\[\\#ff4d4f\\]\\/40:where(.dark,.dark *){border-color:oklab(67.3245% .195098 .088769/.4)}.dark\\:border-\\[\\#ff4d4f\\]\\/50:where(.dark,.dark *){border-color:oklab(67.3245% .195098 .088769/.5)}.dark\\:border-\\[var\\(--term-border\\)\\]:where(.dark,.dark *){border-color:var(--term-border)}.dark\\:border-amber-400\\/50:where(.dark,.dark *){border-color:#fcbb0080}@supports (color:color-mix(in lab, red, red)){.dark\\:border-amber-400\\/50:where(.dark,.dark *){border-color:color-mix(in oklab, var(--color-amber-400) 50%, transparent)}}.dark\\:border-black:where(.dark,.dark *){border-color:var(--color-black)}.dark\\:border-white\\/10:where(.dark,.dark *){border-color:#ffffff1a}@supports (color:color-mix(in lab, red, red)){.dark\\:border-white\\/10:where(.dark,.dark *){border-color:color-mix(in oklab, var(--color-white) 10%, transparent)}}.dark\\:border-white\\/15:where(.dark,.dark *){border-color:#ffffff26}@supports (color:color-mix(in lab, red, red)){.dark\\:border-white\\/15:where(.dark,.dark *){border-color:color-mix(in oklab, var(--color-white) 15%, transparent)}}.dark\\:bg-\\[\\#0c2a35\\]:where(.dark,.dark *){background-color:#0c2a35}.dark\\:bg-\\[\\#0d2933\\]:where(.dark,.dark *){background-color:#0d2933}.dark\\:bg-\\[\\#0f2e38\\]:where(.dark,.dark *){background-color:#0f2e38}.dark\\:bg-\\[\\#00e5ff\\]:where(.dark,.dark *){background-color:#00e5ff}.dark\\:bg-\\[\\#00e5ff\\]\\/10:where(.dark,.dark *){background-color:oklab(84.4151% -.127039 -.0712476/.1)}.dark\\:bg-\\[\\#00e5ff\\]\\/12:where(.dark,.dark *){background-color:oklab(84.4151% -.127039 -.0712476/.12)}.dark\\:bg-\\[\\#00e5ff\\]\\/15:where(.dark,.dark *){background-color:oklab(84.4151% -.127039 -.0712476/.15)}.dark\\:bg-\\[\\#00e676\\]:where(.dark,.dark *){background-color:#00e676}.dark\\:bg-\\[\\#00e676\\]\\/15:where(.dark,.dark *){background-color:oklab(80.9872% -.188673 .101297/.15)}.dark\\:bg-\\[\\#1e1705\\]:where(.dark,.dark *){background-color:#1e1705}.dark\\:bg-\\[\\#2a0705\\]:where(.dark,.dark *){background-color:#2a0705}.dark\\:bg-\\[\\#2b0c12\\]:where(.dark,.dark *){background-color:#2b0c12}.dark\\:bg-\\[\\#3d0a07\\]:where(.dark,.dark *){background-color:#3d0a07}.dark\\:bg-\\[\\#020c10\\]:where(.dark,.dark *){background-color:#020c10}.dark\\:bg-\\[\\#020c10\\]\\/95:where(.dark,.dark *){background-color:oklab(14.4653% -.0157976 -.0133327/.95)}.dark\\:bg-\\[\\#031c0e\\]:where(.dark,.dark *){background-color:#031c0e}.dark\\:bg-\\[\\#38bdf8\\]:where(.dark,.dark *){background-color:#38bdf8}.dark\\:bg-\\[\\#051a22\\]:where(.dark,.dark *){background-color:#051a22}.dark\\:bg-\\[\\#061d26\\]:where(.dark,.dark *){background-color:#061d26}.dark\\:bg-\\[\\#081c29\\]:where(.dark,.dark *){background-color:#081c29}.dark\\:bg-\\[\\#211a06\\]:where(.dark,.dark *){background-color:#211a06}.dark\\:bg-\\[\\#240a0d\\]:where(.dark,.dark *){background-color:#240a0d}.dark\\:bg-\\[\\#240a10\\]:where(.dark,.dark *){background-color:#240a10}.dark\\:bg-\\[\\#241a05\\]\\/40:where(.dark,.dark *){background-color:oklab(22.477% .00394261 .037721/.4)}.dark\\:bg-\\[\\#241a05\\]\\/60:where(.dark,.dark *){background-color:oklab(22.477% .00394261 .037721/.6)}.dark\\:bg-\\[\\#260a10\\]:where(.dark,.dark *){background-color:#260a10}.dark\\:bg-\\[\\#261a05\\]:where(.dark,.dark *){background-color:#261a05}.dark\\:bg-\\[\\#261a05\\]\\/70:where(.dark,.dark *){background-color:oklab(22.7621% .00713863 .0384341/.7)}.dark\\:bg-\\[\\#01080a\\]:where(.dark,.dark *){background-color:#01080a}.dark\\:bg-\\[\\#01090c\\]:where(.dark,.dark *){background-color:#01090c}.dark\\:bg-\\[\\#03201b\\]:where(.dark,.dark *){background-color:#03201b}.dark\\:bg-\\[\\#04151c\\]:where(.dark,.dark *){background-color:#04151c}.dark\\:bg-\\[\\#04151c\\]\\/50:where(.dark,.dark *){background-color:oklab(18.4341% -.0192922 -.0201205/.5)}.dark\\:bg-\\[\\#04151c\\]\\/80:where(.dark,.dark *){background-color:oklab(18.4342% -.0192922 -.0201205/.8)}.dark\\:bg-\\[\\#04232c\\]:where(.dark,.dark *){background-color:#04232c}.dark\\:bg-\\[\\#04261f\\]:where(.dark,.dark *){background-color:#04261f}.dark\\:bg-\\[\\#05222b\\]:where(.dark,.dark *){background-color:#05222b}.dark\\:bg-\\[\\#05331a\\]:where(.dark,.dark *){background-color:#05331a}.dark\\:bg-\\[\\#031117\\]:where(.dark,.dark *){background-color:#031117}.dark\\:bg-\\[\\#042028\\]:where(.dark,.dark *){background-color:#042028}.dark\\:bg-\\[\\#042028\\]\\/60:where(.dark,.dark *){background-color:oklab(22.6793% -.0280133 -.0236486/.6)}.dark\\:bg-\\[\\#240705\\]:where(.dark,.dark *){background-color:#240705}.dark\\:bg-\\[\\#f5c542\\]:where(.dark,.dark *){background-color:#f5c542}.dark\\:bg-\\[\\#ff4d4f\\]:where(.dark,.dark *){background-color:#ff4d4f}.dark\\:bg-\\[\\#ff4d4f\\]\\/15:where(.dark,.dark *){background-color:oklab(67.3245% .195098 .088769/.15)}.dark\\:bg-\\[var\\(--term-elevated\\)\\]:where(.dark,.dark *){background-color:var(--term-elevated)}.dark\\:bg-\\[var\\(--term-panel\\)\\]:where(.dark,.dark *){background-color:var(--term-panel)}.dark\\:bg-amber-500\\/10:where(.dark,.dark *){background-color:#f99c001a}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-amber-500\\/10:where(.dark,.dark *){background-color:color-mix(in oklab, var(--color-amber-500) 10%, transparent)}}.dark\\:bg-black\\/20:where(.dark,.dark *){background-color:#0003}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-black\\/20:where(.dark,.dark *){background-color:color-mix(in oklab, var(--color-black) 20%, transparent)}}.dark\\:bg-black\\/40:where(.dark,.dark *){background-color:#0006}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-black\\/40:where(.dark,.dark *){background-color:color-mix(in oklab, var(--color-black) 40%, transparent)}}.dark\\:bg-purple-950\\/30:where(.dark,.dark *){background-color:#3c03664d}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-purple-950\\/30:where(.dark,.dark *){background-color:color-mix(in oklab, var(--color-purple-950) 30%, transparent)}}.dark\\:bg-slate-900:where(.dark,.dark *){background-color:var(--color-slate-900)}.dark\\:text-\\[\\#00e5ff\\]:where(.dark,.dark *){color:#00e5ff}.dark\\:text-\\[\\#00e676\\]:where(.dark,.dark *){color:#00e676}.dark\\:text-\\[\\#1a4957\\]:where(.dark,.dark *){color:#1a4957}.dark\\:text-\\[\\#3b5a66\\]:where(.dark,.dark *){color:#3b5a66}.dark\\:text-\\[\\#4b6d7a\\]:where(.dark,.dark *){color:#4b6d7a}.dark\\:text-\\[\\#5c7f8c\\]:where(.dark,.dark *){color:#5c7f8c}.dark\\:text-\\[\\#6e93a0\\]:where(.dark,.dark *){color:#6e93a0}.dark\\:text-\\[\\#8fb8c2\\]:where(.dark,.dark *){color:#8fb8c2}.dark\\:text-\\[\\#38bdf8\\]:where(.dark,.dark *){color:#38bdf8}.dark\\:text-\\[\\#66e3a4\\]:where(.dark,.dark *){color:#66e3a4}.dark\\:text-\\[\\#67e8f9\\]:where(.dark,.dark *){color:#67e8f9}.dark\\:text-\\[\\#265c6b\\]:where(.dark,.dark *){color:#265c6b}.dark\\:text-\\[\\#537582\\]:where(.dark,.dark *){color:#537582}.dark\\:text-\\[\\#a3cad3\\]:where(.dark,.dark *){color:#a3cad3}.dark\\:text-\\[\\#a5f3fc\\]:where(.dark,.dark *){color:#a5f3fc}.dark\\:text-\\[\\#b4d6de\\]:where(.dark,.dark *){color:#b4d6de}.dark\\:text-\\[\\#c8e4ea\\]:where(.dark,.dark *){color:#c8e4ea}.dark\\:text-\\[\\#d8eef2\\]:where(.dark,.dark *){color:#d8eef2}.dark\\:text-\\[\\#f5c542\\]:where(.dark,.dark *){color:#f5c542}.dark\\:text-\\[\\#ff4d4f\\]:where(.dark,.dark *){color:#ff4d4f}.dark\\:text-\\[\\#ff6b6b\\]:where(.dark,.dark *){color:#ff6b6b}.dark\\:text-\\[\\#ff837c\\]:where(.dark,.dark *){color:#ff837c}.dark\\:text-\\[var\\(--term-accent\\)\\]:where(.dark,.dark *){color:var(--term-accent)}.dark\\:text-\\[var\\(--term-muted\\)\\]:where(.dark,.dark *){color:var(--term-muted)}.dark\\:text-\\[var\\(--term-negative\\)\\]:where(.dark,.dark *){color:var(--term-negative)}.dark\\:text-\\[var\\(--term-text\\)\\]:where(.dark,.dark *){color:var(--term-text)}.dark\\:text-\\[var\\(--term-warning\\)\\]:where(.dark,.dark *){color:var(--term-warning)}.dark\\:text-black:where(.dark,.dark *){color:var(--color-black)}.dark\\:text-black\\/80:where(.dark,.dark *){color:#000c}@supports (color:color-mix(in lab, red, red)){.dark\\:text-black\\/80:where(.dark,.dark *){color:color-mix(in oklab, var(--color-black) 80%, transparent)}}.dark\\:text-purple-300:where(.dark,.dark *){color:var(--color-purple-300)}.dark\\:text-white:where(.dark,.dark *){color:var(--color-white)}.dark\\:accent-\\[\\#00e5ff\\]:where(.dark,.dark *){accent-color:#00e5ff}.dark\\:ring-\\[\\#00e5ff\\]:where(.dark,.dark *){--tw-ring-color:#00e5ff}.dark\\:ring-\\[\\#00e5ff\\]\\/60:where(.dark,.dark *){--tw-ring-color:oklab(84.4151% -.127039 -.0712476/.6)}.dark\\:placeholder\\:text-\\[\\#4b6d7a\\]:where(.dark,.dark *)::placeholder{color:#4b6d7a}.dark\\:placeholder\\:text-\\[\\#436470\\]:where(.dark,.dark *)::placeholder{color:#436470}@media (hover:hover){.dark\\:hover\\:border-\\[\\#00e5ff\\]:where(.dark,.dark *):hover{border-color:#00e5ff}.dark\\:hover\\:border-\\[\\#00e5ff\\]\\/70:where(.dark,.dark *):hover{border-color:oklab(84.4151% -.127039 -.0712476/.7)}.dark\\:hover\\:border-\\[\\#f5c542\\]:where(.dark,.dark *):hover{border-color:#f5c542}.dark\\:hover\\:bg-\\[\\#0d2933\\]:where(.dark,.dark *):hover{background-color:#0d2933}.dark\\:hover\\:bg-\\[\\#0f2e38\\]:where(.dark,.dark *):hover{background-color:#0f2e38}.dark\\:hover\\:bg-\\[\\#00e5ff\\]\\/10:where(.dark,.dark *):hover{background-color:oklab(84.4151% -.127039 -.0712476/.1)}.dark\\:hover\\:bg-\\[\\#00e5ff\\]\\/20:where(.dark,.dark *):hover{background-color:oklab(84.4151% -.127039 -.0712476/.2)}.dark\\:hover\\:bg-\\[\\#2b0c12\\]:where(.dark,.dark *):hover{background-color:#2b0c12}.dark\\:hover\\:bg-\\[\\#2e2408\\]:where(.dark,.dark *):hover{background-color:#2e2408}.dark\\:hover\\:bg-\\[\\#33ebff\\]:where(.dark,.dark *):hover{background-color:#33ebff}.dark\\:hover\\:bg-\\[\\#051a22\\]:where(.dark,.dark *):hover{background-color:#051a22}.dark\\:hover\\:bg-\\[\\#061d26\\]:where(.dark,.dark *):hover{background-color:#061d26}.dark\\:hover\\:bg-\\[\\#240a10\\]:where(.dark,.dark *):hover{background-color:#240a10}.dark\\:hover\\:bg-\\[\\#330d15\\]:where(.dark,.dark *):hover{background-color:#330d15}.dark\\:hover\\:bg-\\[\\#04151c\\]:where(.dark,.dark *):hover{background-color:#04151c}.dark\\:hover\\:bg-\\[\\#04151c\\]\\/40:where(.dark,.dark *):hover{background-color:oklab(18.4342% -.0192922 -.0201205/.4)}.dark\\:hover\\:bg-\\[\\#04151c\\]\\/60:where(.dark,.dark *):hover{background-color:oklab(18.4341% -.0192922 -.0201205/.6)}.dark\\:hover\\:bg-\\[\\#04171e\\]:where(.dark,.dark *):hover{background-color:#04171e}.dark\\:hover\\:bg-\\[\\#08242e\\]:where(.dark,.dark *):hover{background-color:#08242e}.dark\\:hover\\:bg-\\[\\#083240\\]:where(.dark,.dark *):hover{background-color:#083240}.dark\\:hover\\:bg-\\[\\#382608\\]:where(.dark,.dark *):hover{background-color:#382608}.dark\\:hover\\:bg-\\[\\#e68a00\\]:where(.dark,.dark *):hover{background-color:#e68a00}.dark\\:hover\\:bg-white\\/10:where(.dark,.dark *):hover{background-color:#ffffff1a}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-white\\/10:where(.dark,.dark *):hover{background-color:color-mix(in oklab, var(--color-white) 10%, transparent)}}.dark\\:hover\\:bg-white\\/\\[0\\.08\\]:where(.dark,.dark *):hover{background-color:#ffffff14}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-white\\/\\[0\\.08\\]:where(.dark,.dark *):hover{background-color:color-mix(in oklab, var(--color-white) 8%, transparent)}}.dark\\:hover\\:text-\\[\\#00e5ff\\]:where(.dark,.dark *):hover{color:#00e5ff}.dark\\:hover\\:text-\\[\\#d8eef2\\]:where(.dark,.dark *):hover{color:#d8eef2}.dark\\:hover\\:text-\\[\\#ff4d4f\\]:where(.dark,.dark *):hover{color:#ff4d4f}.dark\\:hover\\:text-\\[var\\(--term-accent\\)\\]:where(.dark,.dark *):hover{color:var(--term-accent)}.dark\\:hover\\:text-\\[var\\(--term-negative\\)\\]:where(.dark,.dark *):hover{color:var(--term-negative)}.dark\\:hover\\:text-white:where(.dark,.dark *):hover{color:var(--color-white)}}.dark\\:focus\\:border-\\[\\#00e5ff\\]:where(.dark,.dark *):focus{border-color:#00e5ff}.dark\\:focus\\:ring-\\[\\#00e5ff\\]:where(.dark,.dark *):focus{--tw-ring-color:#00e5ff}}:root{--term-bg:#020710;--term-panel:#050d1b;--term-elevated:#091529;--term-surface:#060f1e;--term-border:#152946;--term-border-strong:#203c66;--term-accent:#f5a623;--term-accent-soft:#1c180a;--term-positive:#00e676;--term-positive-bg:#062619;--term-negative:#ff4d4f;--term-negative-bg:#2b0d14;--term-warning:#f5c542;--term-warning-bg:#211c09;--term-info:#22d3ee;--term-text:#e2ecf7;--term-muted:#6d88ad}.dark .rounded-xl,.dark .rounded-lg,.dark .rounded-md,.dark input,.dark select,.dark button{border-radius:2px}.dark section.border,.dark div.rounded-xl.border{box-shadow:inset 0 1px #ffffff0a}.dark .dark\\:bg-\\[\\#01080a\\],.dark .dark\\:bg-\\[\\#01090c\\]{background-color:var(--term-bg)!important}.dark .dark\\:bg-\\[\\#020c10\\],.dark .dark\\:bg-\\[\\#020c10\\]\\/95,.dark .dark\\:bg-\\[\\#020f14\\],.dark .dark\\:bg-\\[\\#031117\\]{background-color:var(--term-panel)!important}.dark .dark\\:bg-\\[\\#04151c\\],.dark .dark\\:bg-\\[\\#04171e\\],.dark .dark\\:bg-\\[\\#051a22\\],.dark .dark\\:bg-\\[\\#061d26\\]{background-color:var(--term-elevated)!important}.dark .dark\\:bg-\\[\\#04232c\\],.dark .dark\\:bg-\\[\\#042028\\],.dark .dark\\:bg-\\[\\#05222b\\],.dark .dark\\:bg-\\[\\#062b36\\],.dark .dark\\:bg-\\[\\#083240\\]{background-color:var(--term-accent-soft)!important}.dark .dark\\:bg-\\[\\#00e5ff\\],.dark .dark\\:hover\\:bg-\\[\\#33ebff\\]:hover{background-color:var(--term-accent)!important}@supports (color:color-mix(in lab, red, red)){.dark .dark\\:hover\\:bg-\\[\\#33ebff\\]:hover{background-color:color-mix(in srgb, var(--term-accent) 88%, white)!important}}.dark .dark\\:bg-\\[\\#04261f\\],.dark .dark\\:bg-\\[\\#03201b\\],.dark .dark\\:bg-\\[\\#03241e\\]{background-color:var(--term-positive-bg)!important}.dark .dark\\:bg-\\[\\#2b0c12\\],.dark .dark\\:bg-\\[\\#260a10\\],.dark .dark\\:bg-\\[\\#240a10\\],.dark .dark\\:bg-\\[\\#2f0d14\\],.dark .dark\\:bg-\\[\\#381018\\]{background-color:var(--term-negative-bg)!important}.dark .dark\\:border-\\[\\#0f2e38\\],.dark .dark\\:border-\\[\\#0d2933\\],.dark .dark\\:divide-\\[\\#0d2933\\]>:not(:last-child){border-color:var(--term-border)!important}.dark .dark\\:border-\\[\\#153d4a\\],.dark .dark\\:border-\\[\\#1a4957\\]{border-color:var(--term-border-strong)!important}.dark .dark\\:border-\\[\\#00e5ff\\],.dark .dark\\:border-\\[\\#00e5ff\\]\\/40,.dark .dark\\:border-\\[\\#00e5ff\\]\\/45,.dark .dark\\:border-\\[\\#00e5ff\\]\\/50,.dark .dark\\:border-\\[\\#00e5ff\\]\\/60{border-color:var(--term-accent)!important}@supports (color:color-mix(in lab, red, red)){.dark .dark\\:border-\\[\\#00e5ff\\],.dark .dark\\:border-\\[\\#00e5ff\\]\\/40,.dark .dark\\:border-\\[\\#00e5ff\\]\\/45,.dark .dark\\:border-\\[\\#00e5ff\\]\\/50,.dark .dark\\:border-\\[\\#00e5ff\\]\\/60{border-color:color-mix(in srgb, var(--term-accent) 55%, transparent)!important}}.dark .dark\\:text-\\[\\#00e5ff\\],.dark .dark\\:text-\\[\\#67e8f9\\],.dark .dark\\:text-\\[\\#a5f3fc\\],.dark .dark\\:hover\\:text-\\[\\#00e5ff\\]:hover{color:var(--term-accent)!important}.dark .dark\\:text-\\[\\#00e676\\]{color:var(--term-positive)!important}.dark .dark\\:text-\\[\\#ff4d4f\\]{color:var(--term-negative)!important}.dark .dark\\:text-\\[\\#f5c542\\]{color:var(--term-warning)!important}.dark .dark\\:text-\\[\\#38bdf8\\]{color:var(--term-info)!important}.dark .dark\\:text-\\[\\#d8eef2\\],.dark .dark\\:text-\\[\\#c8e4ea\\],.dark .dark\\:text-\\[\\#b4d6de\\],.dark .dark\\:text-\\[\\#a3cad3\\]{color:var(--term-text)!important}.dark .dark\\:text-\\[\\#6e93a0\\],.dark .dark\\:text-\\[\\#5c7f8c\\],.dark .dark\\:text-\\[\\#537582\\],.dark .dark\\:text-\\[\\#4b6d7a\\],.dark .dark\\:text-\\[\\#436470\\]{color:var(--term-muted)!important}.dark .dark\\:bg-\\[\\#00e676\\]{background-color:var(--term-positive)!important}.dark .dark\\:bg-\\[\\#f5c542\\]{background-color:var(--term-warning)!important}.dark .dark\\:focus\\:border-\\[\\#00e5ff\\]:focus,.dark .focus\\:border-\\[\\#00e5ff\\]:focus{border-color:var(--term-accent)!important}.font-numeric{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate;font-family:IBM Plex Mono,Vazirmatn,monospace}.tabular-nums{font-variant-numeric:tabular-nums}.no-scrollbar{-ms-overflow-style:none;scrollbar-width:none}.no-scrollbar::-webkit-scrollbar{display:none}::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-track{background:0 0}::-webkit-scrollbar-thumb{background-color:#94a3b859;border-radius:2px}.dark ::-webkit-scrollbar-track{background:var(--term-bg)}.dark ::-webkit-scrollbar-thumb{background-color:var(--term-border-strong)}.dark ::-webkit-scrollbar-thumb:hover{background-color:var(--term-accent)}.dark tbody tr:hover{background-color:var(--term-elevated)}@supports (color:color-mix(in lab, red, red)){.dark tbody tr:hover{background-color:color-mix(in srgb, var(--term-elevated) 85%, var(--term-accent) 6%)}}.recharts-tooltip-wrapper{z-index:40}.recharts-default-tooltip{direction:rtl;background-color:var(--term-panel)!important;border-color:var(--term-border-strong)!important;border-radius:2px!important;box-shadow:0 8px 28px #000000c7!important}.dark .recharts-cartesian-axis-tick-value{fill:var(--term-muted);font-family:IBM Plex Mono,Vazirmatn,monospace;font-size:10px}.dark .recharts-cartesian-grid line{stroke:var(--term-border)}@media (prefers-reduced-motion:reduce){*,:before,:after{transition-duration:.01ms!important;animation-duration:.01ms!important}}@property --tw-translate-x{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-y{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-z{syntax:\"*\";inherits:false;initial-value:0}@property --tw-scale-x{syntax:\"*\";inherits:false;initial-value:1}@property --tw-scale-y{syntax:\"*\";inherits:false;initial-value:1}@property --tw-scale-z{syntax:\"*\";inherits:false;initial-value:1}@property --tw-rotate-x{syntax:\"*\";inherits:false}@property --tw-rotate-y{syntax:\"*\";inherits:false}@property --tw-rotate-z{syntax:\"*\";inherits:false}@property --tw-skew-x{syntax:\"*\";inherits:false}@property --tw-skew-y{syntax:\"*\";inherits:false}@property --tw-space-y-reverse{syntax:\"*\";inherits:false;initial-value:0}@property --tw-divide-x-reverse{syntax:\"*\";inherits:false;initial-value:0}@property --tw-border-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-divide-y-reverse{syntax:\"*\";inherits:false;initial-value:0}@property --tw-leading{syntax:\"*\";inherits:false}@property --tw-font-weight{syntax:\"*\";inherits:false}@property --tw-tracking{syntax:\"*\";inherits:false}@property --tw-ordinal{syntax:\"*\";inherits:false}@property --tw-slashed-zero{syntax:\"*\";inherits:false}@property --tw-numeric-figure{syntax:\"*\";inherits:false}@property --tw-numeric-spacing{syntax:\"*\";inherits:false}@property --tw-numeric-fraction{syntax:\"*\";inherits:false}@property --tw-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-shadow-color{syntax:\"*\";inherits:false}@property --tw-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-inset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-shadow-color{syntax:\"*\";inherits:false}@property --tw-inset-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-ring-color{syntax:\"*\";inherits:false}@property --tw-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-ring-color{syntax:\"*\";inherits:false}@property --tw-inset-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-ring-inset{syntax:\"*\";inherits:false}@property --tw-ring-offset-width{syntax:\"<length>\";inherits:false;initial-value:0}@property --tw-ring-offset-color{syntax:\"*\";inherits:false;initial-value:#fff}@property --tw-ring-offset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-outline-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-blur{syntax:\"*\";inherits:false}@property --tw-brightness{syntax:\"*\";inherits:false}@property --tw-contrast{syntax:\"*\";inherits:false}@property --tw-grayscale{syntax:\"*\";inherits:false}@property --tw-hue-rotate{syntax:\"*\";inherits:false}@property --tw-invert{syntax:\"*\";inherits:false}@property --tw-opacity{syntax:\"*\";inherits:false}@property --tw-saturate{syntax:\"*\";inherits:false}@property --tw-sepia{syntax:\"*\";inherits:false}@property --tw-drop-shadow{syntax:\"*\";inherits:false}@property --tw-drop-shadow-color{syntax:\"*\";inherits:false}@property --tw-drop-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-drop-shadow-size{syntax:\"*\";inherits:false}@property --tw-backdrop-blur{syntax:\"*\";inherits:false}@property --tw-backdrop-brightness{syntax:\"*\";inherits:false}@property --tw-backdrop-contrast{syntax:\"*\";inherits:false}@property --tw-backdrop-grayscale{syntax:\"*\";inherits:false}@property --tw-backdrop-hue-rotate{syntax:\"*\";inherits:false}@property --tw-backdrop-invert{syntax:\"*\";inherits:false}@property --tw-backdrop-opacity{syntax:\"*\";inherits:false}@property --tw-backdrop-saturate{syntax:\"*\";inherits:false}@property --tw-backdrop-sepia{syntax:\"*\";inherits:false}@property --tw-duration{syntax:\"*\";inherits:false}@property --tw-ease{syntax:\"*\";inherits:false}@keyframes spin{to{transform:rotate(360deg)}}";
-const APP_HTML = "<!doctype html>\n<html lang=\"fa\" dir=\"rtl\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>بورس‌نگار | تحلیل بنیادی و آزمایشگاه کوانت زنده بورس ایران</title>\n    <meta name=\"description\" content=\"ترمینال زنده و آزمایشگاه کوانت ۱۰مدله (Orthant) برای بورس ایران و کدال با ارزش‌گذاری DCF، محاسبه NAV هلدینگ‌ها، صورت‌های مالی، نمودار تکنیکال و اوراق اخزا.\" />\n    <meta property=\"og:title\" content=\"بورس‌نگار | تحلیل بنیادی و آزمایشگاه کوانت زنده بورس ایران\" />\n    <meta property=\"og:description\" content=\"ترمینال زنده و آزمایشگاه کوانت ۱۰مدله (Orthant) برای بورس ایران و کدال با ارزش‌گذاری DCF، محاسبه NAV هلدینگ‌ها، صورت‌های مالی، نمودار تکنیکال و اوراق اخزا.\" />\n    <meta property=\"og:type\" content=\"website\" />\n    <meta name=\"twitter:card\" content=\"summary\" />\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n    <link href=\"https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Vazirmatn:wght@400;500;600;700&display=swap\" rel=\"stylesheet\" media=\"print\" onload=\"this.media='all'\" />\n    <noscript><link href=\"https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Vazirmatn:wght@400;500;600;700&display=swap\" rel=\"stylesheet\" /></noscript>\n    <link rel=\"stylesheet\" href=\"/style.css\" />\n  </head>\n  <body class=\"bg-[#05070B] text-[#E5EEF7] antialiased\">\n    <div id=\"root\"></div>\n    <script src=\"/app.js\" defer></script>\n  </body>\n</html>";
+const APP_HTML = "<!doctype html>\n<html lang=\"fa\" dir=\"rtl\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <title>بورس‌نگار | تحلیل بنیادی و آزمایشگاه کوانت زنده بورس ایران</title>\n    <meta name=\"description\" content=\"ترمینال زنده و آزمایشگاه کوانت ۱۰مدله (Orthant) برای بورس ایران و کدال با ارزش‌گذاری DCF، محاسبه NAV هلدینگ‌ها، صورت‌های مالی، نمودار تکنیکال و اوراق اخزا.\" />\n    <meta property=\"og:title\" content=\"بورس‌نگار | تحلیل بنیادی و آزمایشگاه کوانت زنده بورس ایران\" />\n    <meta property=\"og:description\" content=\"ترمینال زنده و آزمایشگاه کوانت ۱۰مدله (Orthant) برای بورس ایران و کدال با ارزش‌گذاری DCF، محاسبه NAV هلدینگ‌ها، صورت‌های مالی، نمودار تکنیکال و اوراق اخزا.\" />\n    <meta property=\"og:type\" content=\"website\" />\n    <meta name=\"twitter:card\" content=\"summary\" />\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n    <link href=\"https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700;800&display=swap\" rel=\"stylesheet\" />\n    <link rel=\"stylesheet\" href=\"/style.css\" />\n  </head>\n  <body class=\"bg-[#05070B] text-[#E5EEF7] antialiased\">\n    <div id=\"root\"></div>\n    <script src=\"/app.js\" defer></script>\n  </body>\n</html>";
 
 let browserJs = '';
 
 async function buildBrowserJs() {
-  const selfEntry = typeof __BROWSER_BUILD__ !== 'undefined' && __BROWSER_BUILD__
-    ? path.resolve(process.cwd(), 'opentick.tsx')
+  const currentFile = typeof __BROWSER_BUILD__ !== 'undefined' && __BROWSER_BUILD__
+    ? ''
     : fileURLToPath(import.meta.url);
+  const sourceCandidate = path.resolve(process.cwd(), 'opentick.tsx');
+  const selfEntry = typeof __BROWSER_BUILD__ !== 'undefined' && __BROWSER_BUILD__
+    ? sourceCandidate
+    : fs.existsSync(sourceCandidate)
+      ? sourceCandidate
+      : currentFile;
+  const esbuild = await import('esbuild');
   const result = await esbuild.build({
     entryPoints: [selfEntry],
     bundle: true,
@@ -53607,21 +60652,8 @@ declare const __BROWSER_BUILD__: boolean | undefined;
 if (typeof __BROWSER_BUILD__ !== 'undefined' && __BROWSER_BUILD__) {
   createRoot(document.getElementById('root')!).render(<App />);
 } else {
-// ============ server.ts (Node-only) ============
-// ============ Centralized Server Environment Config ============
-const ENV_CONFIG = {
-  port: Number(process.env.PORT) || 3000,
-  marketDataProxyUrl: (process.env.MARKET_DATA_PROXY_URL ?? '').trim(),
-  trustProxy: process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true'
-    ? 1
-    : process.env.TRUST_PROXY && process.env.TRUST_PROXY !== 'false' && process.env.TRUST_PROXY !== '0'
-      ? process.env.TRUST_PROXY
-      : false,
-  enableDebugApi: process.env.ENABLE_DEBUG_API === '1',
-  debugApiToken: (process.env.DEBUG_API_TOKEN ?? '').trim(),
-  appUrl: (process.env.APP_URL ?? '').trim(),
-} as const;
-const PORT = ENV_CONFIG.port;
+// ============ Single-file Node Server (direct upstream connections, zero ENV/tokens) ============
+const PORT = 3000;
 const REQUEST_TIMEOUT_MS = 7000;
 const PROBE_TIMEOUT_MS = 4500;
 const CODAL_CACHE_TTL_MS = 60_000 * 5; // 5 minutes
@@ -53650,7 +60682,7 @@ const ALLOWED_HOSTS = new Set([
 
 // ============ Persistent Local Disk Cache (.codal-cache/) ============
 const CODAL_CACHE_DIR = path.resolve(process.cwd(), '.codal-cache');
-const CODAL_PARSER_SCHEMA_VERSION = 5;
+const CODAL_PARSER_SCHEMA_VERSION = 6;
 const CODAL_SEARCH_DISK_TTL_MS = 30 * 60_000;
 const bufferCache = new Map<string, { buffer: ArrayBuffer; sourceHost: string; storedAt: number }>();
 
@@ -54113,16 +61145,7 @@ function pushServerDebug(entry: Omit<ServerDebugEntry, 'id' | 'ts' | 'source'>) 
   }
 }
 
-function getMaskedProxyHost(): string | null {
-  const raw = getValidatedProxyBase();
-  if (!raw) return null;
-  try {
-    const parsed = new URL(raw);
-    return parsed.hostname;
-  } catch {
-    return null;
-  }
-}
+
 
 function sanitizeTextQuery(input: unknown, maxLen = 40): string {
   if (typeof input !== 'string') return '';
@@ -54185,29 +61208,7 @@ function isPrivateOrLoopbackHost(hostname: string): boolean {
   return false;
 }
 
-function getValidatedProxyBase(): string | null {
-  const raw = ENV_CONFIG.marketDataProxyUrl;
-  if (!raw) return null;
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    if (isPrivateOrLoopbackHost(parsed.hostname)) return null;
-    return raw;
-  } catch {
-    return null;
-  }
-}
 
-function buildProxiedUrl(proxyBase: string, targetUrl: string): string {
-  if (proxyBase.includes('{url}')) {
-    return proxyBase.replace('{url}', encodeURIComponent(targetUrl));
-  }
-  if (proxyBase.endsWith('=') || proxyBase.endsWith('?url') || proxyBase.includes('url=')) {
-    return `${proxyBase}${encodeURIComponent(targetUrl)}`;
-  }
-  const sep = proxyBase.includes('?') ? '&' : '?';
-  return `${proxyBase}${sep}url=${encodeURIComponent(targetUrl)}`;
-}
 
 function validateAllowlistedHttpsUrl(rawUrl: string): URL {
   const parsed = new URL(rawUrl);
@@ -54249,7 +61250,6 @@ async function assertPublicDnsResolution(hostname: string): Promise<void> {
 async function fetchWithValidatedRedirects(
   initialUrl: string,
   init: Omit<RequestInit, 'redirect'>,
-  isProxiedRelay: boolean,
 ): Promise<Response> {
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
@@ -54260,21 +61260,11 @@ async function fetchWithValidatedRedirects(
       const location = resp.headers.get('location');
       if (!location) return resp;
       const nextUrl = new URL(location, currentUrl).toString();
-      if (isProxiedRelay) {
-        const nextParsed = new URL(nextUrl);
-        const relayHost = new URL(initialUrl).hostname;
-        const allowedRelayTarget = nextParsed.hostname === relayHost || ALLOWED_HOSTS.has(nextParsed.hostname);
-        if (nextParsed.protocol !== 'https:' || isPrivateOrLoopbackHost(nextParsed.hostname) || !allowedRelayTarget) {
-          void resp.body?.cancel().catch(() => {});
-          throw new Error('Blocked unsafe redirect target');
-        }
-      } else {
-        try {
-          validateAllowlistedHttpsUrl(nextUrl);
-        } catch (err) {
-          void resp.body?.cancel().catch(() => {});
-          throw err;
-        }
+      try {
+        validateAllowlistedHttpsUrl(nextUrl);
+      } catch (err) {
+        void resp.body?.cancel().catch(() => {});
+        throw err;
       }
       void resp.body?.cancel().catch(() => {});
       currentUrl = nextUrl;
@@ -54285,20 +61275,9 @@ async function fetchWithValidatedRedirects(
   throw new Error('Too many upstream redirects');
 }
 
-function buildAttemptTargets(rawUrl: string): Array<{ url: string; label: string; isRelay: boolean }> {
+function buildAttemptTargets(rawUrl: string): Array<{ url: string; label: string }> {
   const parsed = validateAllowlistedHttpsUrl(rawUrl);
-  const attempts: Array<{ url: string; label: string; isRelay: boolean }> = [];
-  const proxyBase = getValidatedProxyBase();
-  // Try relay first when configured (faster when running on non-Iranian cloud IPs)
-  if (proxyBase) {
-    attempts.push({
-      url: buildProxiedUrl(proxyBase, parsed.toString()),
-      label: `relay:${parsed.hostname}`,
-      isRelay: true,
-    });
-  }
-  attempts.push({ url: parsed.toString(), label: parsed.hostname, isRelay: false });
-  return attempts;
+  return [{ url: parsed.toString(), label: parsed.hostname }];
 }
 
 // ============ Unified Resilient HTTP Engine (ETag/SWR/Coalescing/Retry-After/Adaptive Pacing) ============
@@ -54950,7 +61929,6 @@ async function fetchUpstreamText(
               headers,
               signal: combinedSignal,
             },
-            attempt.isRelay,
           );
           const latencyMs = Date.now() - started;
 
@@ -55164,7 +62142,6 @@ async function fetchAllowlistedBuffer(
               headers,
               signal: AbortSignal.timeout(16_000),
             },
-            attempt.isRelay,
           );
           const latencyMs = Date.now() - started;
           if (!response.ok) {
@@ -55410,22 +62387,42 @@ function marketDiskKeyPath(key: string): string {
   }
   return resolved;
 }
+function serverCacheScopeOfKey(key: string): 'tsetmc' | 'codal' | 'indices' | 'market' | 'macro' {
+  if (key.startsWith('indices:') || key.startsWith('benchmark:')) return 'indices';
+  if (key.startsWith('board:')) return 'market';
+  if (key.startsWith('macro:') || key.startsWith('akhza:')) return 'macro';
+  if (key.startsWith('codal')) return 'codal';
+  return 'tsetmc';
+}
+
 function shouldPersistDiskCache(key: string): boolean {
-  return key.startsWith('full_history:') || key.startsWith('benchmark:') || key.startsWith('macro:');
+  return (
+    key.startsWith('full_history:') ||
+    key.startsWith('snapshot:') ||
+    key.startsWith('quote:') ||
+    key.startsWith('orderflow') ||
+    key.startsWith('benchmark:') ||
+    key.startsWith('indices:') ||
+    key.startsWith('board:') ||
+    key.startsWith('macro:') ||
+    key.startsWith('tsetmc_search:') ||
+    key.startsWith('shareholders:') ||
+    key.startsWith('options:') ||
+    key.startsWith('akhza:')
+  );
 }
 
 function getCached(key: string): CacheEntry | null {
   const entry = cache.get(key);
   if (entry) {
-    if (Date.now() <= entry.expiresAt) return entry;
-    cache.delete(key);
+    return entry;
   }
   if (shouldPersistDiskCache(key)) {
     try {
       const fp = marketDiskKeyPath(key);
       if (fs.existsSync(fp)) {
         const parsed = JSON.parse(fs.readFileSync(fp, 'utf8')) as CacheEntry;
-        if (parsed && typeof parsed.expiresAt === 'number' && Date.now() <= parsed.expiresAt) {
+        if (parsed && typeof parsed === 'object' && 'data' in parsed) {
           cache.set(key, parsed);
           return parsed;
         }
@@ -55475,17 +62472,15 @@ function pruneSingleDiskDir(dirPath: string, maxAgeMs: number, maxFiles: number,
 }
 
 function pruneDiskCacheDirs(): void {
-  // .market-cache: max 7 days, 220 files, 32 MB
-  pruneSingleDiskDir(MARKET_CACHE_DIR, 7 * 24 * 60 * 60_000, 220, 32 * 1024 * 1024);
-  // .codal-cache/search: max 6 hours, 150 files, 16 MB
-  pruneSingleDiskDir(path.resolve(CODAL_CACHE_DIR, 'search'), 6 * 60 * 60_000, 150, 16 * 1024 * 1024);
-  // .codal-cache/report: max 45 days, 300 files, 64 MB
-  pruneSingleDiskDir(path.resolve(CODAL_CACHE_DIR, 'report'), 45 * 24 * 60 * 60_000, 300, 64 * 1024 * 1024);
+  // Permanent cache: no time-based expiry (0), only generous file/size caps to prevent unbounded disk usage
+  pruneSingleDiskDir(MARKET_CACHE_DIR, 0, 1200, 160 * 1024 * 1024);
+  pruneSingleDiskDir(path.resolve(CODAL_CACHE_DIR, 'search'), 0, 600, 64 * 1024 * 1024);
+  pruneSingleDiskDir(path.resolve(CODAL_CACHE_DIR, 'report'), 0, 800, 160 * 1024 * 1024);
 }
 pruneDiskCacheDirs();
 
 function setCached(key: string, data: unknown, sourceHost: string, ttlMs: number): CacheEntry {
-  if (cache.size > 280) {
+  if (cache.size > 600) {
     const firstKey = cache.keys().next().value;
     if (firstKey) cache.delete(firstKey);
   }
@@ -55921,7 +62916,6 @@ async function runWithConcurrency<T, R>(
 async function createServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', ENV_CONFIG.trustProxy);
   const trackedTimers = new Set<NodeJS.Timeout>();
   const activeSseResponses = new Set<express.Response>();
   app.use((_req, res, next) => {
@@ -56048,33 +63042,6 @@ async function createServer() {
     next();
   });
 
-  // Diagnostics: direct localhost only, or ENABLE_DEBUG_API=1 with mandatory constant-time DEBUG_API_TOKEN.
-  const timingSafeTokenMatch = (candidate: string, expected: string): boolean => {
-    if (!candidate || !expected) return false;
-    const a = Buffer.from(candidate, 'utf8');
-    const b = Buffer.from(expected, 'utf8');
-    if (a.length !== b.length) return false;
-    return nodeCrypto.timingSafeEqual(a, b);
-  };
-  app.use('/api/debug', (req, res, next) => {
-    const remote = req.socket.remoteAddress ?? '';
-    const local =
-      !req.headers['x-forwarded-for'] &&
-      ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote);
-    if (local) return next();
-    if (ENV_CONFIG.enableDebugApi) {
-      if (!ENV_CONFIG.debugApiToken) {
-        res.status(403).json({ ok: false, error: 'برای دسترسی از راه دور به عیب‌یابی، تنظیم DEBUG_API_TOKEN الزامی است.' });
-        return;
-      }
-      const hdr = String(req.headers.authorization ?? '');
-      const bearer = hdr.startsWith('Bearer ') ? hdr.slice(7).trim() : String(req.headers['x-debug-token'] ?? '').trim();
-      if (timingSafeTokenMatch(bearer, ENV_CONFIG.debugApiToken)) return next();
-      res.status(401).json({ ok: false, error: 'توکن عیب‌یابی نامعتبر است.' });
-      return;
-    }
-    res.status(403).json({ ok: false, error: 'دسترسی به عیب‌یابی غیرفعال است.' });
-  });
   app.use('/api/codal/parse-pdf', express.raw({ type: ['application/pdf', 'application/octet-stream'], limit: '15mb' }));
   app.use(express.json({ limit: '22mb' }));
   app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -56106,6 +63073,13 @@ async function createServer() {
       read('https://old.tsetmc.com/tsev2/data/MarketWatchInit.aspx?h=0&r=0'),
       read('https://old.tsetmc.com/tsev2/data/ClientTypeAll.aspx'),
     ]);
+    const flows = new Map<string, string[]>();
+    if (clients.status === 'fulfilled') {
+      for (const line of clients.value.split(';')) {
+        const c = line.split(',');
+        if (c.length >= 9) flows.set(c[0].trim(), c);
+      }
+    }
     if (watch.status === 'rejected') {
       try {
         const q = [1, 2, 4].map((t, i) => `paperTypes%5B${i}%5D=${t}`).join('&');
@@ -56127,13 +63101,6 @@ async function createServer() {
         if (alt.length) return void res.json({ ok: true, rows: alt, fetchedAt: new Date().toISOString() });
       } catch { /* پیام خطای زیر */ }
       return void res.status(502).json({ ok: false, error: 'دیده‌بان TSETMC در دسترس نیست. اتصال اینترنت، فایروال و VPN را بررسی کنید.' });
-    }
-    const flows = new Map<string, string[]>();
-    if (clients.status === 'fulfilled') {
-      for (const line of clients.value.split(';')) {
-        const c = line.split(',');
-        if (c.length >= 9) flows.set(c[0].trim(), c);
-      }
     }
     const rows = (watch.value.split('@')[2] ?? '').split(';').flatMap((line) => {
       const c = line.split(',');
@@ -56173,7 +63140,6 @@ async function createServer() {
     const allowedMirrors = Array.from(ALLOWED_HOSTS);
     res.json({
       ok: true,
-      proxyConfigured: Boolean(getValidatedProxyBase()),
       allowedMirrors,
       mirrorCount: allowedMirrors.length,
       marketPhase: getTehranMarketPhase(),
@@ -56336,111 +63302,43 @@ async function createServer() {
     res.json(payload);
   });
 
-  // Safe diagnostics endpoint for Debug Mode (never exposes proxy credentials/URL path)
-  app.get('/api/debug/logs', (req, res) => {
-    const sym = typeof req.query.symbol === 'string' ? req.query.symbol.trim() : '';
-    const audit = sym
-      ? codalAuditBySymbol.get(sym) ?? null
-      : Array.from(codalAuditBySymbol.values()).sort((a, b) =>
-          b.scannedAt.localeCompare(a.scannedAt),
-        )[0] ?? null;
-
-    res.json({
-      ok: true,
-      proxyConfigured: Boolean(getValidatedProxyBase()),
-      proxyHostMasked: getMaskedProxyHost(),
-      allowedMirrors: Array.from(ALLOWED_HOSTS),
-      cacheSize: cache.size + httpCache.size,
-      uptimeSec: Math.round((Date.now() - SERVER_BOOT_MS) / 1000),
-      nodeVersion: process.version,
-      serverTime: new Date().toISOString(),
-      circuitBreakers: serializeCircuits(),
-      engineTelemetry: serializeEngineTelemetry(),
-      codalAudit: audit,
-      logs: serverDebugLogs,
-    });
-  });
-
-  app.post('/api/debug/engine/reset', (req, res) => {
-    const rawAction = typeof req.body?.action === 'string' ? req.body.action.trim() : 'all';
-    const action = ['cache', 'profiles', 'pacing', 'all'].includes(rawAction) ? rawAction : 'all';
-    const rawHost = typeof req.body?.host === 'string' ? req.body.host.trim() : '';
-    const host = rawHost && ALLOWED_HOSTS.has(rawHost) ? rawHost : undefined;
-    resetEngineState(action, host);
-    pushServerDebug({
-      level: 'info',
-      category: 'ENGINE',
-      target: host ?? 'all-hosts',
-      status: action.toUpperCase(),
-      detail: `بازنشانی موتور داده (${action}${host ? ` · ${host}` : ''}) انجام شد`,
-    });
-    res.json({ ok: true, action, host: host ?? null, engineTelemetry: serializeEngineTelemetry() });
-  });
-
-  app.post('/api/debug/circuits/reset', (req, res) => {
-    const key = typeof req.body?.key === 'string' ? req.body.key.trim() : '';
-    if (key) {
-      hostCircuits.delete(key);
-      pushServerDebug({
-        level: 'info',
-        category: 'CIRCUIT',
-        target: key,
-        status: 'CLOSED',
-        detail: `مدارشکن اندپوینت ${key} به‌صورت دستی بازنشانی شد`,
-      });
-    } else {
-      hostCircuits.clear();
-      pushServerDebug({
-        level: 'info',
-        category: 'CIRCUIT',
-        target: 'all-endpoints',
-        status: 'CLOSED',
-        detail: 'تمام مدارشکن‌های اندپوینت‌ها به‌صورت دستی بازنشانی شدند',
-      });
-    }
-    res.json({ ok: true, circuitBreakers: serializeCircuits() });
-  });
-
-  app.delete('/api/debug/logs', (_req, res) => {
-    serverDebugLogs.length = 0;
-    hostCircuits.clear();
-    pushServerDebug({
-      level: 'info',
-      category: 'SYSTEM',
-      target: 'debug-buffer',
-      detail: 'لاگ‌های دیباگ سرور و وضعیت مدارشکن‌ها توسط کاربر بازنشانی شدند',
-    });
-    res.json({ ok: true });
-  });
-
-  // Real live reachability probe against official TSETMC & Codal mirrors (always bypasses circuit breaker)
+  // Real live reachability probe against all integrated TSETMC, TSE & Codal hosts (always bypasses circuit breaker)
   app.get('/api/market/probe', async (_req, res) => {
     const targets = [
-      { id: 'cdn.tsetmc.com', url: 'https://cdn.tsetmc.com/api/Instrument/GetInstrumentSearch/%D9%81%D9%88%D9%84%D8%A7%D8%AF' },
-      { id: 'old.tsetmc.com', url: 'https://old.tsetmc.com/tsev2/data/search.aspx?s=%D9%81%D9%88%D9%84%D8%A7%D8%AF' },
-      { id: 'search.codal.ir', url: 'https://search.codal.ir/api/search/v2/q?&Symbol=%D9%81%D9%88%D9%84%D8%A7%D8%AF&PageNumber=1' },
+      { id: 'cdn.tsetmc.com', label: 'TSETMC API', category: 'market', url: 'https://cdn.tsetmc.com/api/Instrument/GetInstrumentSearch/%D9%81%D9%88%D9%84%D8%A7%D8%AF' },
+      { id: 'webgw.tse.ir', label: 'بورس تهران (TSE)', category: 'market', url: 'https://webgw.tse.ir/InstrumentProvider/api/v1/Instrument/LiveInstrumentByIdQuery/fa?InstrumentId=IRO1FOLD0001' },
+      { id: 'search.codal.ir', label: 'جستجوی کدال', category: 'codal', url: 'https://search.codal.ir/api/search/v2/q?&Symbol=%D9%81%D9%88%D9%84%D8%A7%D8%AF&PageNumber=1' },
+      { id: 'codal.ir', label: 'پرتال کدال', category: 'codal', url: 'https://codal.ir/' },
+      { id: 'excel.codal.ir', label: 'دانلود اکسل کدال', category: 'codal', url: 'https://excel.codal.ir/' },
     ];
 
     const checks = await Promise.all(
       targets.map(async (t) => {
         const started = Date.now();
         try {
-          await fetchAllowlistedText(t.url, undefined, PROBE_TIMEOUT_MS, {
+          await fetchAllowlistedText(t.url, t.category === 'codal' ? 'https://codal.ir/' : 'https://tsetmc.com/', PROBE_TIMEOUT_MS, {
             bypassCircuit: true,
             maxRetries: 0,
           });
           return {
             host: t.id,
+            label: t.label,
+            category: t.category,
             reachable: true,
             latencyMs: Date.now() - started,
             circuitState: getWorstHostCircuitState(t.id),
           };
         } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Timeout';
+          // 403/404 from root portal endpoints means host IS network-reachable
+          const isHttpReachable = /HTTP\s+(400|401|403|404|405)/.test(msg);
           return {
             host: t.id,
-            reachable: false,
+            label: t.label,
+            category: t.category,
+            reachable: isHttpReachable,
             latencyMs: Date.now() - started,
-            reason: err instanceof Error ? err.message : 'Timeout',
+            reason: isHttpReachable ? undefined : msg,
             circuitState: getWorstHostCircuitState(t.id),
           };
         }
@@ -56449,7 +63347,6 @@ async function createServer() {
 
     res.json({
       ok: checks.some((c) => c.reachable),
-      proxyConfigured: Boolean(getValidatedProxyBase()),
       checkedAt: new Date().toISOString(),
       circuitBreakers: serializeCircuits(),
       mirrors: checks,
@@ -56504,7 +63401,6 @@ async function createServer() {
 
     res.json({
       ok: liveCount + cachedCount > 0,
-      proxyConfigured: Boolean(getValidatedProxyBase()),
       liveCount,
       cachedCount,
       totalCount: outcomes.length,
@@ -56536,6 +63432,163 @@ async function createServer() {
     res.on('error', cleanup);
   });
 
+  // Canonical TSE/IFB index directory (extended live via GetIndexB1LastAll)
+  const CANONICAL_INDICES: Array<{ insCode: string; symbol: string; name: string; market: string; isIndex: true }> = [
+    { insCode: '32097828799138957', symbol: 'شاخص کل', name: 'شاخص کل بورس (TEDPIX)', market: 'شاخص بورس', isIndex: true },
+    { insCode: '67130298613737946', symbol: 'شاخص هم‌وزن', name: 'شاخص کل هم‌وزن بورس', market: 'شاخص بورس', isIndex: true },
+    { insCode: '5798407199416601', symbol: 'شاخص قیمت', name: 'شاخص قیمت (وزنی-ارزشی)', market: 'شاخص بورس', isIndex: true },
+    { insCode: '8384385859414435', symbol: 'قیمت هم‌وزن', name: 'شاخص قیمت (هم‌وزن)', market: 'شاخص بورس', isIndex: true },
+    { insCode: '49579049405614711', symbol: 'آزاد شناور', name: 'شاخص آزاد شناور', market: 'شاخص بورس', isIndex: true },
+    { insCode: '62752761908615603', symbol: 'بازار اول', name: 'شاخص بازار اول', market: 'شاخص بورس', isIndex: true },
+    { insCode: '71704845530629737', symbol: 'بازار دوم', name: 'شاخص بازار دوم', market: 'شاخص بورس', isIndex: true },
+    { insCode: '43754960038275285', symbol: 'شاخص صنعت', name: 'شاخص صنعت', market: 'شاخص بورس', isIndex: true },
+    { insCode: '10523825119011581', symbol: '۳۰ شرکت بزرگ', name: 'شاخص ۳۰ شرکت بزرگ', market: 'شاخص بورس', isIndex: true },
+    { insCode: '46342955726788357', symbol: '۵۰ شرکت فعال', name: 'شاخص ۵۰ شرکت فعال‌تر', market: 'شاخص بورس', isIndex: true },
+    { insCode: '43685683301327984', symbol: 'فرابورس', name: 'شاخص کل فرابورس (IFX)', market: 'شاخص فرابورس', isIndex: true },
+    { insCode: '21667028265850215', symbol: 'هم‌وزن فرابورس', name: 'شاخص هم‌وزن فرابورس', market: 'شاخص فرابورس', isIndex: true },
+  ];
+  const knownIndexCodes = new Set<string>(CANONICAL_INDICES.map((x) => x.insCode));
+
+  async function fetchAllMarketIndices(force = false): Promise<Array<{ insCode: string; symbol: string; name: string; market: string; isIndex: true; closePrice?: number; prevClosePrice?: number }>> {
+    const cacheKey = 'indices:all';
+    if (!force) {
+      const cached = getCached(cacheKey);
+      if (cached && Array.isArray(cached.data) && cached.data.length > 0) {
+        for (const it of cached.data as Array<{ insCode?: string }>) {
+          if (it?.insCode) knownIndexCodes.add(String(it.insCode));
+        }
+        return cached.data as Array<{ insCode: string; symbol: string; name: string; market: string; isIndex: true; closePrice?: number; prevClosePrice?: number }>;
+      }
+    }
+    const merged = new Map<string, { insCode: string; symbol: string; name: string; market: string; isIndex: true; closePrice?: number; prevClosePrice?: number }>();
+    for (const c of CANONICAL_INDICES) merged.set(c.insCode, { ...c });
+    const settled = await Promise.allSettled([
+      fetchAllowlistedJson('https://cdn.tsetmc.com/api/Index/GetIndexB1LastAll/All/1', 'https://tsetmc.com/', 10_000),
+      fetchAllowlistedJson('https://cdn.tsetmc.com/api/Index/GetIndexB1LastAll/All/2', 'https://tsetmc.com/', 10_000),
+    ]);
+    let gotLive = false;
+    settled.forEach((res, idx) => {
+      if (res.status !== 'fulfilled') return;
+      const rows = (res.value.data as { indexB1?: Array<Record<string, unknown>> })?.indexB1 ?? [];
+      if (!Array.isArray(rows) || rows.length === 0) return;
+      gotLive = true;
+      const mkt = idx === 0 ? 'شاخص بورس' : 'شاخص فرابورس';
+      for (const r of rows) {
+        const code = String(r.insCode ?? '').trim();
+        if (!isValidInsCode(code)) continue;
+        const name = normalizePersianText(String(r.lVal30 ?? r.lVal18AFC ?? ''));
+        if (!name) continue;
+        const closePrice = Number(r.xDrNivJIdx004 ?? r.xNivInuClMresIbs ?? 0);
+        const change = Number(r.xVarIdxJRfV ?? 0);
+        const prevClosePrice = closePrice > 0 && Number.isFinite(change) ? closePrice - change : undefined;
+        knownIndexCodes.add(code);
+        merged.set(code, {
+          insCode: code,
+          symbol: name.length > 22 ? name.slice(0, 22).trim() : name,
+          name,
+          market: mkt,
+          isIndex: true,
+          closePrice: closePrice > 0 ? closePrice : undefined,
+          prevClosePrice: prevClosePrice && prevClosePrice > 0 ? prevClosePrice : undefined,
+        });
+      }
+    });
+    const list = [...merged.values()];
+    if (gotLive) {
+      setCached(cacheKey, list, 'cdn.tsetmc.com', 365 * 24 * 60 * 60_000);
+    }
+    return list;
+  }
+
+  app.get('/api/tsetmc/indices', async (req, res) => {
+    const force = req.query.force === '1';
+    try {
+      const items = await fetchAllMarketIndices(force);
+      res.json({ ok: true, count: items.length, items });
+    } catch {
+      res.json({ ok: true, count: CANONICAL_INDICES.length, items: CANONICAL_INDICES });
+    }
+  });
+
+  // Server Cache Inspection & Per-Source Clear Endpoints
+  function listDirStats(dirPath: string): Array<{ file: string; full: string; bytes: number }> {
+    const out: Array<{ file: string; full: string; bytes: number }> = [];
+    try {
+      if (!fs.existsSync(dirPath)) return out;
+      for (const name of fs.readdirSync(dirPath)) {
+        if (!name.endsWith('.json')) continue;
+        const full = path.resolve(dirPath, name);
+        if (!full.startsWith(dirPath + path.sep)) continue;
+        try {
+          const st = fs.statSync(full);
+          if (st.isFile()) out.push({ file: name, full, bytes: st.size });
+        } catch { /* ignore */ }
+      }
+    } catch { /* ignore */ }
+    return out;
+  }
+
+  app.get('/api/cache/stats', (_req, res) => {
+    const scopes: Record<string, { files: number; bytes: number }> = {
+      tsetmc: { files: 0, bytes: 0 },
+      codal: { files: 0, bytes: 0 },
+      indices: { files: 0, bytes: 0 },
+      market: { files: 0, bytes: 0 },
+      macro: { files: 0, bytes: 0 },
+    };
+    for (const f of listDirStats(MARKET_CACHE_DIR)) {
+      const sc = f.file.startsWith('indices_') || f.file.startsWith('benchmark_')
+        ? 'indices'
+        : f.file.startsWith('board_')
+          ? 'market'
+          : f.file.startsWith('macro_') || f.file.startsWith('akhza_')
+            ? 'macro'
+            : 'tsetmc';
+      scopes[sc].files += 1;
+      scopes[sc].bytes += f.bytes;
+    }
+    for (const sub of ['search', 'report']) {
+      for (const f of listDirStats(path.resolve(CODAL_CACHE_DIR, sub))) {
+        scopes.codal.files += 1;
+        scopes.codal.bytes += f.bytes;
+      }
+    }
+    res.json({ ok: true, scopes });
+  });
+
+  app.post('/api/cache/clear', (req, res) => {
+    const rawScope = String(req.query.scope ?? req.body?.scope ?? 'all').toLowerCase();
+    const allowed = new Set(['tsetmc', 'codal', 'indices', 'market', 'macro', 'all']);
+    const scope = allowed.has(rawScope) ? rawScope : 'all';
+    let removed = 0;
+    for (const k of [...cache.keys()]) {
+      if (scope === 'all' || serverCacheScopeOfKey(k) === scope) {
+        cache.delete(k);
+        removed += 1;
+      }
+    }
+    for (const f of listDirStats(MARKET_CACHE_DIR)) {
+      const sc = f.file.startsWith('indices_') || f.file.startsWith('benchmark_')
+        ? 'indices'
+        : f.file.startsWith('board_')
+          ? 'market'
+          : f.file.startsWith('macro_') || f.file.startsWith('akhza_')
+            ? 'macro'
+            : 'tsetmc';
+      if (scope === 'all' || sc === scope) {
+        try { fs.unlinkSync(f.full); removed += 1; } catch { /* ignore */ }
+      }
+    }
+    if (scope === 'all' || scope === 'codal') {
+      for (const sub of ['search', 'report']) {
+        for (const f of listDirStats(path.resolve(CODAL_CACHE_DIR, sub))) {
+          try { fs.unlinkSync(f.full); removed += 1; } catch { /* ignore */ }
+        }
+      }
+    }
+    res.json({ ok: true, scope, removed });
+  });
+
   app.get('/api/tsetmc/search', async (req, res) => {
     const q = sanitizeTextQuery(req.query.q, 32);
     if (!q) {
@@ -56545,11 +63598,17 @@ async function createServer() {
 
     const nq = canonicalSymbolKey(q);
     const cacheKey = `tsetmc_search:${nq}`;
-    const cached = getCached(cacheKey);
+    const force = req.query.force === '1';
+    const cached = !force ? getCached(cacheKey) : null;
     if (cached) {
       res.json({ ok: true, source: 'cached', sourceHost: cached.sourceHost, items: cached.data });
       return;
     }
+
+    // Match all TSE/IFB indices in parallel with regular instrument search
+    const indexMatches = (await fetchAllMarketIndices(false).catch(() => CANONICAL_INDICES))
+      .filter((idx) => canonicalSymbolKey(idx.symbol).includes(nq) || canonicalSymbolKey(idx.name).includes(nq))
+      .slice(0, 8);
 
     try {
       // هر دو املای فارسی و عربی هم‌زمان پرسیده می‌شود
@@ -56567,7 +63626,7 @@ async function createServer() {
         const base = sym === nq ? 100 : sym.startsWith(nq) ? 70 : sym.includes(nq) ? 50 : nm.includes(nq) ? 30 : 0;
         return base + (i.active ? 10 : 0) - (/\d$/.test(sym) ? 15 : 0) - (/^اختیار/.test(nm) ? 40 : 0) - sym.length / 100;
       };
-      const items = [...new Map(ok
+      const stockItems = [...new Map(ok
         .flatMap((r) => (r.data as { instrumentSearch?: Array<Record<string, unknown>> })?.instrumentSearch ?? [])
         .map((item) => [String(item.insCode ?? ''), {
           insCode: String(item.insCode ?? ''),
@@ -56575,12 +63634,14 @@ async function createServer() {
           name: normalizePersianText(String(item.lVal30 ?? '')),
           market: normalizePersianText(String(item.flowTitle ?? item.cGrValCot ?? '')),
           active: item.lastDate === undefined || Number(item.lastDate) === 1,
+          isIndex: knownIndexCodes.has(String(item.insCode ?? '')),
         }])).values()]
         .filter((i) => i.insCode && i.symbol)
         .sort((x, y) => rank(y) - rank(x))
         .slice(0, 20);
+      const items = [...new Map([...indexMatches, ...stockItems].map((x) => [x.insCode, x])).values()].slice(0, 24);
 
-      setCached(cacheKey, items, sourceHost, 600_000);
+      setCached(cacheKey, items, sourceHost, 365 * 24 * 60 * 60_000);
       res.json({ ok: true, source: 'live', sourceHost, items });
     } catch {
       // Fallback to classic old.tsetmc.com text search
@@ -56607,8 +63668,7 @@ async function createServer() {
         res.status(502).json({
           ok: false,
           source: 'offline',
-          proxyConfigured: Boolean(getValidatedProxyBase()),
-          error: 'سرورهای رسمی بورس ایران (TSETMC) از این شبکه پاسخگو نیستند. اگر سرور خارج از ایران است، متغیر MARKET_DATA_PROXY_URL را روی سرور تنظیم کنید.',
+          error: 'سرورهای رسمی بورس ایران (TSETMC) در حال حاضر پاسخگو نیستند. لطفاً دقایقی بعد دوباره تلاش کنید.',
           items: [],
         });
       }
@@ -56703,7 +63763,6 @@ async function createServer() {
       res.status(502).json({
         ok: false,
         source: 'offline',
-        proxyConfigured: Boolean(getValidatedProxyBase()),
         error: (codalGate.blockedUntil > Date.now() ? 'کدال به‌خاطر تعداد زیاد درخواست موقتاً محدود کرده است (429). چند دقیقه بعد خودکار دوباره تلاش می‌شود.' : 'ارتباط مستقیم با سامانه کدال (search.codal.ir) از این شبکه در دسترس نیست.'),
         letters: [],
       });
@@ -56880,7 +63939,6 @@ async function createServer() {
     }
 
     const variants = codalSymbolVariants(symbol);
-    const proxyActive = Boolean(getValidatedProxyBase());
 
     type DiskReportEntry = {
       year: string;
@@ -57122,7 +64180,6 @@ async function createServer() {
         });
         res.status(502).json({
           ok: false,
-          proxyConfigured: proxyActive,
           fetchedAt,
           financials: [],
           yearsFound: [],
@@ -57130,11 +64187,9 @@ async function createServer() {
           reportsScanned: 0,
           reportsRejected: 0,
           scanAudit: [],
-          error: proxyActive
-            ? 'سرورهای کدال حتی با رله تنظیم‌شده پاسخگو نبودند.'
-            : (codalGate.blockedUntil > Date.now()
-                ? 'کدال به‌خاطر تعداد زیاد درخواست موقتاً محدود کرده است (429). می‌توانید فایل HTML ذخیره‌شده گزارش را مستقیم آپلود کنید.'
-                : 'ارتباط مستقیم با سامانه کدال (search.codal.ir) از این شبکه در دسترس نیست. فایل HTML ذخیره‌شده گزارش (Ctrl+S) یا اکسل‌های سالانه را آپلود کنید.'),
+          error: codalGate.blockedUntil > Date.now()
+            ? 'کدال به‌خاطر تعداد زیاد درخواست موقتاً محدود کرده است (429). می‌توانید فایل HTML ذخیره‌شده گزارش را مستقیم آپلود کنید.'
+            : 'ارتباط مستقیم با سامانه کدال (search.codal.ir) از این شبکه در دسترس نیست. فایل HTML ذخیره‌شده گزارش (Ctrl+S) یا اکسل‌های سالانه را آپلود کنید.',
         });
         return;
       }
@@ -57448,7 +64503,6 @@ async function createServer() {
 
       res.json({
         ok: merged.length > 0,
-        proxyConfigured: proxyActive,
         fetchedAt,
         reportsScanned: allLetters.length,
         reportsRejected,
@@ -57476,7 +64530,6 @@ async function createServer() {
     } catch (err) {
       res.status(502).json({
         ok: false,
-        proxyConfigured: proxyActive,
         fetchedAt,
         financials: [],
         yearsFound: [],
@@ -57501,112 +64554,7 @@ async function createServer() {
   }
 
   function extractMonthlySalesFromHtmlDatasource(html: string): MonthlySalePoint[] {
-    const jsonStr = extractCodalDatasourceJson(html);
-    if (!jsonStr) return [];
-    let ds: Record<string, unknown>;
-    try {
-      ds = JSON.parse(jsonStr) as Record<string, unknown>;
-    } catch {
-      return [];
-    }
-    const sheets = Array.isArray(ds.sheets) ? (ds.sheets as Array<Record<string, unknown>>) : [];
-    const byMonth = new Map<string, { prevValue: number; curValue: number; prevYear?: string; curYear?: string }>();
-    for (const s of sheets) {
-      const sheetTitle = normalizeFaText(String(s.title_Fa ?? s.name ?? ''));
-      const tables = Array.isArray(s.tables) ? (s.tables as Array<Record<string, unknown>>) : [];
-      for (const tb of tables) {
-        const tbTitle = normalizeFaText(String(tb.title_Fa ?? ''));
-        const cells = Array.isArray(tb.cells) ? (tb.cells as Array<Record<string, unknown>>) : [];
-        if (cells.length === 0) continue;
-        const grid = new Map<number, Map<number, string>>();
-        let maxCol = 0;
-        for (const c of cells) {
-          const r = Number(c.rowSequence ?? -1);
-          const col = Number(c.columnSequence ?? -1);
-          if (r < 0 || col < 0) continue;
-          if (!grid.has(r)) grid.set(r, new Map());
-          grid.get(r)!.set(col, String(c.value ?? '').trim());
-          if (col > maxCol) maxCol = col;
-        }
-        const rows = Array.from(grid.entries()).sort((a, b) => a[0] - b[0]);
-        if (rows.length < 2) continue;
-        const unitInfo = detectUnitForSheet([
-          [sheetTitle],
-          [tbTitle],
-          ...rows.slice(0, 4).map(([, m]) => Array.from(m.values())),
-        ]);
-        const headerCorpus = rows
-          .slice(0, 5)
-          .flatMap(([, m]) => Array.from(m.values()))
-          .map((v) => normalizeFaText(v))
-          .join(' ');
-        const years = Array.from(new Set((headerCorpus.match(/139\d|14[0-2]\d/g) ?? []))).sort();
-        const prevYear = years.length >= 2 ? years[years.length - 2] : undefined;
-        const curYear = years.length >= 1 ? years[years.length - 1] : undefined;
-
-        let descCol = 0;
-        let bestHits = 0;
-        for (let col = 0; col <= Math.min(4, maxCol); col++) {
-          let hits = 0;
-          for (const [, rowMap] of rows) {
-            const label = normalizeFaText(rowMap.get(col) ?? '');
-            if (label && JALALI_MONTHS.some((m) => label.includes(normalizeFaText(m)))) hits++;
-          }
-          if (hits > bestHits) {
-            bestHits = hits;
-            descCol = col;
-          }
-        }
-
-        const salesCols: number[] = [];
-        for (let hr = 0; hr < Math.min(6, rows.length); hr++) {
-          const rowMap = rows[hr][1];
-          for (const [col, raw] of rowMap.entries()) {
-            if (col <= descCol) continue;
-            const norm = normalizeFaText(raw);
-            if (!norm) continue;
-            const isExcluded = ['تولید', 'مقدار', 'تعداد', 'حجم', 'نرخ', 'درصد', 'تغییر', 'انحراف', 'تجمعی', 'از ابتدای سال', 'انباشته', 'اصلاحات', 'تعدیل', 'برآورد'].some((ex) =>
-              norm.includes(normalizeFaText(ex)),
-            );
-            const isVal = ['مبلغ فروش', 'درامد فروش', 'جمع فروش', 'فروش ریالی'].some((kw) =>
-              norm.includes(normalizeFaText(kw)),
-            );
-            if (isVal && !isExcluded && !salesCols.includes(col)) salesCols.push(col);
-          }
-        }
-        salesCols.sort((a, b) => a - b);
-
-        const observedOrder: string[] = [];
-        for (const [, rowMap] of rows) {
-          const label = normalizeFaText(rowMap.get(descCol) ?? '');
-          if (!label || label.includes('جمع') || label.includes('اصلاحات')) continue;
-          const matchedMonth = JALALI_MONTHS.find((m) => label.includes(normalizeFaText(m)));
-          if (!matchedMonth) continue;
-          if (salesCols.length === 0) continue; // Zero-Fabrication: never confuse quantity columns with sales amounts
-          const nums: number[] = [];
-          for (const c of salesCols) {
-            const n = parseFaNumber(rowMap.get(c));
-            if (n !== null && n >= 0) nums.push(n);
-          }
-          if (nums.length > 0) {
-            if (!byMonth.has(matchedMonth)) observedOrder.push(matchedMonth);
-            byMonth.set(matchedMonth, {
-              prevValue: nums.length >= 2 ? nums[0] * unitInfo.factor : 0,
-              curValue: (nums.length >= 2 ? nums[1] : nums[0]) * unitInfo.factor,
-              prevYear,
-              curYear,
-            });
-          }
-        }
-        if (observedOrder.length >= 2 && observedOrder[0] !== 'فروردین') {
-          return observedOrder.filter((m) => byMonth.has(m)).map((month) => ({ month, ...byMonth.get(month)! }));
-        }
-      }
-    }
-    return JALALI_MONTHS.filter((m) => byMonth.has(m)).map((month) => {
-      const entry = byMonth.get(month)!;
-      return { month, ...entry };
-    });
+    return extractMonthlySalesFromCodalHtml(html);
   }
 
   function isMonthlyActivityTitle(title: string): boolean {
@@ -57798,10 +64746,88 @@ async function createServer() {
   app.get('/api/market/snapshot', async (req, res) => {
     const symbol = sanitizeTextQuery(req.query.symbol, 24);
     const insCode = typeof req.query.insCode === 'string' ? req.query.insCode.trim() : '';
+    const force = req.query.force === '1';
 
     if (!symbol && !isValidInsCode(insCode)) {
       res.status(400).json({ ok: false, error: 'نماد یا شناسه شرکت نامعتبر است.' });
       return;
+    }
+
+    // Handle TSE/IFB market & industry indices cleanly via index history APIs
+    if (isValidInsCode(insCode) && (req.query.kind === 'index' || knownIndexCodes.has(insCode))) {
+      const idxCacheKey = `indices:snapshot:${insCode}`;
+      if (!force) {
+        const cachedIdx = getCached(idxCacheKey);
+        if (cachedIdx && cachedIdx.data && typeof cachedIdx.data === 'object') {
+          res.json({ ok: true, cached: true, ...(cachedIdx.data as Record<string, unknown>) });
+          return;
+        }
+      }
+      try {
+        const [allIdx, histJson] = await Promise.all([
+          fetchAllMarketIndices(false).catch(() => CANONICAL_INDICES),
+          fetchAllowlistedJson(`https://cdn.tsetmc.com/api/Index/GetIndexB2History/${insCode}`, `https://tsetmc.com/instInfo/${insCode}`, 12_000),
+        ]);
+        const meta = allIdx.find((x) => x.insCode === insCode);
+        const rows = (histJson.data as { indexB2?: Array<Record<string, unknown>> })?.indexB2 ?? [];
+        const dailyList = rows
+          .map((r) => {
+            const dEven = String(r.dEven ?? '').replace(/\D/g, '');
+            const pClosing = Number(r.xNivInuClMresIbs ?? r.xNivInuPbMresIbs ?? 0);
+            if (dEven.length !== 8 || !(pClosing > 0)) return null;
+            return {
+              dEven,
+              pClosing,
+              pDrCotVal: pClosing,
+              priceFirst: Number(r.xNivInuPbMresIbs ?? pClosing) || pClosing,
+              priceMax: Math.max(pClosing, Number(r.xNivInuPbMresIbs ?? pClosing) || pClosing),
+              priceMin: Math.min(pClosing, Number(r.xNivInuPbMresIbs ?? pClosing) || pClosing),
+              qTotTran5J: 0,
+              qTotCap: 0,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null)
+          .sort((a, b) => a.dEven.localeCompare(b.dEven))
+          .slice(-260);
+        const last = dailyList[dailyList.length - 1];
+        const prev = dailyList[dailyList.length - 2];
+        const payload = {
+          tsetmcConnected: true,
+          codalConnected: false,
+          sourceHost: histJson.sourceHost,
+          quote: {
+            closePrice: (meta && 'closePrice' in meta && meta.closePrice) || last?.pClosing || 0,
+            lastPrice: (meta && 'closePrice' in meta && meta.closePrice) || last?.pClosing || 0,
+            prevClosePrice: (meta && 'prevClosePrice' in meta && meta.prevClosePrice) || prev?.pClosing || last?.pClosing || 0,
+            dayHigh: last?.priceMax || 0,
+            dayLow: last?.priceMin || 0,
+            todayVolume: 0,
+            todayValueBillionRial: 0,
+            sourceHost: histJson.sourceHost,
+            updatedAt: new Date().toISOString(),
+          },
+          instrumentInfo: {
+            insCode,
+            symbol: meta?.symbol || symbol || insCode,
+            name: meta?.name || symbol || insCode,
+            sector: 'شاخص بازار',
+            market: meta?.market || 'شاخص بورس',
+            sharesOutstandingMillions: 0,
+          },
+          clientType: null,
+          clientHistory: [],
+          dailyList,
+          letters: [],
+          monthlySales: [],
+          fetchedAt: new Date().toISOString(),
+        };
+        setCached(idxCacheKey, payload, histJson.sourceHost, 365 * 24 * 60 * 60_000);
+        res.json({ ok: true, cached: false, ...payload });
+        return;
+      } catch {
+        res.status(502).json({ ok: false, error: 'دریافت داده شاخص از TSETMC ناموفق بود.' });
+        return;
+      }
     }
 
     const encodedSymbol = symbol ? encodeURIComponent(symbol) : '';
@@ -57920,7 +64946,6 @@ async function createServer() {
 
     res.json({
       ok: tsetmcOk || codalOk,
-      proxyConfigured: Boolean(getValidatedProxyBase()),
       tsetmcConnected: tsetmcOk,
       codalConnected: codalOk,
       webgwEnriched: Boolean(enrichment),
@@ -57957,6 +64982,43 @@ async function createServer() {
     }
 
     const referer = `https://tsetmc.com/instInfo/${insCode}`;
+    if (req.query.kind === 'index' || knownIndexCodes.has(insCode)) {
+      try {
+        const idxHistRes = await fetchAllowlistedJson(
+          `https://cdn.tsetmc.com/api/Index/GetIndexB2History/${insCode}`,
+          referer,
+          12_000,
+        );
+        const rows = (idxHistRes.data as { indexB2?: Array<Record<string, unknown>> })?.indexB2 ?? [];
+        const history = rows
+          .map((row) => {
+            const dRaw = String(row.dEven ?? '').replace(/\D/g, '');
+            const close = Number(row.xNivInuClMresIbs ?? row.xNivInuPbMresIbs ?? 0);
+            if (dRaw.length !== 8 || !(close > 0)) return null;
+            const open = Number(row.xNivInuPbMresIbs ?? close) || close;
+            return {
+              dEven: dRaw,
+              gregorian: `${dRaw.slice(0, 4)}/${dRaw.slice(4, 6)}/${dRaw.slice(6, 8)}`,
+              open,
+              high: Math.max(open, close),
+              low: Math.min(open, close),
+              close,
+              last: close,
+              volume: 0,
+              value: 0,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null)
+          .sort((a, b) => a.dEven.localeCompare(b.dEven));
+        const payload = { history, adjustEvents: [], sourceHost: idxHistRes.sourceHost, fetchedAt: new Date().toISOString() };
+        setCached(cacheKey, payload, idxHistRes.sourceHost, 365 * 24 * 60 * 60_000);
+        res.json({ ok: true, cached: false, ...payload });
+        return;
+      } catch {
+        res.status(502).json({ ok: false, error: 'دریافت تاریخچه شاخص از TSETMC ناموفق بود.' });
+        return;
+      }
+    }
     const [histRes, adjRes] = await Promise.allSettled([
       fetchAllowlistedJson(
         `https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceDailyList/${insCode}/0`,
@@ -59647,9 +66709,7 @@ async function createServer() {
     res.status(404).json({ ok: false, error: 'مسیر API یافت نشد.' });
   });
 
-  const siteUrl = /^https?:\/\/[^\s"'<>]+$/.test(process.env.APP_URL ?? '')
-    ? (process.env.APP_URL as string).replace(/\/+$/, '')
-    : '';
+  const siteUrl = '';
   const escapeHtml = (value: string): string =>
     String(value)
       .replace(/&/g, '&amp;')
@@ -60211,19 +67271,25 @@ thead .ot-sticky-col{background-color:var(--term-elevated)!important;z-index:3}
 .m3d-dupont-res strong{color:var(--term-positive)}
 
 /* === Orthant Quant Laboratory (M01-M10 Live Grid) === */
-@keyframes qlMarquee{0%{transform:translateX(0)}100%{transform:translateX(50%)}}
+@keyframes qlMarquee{0%{transform:translate3d(0,0,0)}100%{transform:translate3d(50%,0,0)}}
 @keyframes qlFlash{0%{background-color:rgba(56,189,248,.16)}100%{background-color:transparent}}
-.ql-root{display:flex;flex-direction:column;gap:8px;color:var(--term-text);min-width:0;direction:rtl}
-.ql-panel{background:var(--term-panel);border:1px solid var(--term-border);border-radius:2px}
-.ql-kpi-strip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr)) auto;gap:1px;background:var(--term-border);border:1px solid var(--term-border)}
+.ql-root{display:flex;flex-direction:column;gap:10px;color:var(--term-text);min-width:0;direction:rtl}
+.ql-panel{background:var(--term-panel);border:1px solid var(--term-border);border-radius:3px}
+.ql-kpi-strip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr)) auto;gap:1px;background:var(--term-border);border:1px solid var(--term-border);border-radius:4px;overflow:hidden}
 @media (max-width:1100px){.ql-kpi-strip{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:560px){.ql-kpi-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.ql-kpi-cell{background:var(--term-panel);padding:6px 9px;display:flex;flex-direction:column;justify-content:center;min-width:0}
-.ql-kpi-label{font-size:9.5px;color:var(--term-muted);font-family:'IBM Plex Mono','Vazirmatn',monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.02em}
-.ql-kpi-val{font-size:15px;font-weight:600;font-family:'IBM Plex Mono',monospace;font-variant-numeric:tabular-nums;line-height:1.25;white-space:nowrap}
-.ql-feed{display:flex;align-items:center;overflow:hidden;background:#070A0F;border:1px solid var(--term-border);height:26px;font-size:10.5px}
-.ql-feed-badge{background:#DC2626;color:#fff;font-family:'IBM Plex Mono',monospace;font-size:9.5px;font-weight:700;padding:0 8px;height:100%;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex-shrink:0}
-.ql-feed-track{display:flex;align-items:center;gap:20px;white-space:nowrap;padding:0 12px;animation:qlMarquee 36s linear infinite;font-family:'IBM Plex Mono','Vazirmatn',monospace}
+.ql-kpi-cell{background:var(--term-panel);padding:8px 10px;display:flex;flex-direction:column;justify-content:center;min-width:0}
+.ql-kpi-label{font-size:12px;color:var(--term-muted);font-family:'Vazirmatn','IBM Plex Mono',sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ql-kpi-val{font-size:15.5px;font-weight:600;font-family:'IBM Plex Mono',monospace;font-variant-numeric:tabular-nums;line-height:1.35;white-space:nowrap}
+.ql-feed{display:flex;align-items:stretch;overflow:hidden;background:#090F17;border:1px solid var(--term-border);border-radius:4px;min-height:38px;font-size:13px;line-height:1.5}
+.ql-feed-badge{background:#DC2626;color:#fff;font-family:'Vazirmatn',sans-serif;font-size:12px;font-weight:700;padding:0 12px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex-shrink:0}
+.ql-feed-viewport{flex:1;min-width:0;overflow:hidden;display:flex;align-items:center;direction:rtl}
+.ql-feed-track{display:inline-flex;align-items:center;white-space:nowrap;will-change:transform;animation:qlMarquee 42s linear infinite}
+.ql-feed-group{display:inline-flex;align-items:center;gap:22px;padding-inline:18px;flex-shrink:0}
+.ql-feed-item{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.ql-feed-lbl{color:#94A3B8;font-family:'Vazirmatn',sans-serif;font-weight:500}
+.ql-feed-sep{color:#475569}
+.ql-feed-val{font-weight:600;unicode-bidi:isolate}
 .ql-feed:hover .ql-feed-track{animation-play-state:paused}
 .ql-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:stretch}
 @media (max-width:1180px){.ql-grid{grid-template-columns:minmax(0,1fr)}}
@@ -60292,19 +67358,37 @@ button:focus-visible,input:focus-visible,select:focus-visible,:focus-visible{out
 .fw p{font-size:12px;margin:0}
 .fw textarea,.fw input{background:var(--term-elevated);color:var(--term-text);border:1px solid var(--term-border-strong);border-radius:var(--ot-radius);padding:8px 10px;font-size:13px}
 .fw textarea{font-family:'IBM Plex Mono',monospace;width:100%;resize:vertical}
-.fw-chips{display:flex;flex-wrap:wrap;gap:6px;padding-block:2px}
-.fw-chips button{min-height:30px;padding:0 10px;font-size:11.5px;border:1px solid var(--term-border-strong);border-radius:var(--ot-radius);background:var(--term-panel);cursor:pointer}
-.fw-chips button[aria-pressed="true"]{border-color:var(--term-accent);background:var(--term-accent-soft);font-weight:700}
+.fw-chips{display:flex;flex-wrap:wrap;gap:6px;padding-block:2px;align-items:center}
+.fw-chips button{min-height:28px;padding:0 10px;font-size:11.5px;white-space:nowrap;border:1px solid var(--term-border-strong);border-radius:var(--ot-radius);background:var(--term-panel);color:var(--term-text);cursor:pointer;transition:background-color .12s,border-color .12s}
+.fw-chips button:hover{background:var(--term-elevated);border-color:var(--term-accent)}
+.fw-chips button[aria-pressed="true"]{border-color:var(--term-accent);background:var(--term-accent-soft);color:var(--term-accent);font-weight:700}
 .fw button:disabled{opacity:.45;cursor:default}
 .fw summary{font-size:12px;cursor:pointer}
-.fw .fw-error{color:#ef4444}
-.fw-table{max-height:60vh;overflow:auto;border:1px solid var(--term-border)}
+.fw .fw-error{color:var(--term-negative)}
+.fw-table{max-height:60vh;overflow:auto;border:1px solid var(--term-border);background:var(--term-panel)}
 .fw table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}
 .fw th,.fw td{padding:6px 10px;text-align:right;border-bottom:1px solid var(--term-border)}
 .fw thead th{position:sticky;top:0;z-index:2;background:var(--term-elevated)}
 .fw td button,.fw th button{background:none;border:0;color:inherit;cursor:pointer;font-weight:700}
+.fw td button:hover,.fw th button:hover{color:var(--term-accent)}
 
-.ot-tip{position:fixed;z-index:10000;max-width:260px;padding:8px 10px;font-size:12px;line-height:1.7;background:var(--term-elevated);color:var(--term-text);border:1px solid var(--term-accent);border-radius:var(--ot-radius);pointer-events:none}
+.ot-panel{background:var(--term-panel);border:1px solid var(--term-border);border-radius:var(--ot-radius);padding:12px 14px}
+.ot-kpi-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));background:var(--term-panel);border:1px solid var(--term-border);border-radius:var(--ot-radius);overflow:hidden}
+.ot-kpi-cell{padding:9px 12px;border-left:1px solid var(--term-border);min-width:0}
+.ot-kpi-cell:last-child{border-left:0}
+.ot-kpi-label{display:block;font-size:10.5px;color:var(--term-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ot-btn{min-height:28px;padding:0 10px;font-size:11.5px;white-space:nowrap;border:1px solid var(--term-border-strong);border-radius:var(--ot-radius);background:var(--term-elevated);color:var(--term-text);cursor:pointer;transition:border-color .12s,background-color .12s}
+.ot-btn:hover:not(:disabled){border-color:var(--term-accent);background:var(--term-accent-soft)}
+.ot-btn[aria-pressed="true"]{border-color:var(--term-accent);background:var(--term-accent-soft);color:var(--term-accent);font-weight:700}
+.ot-btn:disabled{opacity:.45;cursor:default}
+.ot-input{min-height:28px;padding:4px 9px;font-size:12px;border:1px solid var(--term-border-strong);border-radius:var(--ot-radius);background:var(--term-elevated);color:var(--term-text)}
+.ot-input:focus{outline:none;border-color:var(--term-accent)}
+.ot-notice-warn{padding:8px 12px;border:1px solid rgba(245,158,11,.45);background:rgba(245,158,11,.08);border-radius:var(--ot-radius);color:var(--term-text)}
+.ot-inline-picker{display:flex;flex-direction:column;gap:12px;max-width:680px;margin:24px auto;padding:20px 22px;background:var(--term-panel);border:1px solid var(--term-border-strong);border-radius:var(--ot-radius)}
+.ot-tip{position:fixed;z-index:10000;max-width:310px;padding:8px 11px;font-size:11.5px;line-height:1.7;background:var(--term-elevated);color:var(--term-text);border:1px solid var(--term-accent);border-radius:var(--ot-radius);box-shadow:0 10px 28px -8px rgba(0,0,0,.45);pointer-events:none}
+.ot-tip-static{max-width:260px;padding:8px 10px;line-height:1.65;background:var(--term-elevated);color:var(--term-text);border:1px solid var(--term-border-strong);border-radius:var(--ot-radius);box-shadow:0 10px 24px -8px rgba(0,0,0,.45)}
+html[data-edu="on"] [data-tip]:not(button):not(input):not(select):not(textarea){text-decoration:underline dotted rgba(148,163,184,.45);text-underline-offset:3px;cursor:help}
+html[data-edu="on"] th[data-tip]{cursor:help}
 .ot-filterbar input{background:var(--term-elevated);color:var(--term-text);border:1px solid var(--term-border-strong);border-radius:var(--ot-radius);padding:4px 10px;font-size:12px}
 [class*="h-[260px]"]{height:clamp(260px,40vh,400px)}
 
@@ -60387,7 +67471,8 @@ html.dark .dark\\:hover\\:bg-\\[var\\(--term-accent\\)\\]\\/10:hover{background-
 .ot-ssr-card{padding:14px;border-radius:3px;border:1px solid #232A35;background:#12161C}
 .ot-ssr-footer{margin-top:auto;padding-top:14px;border-top:1px solid #232A35;font-size:0.82rem;color:#8B949E}`;
 
-  const cssHash = nodeCrypto.createHash('sha256').update(css).digest('hex').slice(0, 10);
+  const fullCss = `${css}\n${"/* ---- readability: clean Vazirmatn prose + IBM Plex Mono tabular numbers ---- */\nhtml { overflow-x: clip; }\nhtml body { font-family: 'Vazirmatn', 'Vazirmatn RD', Tahoma, system-ui, sans-serif; font-size: 14px; line-height: 1.72; letter-spacing: 0; overflow-x: clip; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }\nbutton, input, select, textarea, label, th, td, h1, h2, h3, h4, p, span, a { font-family: inherit; }\n.font-mono, .font-numeric, code, pre, textarea.font-mono, .ql-mono, .ql-table td.num, .ql-table th.num, .ql-kpi-val, .m3d-stat-val, .m3d-dupont-box strong, .m3d-num { font-family: 'IBM Plex Mono', 'Vazirmatn', ui-monospace, monospace !important; font-variant-numeric: tabular-nums; unicode-bidi: isolate; }\n.ql-table td.num, .ql-table th.num, .ql-formula, .m3d-field-inline .m3d-input { direction: ltr; }\n\n/* ---- dark mode contrast polish ---- */\nhtml.dark { --term-muted: #98ACC2; }\nhtml.dark .dark\\:text-\\[\\#4b6d7a\\], html.dark .dark\\:text-\\[\\#5c7f8c\\], html.dark .dark\\:text-\\[\\#6e93a0\\] { color: #94A8BE !important; }\nhtml.dark .dark\\:text-\\[\\#7da3b0\\] { color: #A6B9CE !important; }\nmain .opacity-60 { opacity: .88 !important; }\n\n/* ---- readable minimum font-size floor ---- */\n.text-\\[8\\.5px\\], .text-\\[9px\\], .text-\\[9\\.5px\\], .text-\\[10px\\], .text-\\[10\\.5px\\], .ql-kpi-label, .ql-table th, .ql-code, .ql-tag, .ql-formula, .m3d-badge, .m3d-stat-label, .m3d-field, .m3d-field-inline, .m3d-legend, .m3d-tooltip, .m3d-guide, .ot-kpi-label { font-size: 12px !important; line-height: 1.55 !important; }\n.text-\\[11px\\], .text-\\[11\\.5px\\], .text-\\[12px\\], .text-xs, .ql-table, .ql-foot, .ql-feed, .m3d-seg button, .m3d-icon-btn, .m3d-reset-btn, .m3d-pill-btn, .m3d-select, .m3d-input, .m3d-alert, .ot-btn, .ot-input, .ot-nav-page, .fw p, .fw summary { font-size: 13px !important; line-height: 1.6 !important; }\n.text-sm, .ot-nav-main { font-size: 13.5px !important; line-height: 1.62 !important; }\n.ql-table td { padding: 5px 8px !important; }\n.ql-table th { padding: 6px 8px !important; }\n.ql-kpi-val { font-size: 15.5px !important; }\n.m3d-stat-val { font-size: 16px !important; }\n\n/* ---- responsive tables & layout safety ---- */\nmain, main * { min-width: 0; }\nmain img, main canvas, main video, main svg { max-width: 100%; }\nmain .overflow-x-auto, .fw-table, .overflow-x-auto { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }\nmain table { display: table; width: 100%; border-collapse: collapse; }\nmain table th, main table td { vertical-align: middle; }\n@media (max-width: 1024px) {\n  main [class*=\"grid-cols-\"]:not([class*=\"grid-cols-1\"]):not([class*=\"grid-cols-2\"]) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }\n}\n@media (max-width: 767px) {\n  header { height: auto !important; min-height: 48px !important; max-height: none !important; }\n  .ot-tabs-bar, .ot-glass-tabs { max-height: none !important; overflow-x: auto; }\n  .ot-nav-primary, .ot-nav-pages, .ot-subtabs { -webkit-overflow-scrolling: touch; scrollbar-width: none; }\n  .ot-nav-main { min-height: 42px; padding: 0 12px; font-size: 13px !important; }\n  .ot-nav-page { min-height: 36px; padding: 0 11px; }\n  table { font-size: 12.5px !important; }\n  .m3d-canvas-wrap { height: 280px !important; min-height: 240px !important; }\n}\n@media (max-width: 600px) {\n  main [class*=\"grid-cols-\"] { grid-template-columns: minmax(0, 1fr) !important; }\n  main { padding-inline: 10px !important; }\n  input, select, textarea { font-size: 16px !important; }\n  button, select, .ot-btn { min-height: 36px; }\n  .fixed.inset-0.items-center.justify-center { padding: 8px; align-items: flex-end; }\n}\n@media (pointer: coarse) {\n  button, select, .ot-nav-page { min-height: 36px; }\n}\n\n/* ---- Perspective studio ---- */\n.psp-root { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }\n.psp-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--term-border); }\n.psp-tabs { display: flex; overflow-x: auto; max-width: 100%; }\n.psp-tabs button { padding: 10px 14px; font-size: 14px; white-space: nowrap; cursor: pointer; color: var(--term-muted); border-bottom: 2px solid transparent; }\n.psp-tabs button[aria-selected=\"true\"] { color: var(--term-text); font-weight: 700; border-bottom-color: var(--term-accent); }\n.psp-range { display: flex; gap: 8px; align-items: center; font-size: 13px; padding-bottom: 6px; }\n.psp-range select { background: #161a20; color: #e6edf3; border: 1px solid var(--term-border); padding: 4px 8px; }\n.psp-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); }\n.psp-card { border: 1px solid var(--term-border); background: #161a20; color: #e6edf3; min-width: 0; }\n.psp-wide { grid-column: 1 / -1; }\n.psp-card header { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px 0; }\n.psp-card h3 { font-size: 15px; font-weight: 700; margin: 0; }\n.psp-info { width: 28px; height: 28px; border: 1px solid #3a4452; border-radius: 50%; cursor: help; }\n.psp-note { font-size: 12.5px; color: #a8b3c1; padding: 2px 12px 8px; margin: 0; }\n.psp-stage { position: relative; height: clamp(320px, 55vh, 440px); }\n.psp-wide .psp-stage { height: clamp(360px, 65vh, 560px); }\n.psp-host, .psp-host > perspective-viewer { position: absolute; inset: 0; width: 100%; height: 100%; }\n.psp-host text, perspective-viewer text { stroke: none !important; paint-order: normal !important; }\n.psp-state { display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; min-height: 160px; padding: 16px; text-align: center; font-size: 13px; color: #a8b3c1; }\n.psp-over { position: absolute; inset: 0; background: #161a20; }\n.psp-over button { border: 1px solid var(--term-accent); padding: 6px 14px; cursor: pointer; }\n\n/* ---- Opaque sticky market table column (prevents bleed-through) ---- */\n.ot-market-table .ot-sticky-col { position: sticky; right: 0; background-color: var(--term-panel) !important; z-index: 2; box-shadow: -6px 0 12px -6px rgba(0,0,0,0.28); }\n.ot-market-table thead .ot-sticky-col { background-color: var(--term-elevated) !important; z-index: 4; }\n.ot-market-table tbody tr:hover .ot-sticky-col { background-color: var(--term-elevated) !important; }\n\n/* ---- Floating 5s Toast Popup (top-left, non-blocking) ---- */\n@keyframes otToastIn { from { opacity: 0; transform: translate3d(-18px, -14px, 0) scale(0.96); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }\n@keyframes otToastProgress { from { transform: scaleX(1); } to { transform: scaleX(0); } }\n.ot-toast { position: fixed; top: max(18px, env(safe-area-inset-top)); left: max(18px, env(safe-area-inset-left)); bottom: auto; z-index: 1200; width: min(390px, calc(100vw - 24px)); padding: 12px 14px 15px; border-radius: 10px; border: 1px solid var(--term-border); background: rgba(255,255,255,0.96); color: #0f172a; font-size: 13px; box-shadow: 0 18px 40px -12px rgba(2,6,23,0.32); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); overflow: hidden; animation: otToastIn 0.28s cubic-bezier(0.16,1,0.3,1) both; will-change: transform, opacity; }\nhtml.dark .ot-toast { background: rgba(11,17,24,0.94); color: #e2e8f0; border-color: rgba(148,163,184,0.24); box-shadow: 0 20px 44px -10px rgba(0,0,0,0.68); }\n.ot-toast-success { border-color: rgba(16,185,129,0.45) !important; }\n.ot-toast-warning { border-color: rgba(245,158,11,0.45) !important; }\n.ot-toast-info { border-color: rgba(56,189,248,0.45) !important; }\n.ot-toast-close { padding: 2px; border-radius: 6px; opacity: 0.65; cursor: pointer; flex-shrink: 0; transition: opacity 0.15s ease, transform 0.15s ease; }\n.ot-toast-close:hover { opacity: 1; transform: scale(1.08); }\n.ot-toast-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: currentColor; opacity: 0.35; transform-origin: right center; animation: otToastProgress 5s linear forwards; }\n.ot-toast-success .ot-toast-bar { background: #10b981; opacity: 0.85; }\n.ot-toast-warning .ot-toast-bar { background: #f59e0b; opacity: 0.85; }\n.ot-toast-info .ot-toast-bar { background: #38bdf8; opacity: 0.85; }\n.ot-toast-paused .ot-toast-bar { animation-play-state: paused; }\n\n/* ---- GPU-synced smooth animations & hardware containment ---- */\n@keyframes otViewEnter { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }\n.ot-view-enter { animation: otViewEnter 0.26s cubic-bezier(0.16,1,0.3,1) both; }\n.ot-tm-tile rect { transition: filter 0.18s cubic-bezier(0.16,1,0.3,1), stroke 0.18s ease, stroke-width 0.18s ease; }\n.ot-tm-tile:hover rect { filter: brightness(1.16); stroke: #f8fafc; stroke-width: 2.2; }\n.ot-panel, .ql-card, .psp-card { contain: layout style; transition: border-color 0.18s ease, transform 0.2s cubic-bezier(0.16,1,0.3,1); }\n.fw-table tbody tr { content-visibility: auto; contain-intrinsic-size: 42px; transition: background-color 0.14s ease; }\n.ot-btn, .fw-chips button, .psp-tabs button { transition: transform 0.14s cubic-bezier(0.16,1,0.3,1), background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease; }\n.ot-btn:active, .fw-chips button:active { transform: translate3d(0,0,0) scale(0.97); }\n@media (prefers-reduced-motion: reduce) { .ot-view-enter, .ot-toast, .ql-feed-track, .ot-toast-bar { animation: none !important; } .ot-tm-tile rect, .ot-btn, .fw-chips button { transition: none !important; } }\n"}`;
+  const cssHash = nodeCrypto.createHash('sha256').update(fullCss).digest('hex').slice(0, 10);
 
   const sendAsset = (assetPath: string, type: string, body: string, versionHash: string) => {
     const zipped = gzipSync(body);
@@ -60413,7 +67498,15 @@ html.dark .dark\\:hover\\:bg-\\[var\\(--term-accent\\)\\]\\/10:hover{background-
     });
   };
   sendAsset('/app.js', 'application/javascript', browserJs, jsHash);
-  sendAsset('/style.css', 'text/css', css, cssHash);
+  sendAsset('/style.css', 'text/css', fullCss, cssHash);
+  const perspectiveVendorDir = path.resolve(process.cwd(), 'node_modules/@perspective-dev');
+  if (fs.existsSync(perspectiveVendorDir)) {
+    app.use('/vendor/perspective', express.static(perspectiveVendorDir, { maxAge: '7d', fallthrough: false }));
+  } else {
+    app.use('/vendor/perspective', (_req, res) => {
+      res.status(404).type('text/plain').send('Not installed locally');
+    });
+  }
 
   const hasCachedSymbolData = (sym: string): boolean => {
     const clean = sym.trim();
@@ -60585,19 +67678,10 @@ html.dark .dark\\:hover\\:bg-\\[var\\(--term-accent\\)\\]\\/10:hover{background-
     res.status(204).end();
   });
   app.get('/robots.txt', (_req, res) => {
-    res.type('text/plain').send(
-      `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /debug/\n${siteUrl ? `Sitemap: ${siteUrl}/sitemap.xml\n` : ''}`,
-    );
+    res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /api/\n');
   });
   app.get('/sitemap.xml', (_req, res) => {
-    if (!siteUrl) return void res.status(404).type('text/plain').send('APP_URL is not configured');
-    const urls = [`${siteUrl}/`, `${siteUrl}/market`, `${siteUrl}/akhza`];
-    const body = urls
-      .map((u) => `<url><loc>${escapeHtml(u)}</loc><changefreq>daily</changefreq></url>`)
-      .join('');
-    res
-      .type('application/xml')
-      .send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${body}</urlset>`);
+    res.status(404).type('text/plain').send('Not found');
   });
   app.get('*', (req, res) => {
     const out = renderRouteHtml(req.path);
