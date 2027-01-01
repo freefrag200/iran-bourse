@@ -18915,7 +18915,7 @@ const NAV_GROUPS: Array<{
 
 const NAV_ITEM_DESCRIPTIONS: Record<NavSection, string> = {
   overview: 'چارت تکنیکال، مولتی‌چارت، اردرفلو، تمام‌صفحه و آمار کلیدی',
-  market: 'داشبورد و نقشهٔ بازار، عمق صف، صنعت‌ها، غربال و کارنامه',
+  market: 'داشبورد و نقشهٔ بازار، عمق صف، صنعت‌ها و غربال',
   funds: 'دیده‌بان تخصصی صندوق‌های سهامی، اهرمی، طلا، ثابت و شاخصی با حباب NAV',
   options: 'زنجیره اختیار معامله، یونانی‌ها، IV، Max Pain و استراتژی‌ساز تعاملی',
   research: '۱۰۶ شاخص، کنترل حسابداری، بنیش/آلتمن/مرتون، ارزش‌گذاری چندمدلی، ۹ صنعت، اقتصادسنجی و امتیاز ۸‌بعدی',
@@ -45795,6 +45795,9 @@ function TabBar<T extends string>({ label, tabs, value, onChange }: { label: str
 // ============ نقشهٔ بازار، صنعت‌ها و دیده‌بان‌های نام‌دار ============
 interface MarketRow {
   insCode: string; symbol: string; name: string; sector: string;
+  subCode?: string; prevClose?: number; lastChangePct?: number;
+  isFund?: boolean; fundCategory?: Exclude<FundCategoryId, 'all'>;
+  navPrice?: number | null; bubblePct?: number | null;
   marketValue: number; tradeValue: number; price: number; changePct: number; pe: number | null;
   buyVolI: number | null; sellVolI: number | null; buyCountI: number | null; sellCountI: number | null;
   first?: number; last?: number; high?: number; low?: number;
@@ -45870,36 +45873,786 @@ function sectorSummaries(rows: MarketRow[]): SectorRow[] {
   }).sort((a, b) => b.marketValue - a.marketValue);
 }
 
-type MapColorMetric = 'chg' | 'netflow' | 'power' | 'depth' | 'pe_diff';
-type MapSizeMetric = 'mcap' | 'value';
+type MapColorMetric = 'chg' | 'last_chg' | 'last_vs_close' | 'netflow' | 'power' | 'depth' | 'pe_diff' | 'bubble';
+type MapSizeMetric = 'mcap' | 'value' | 'volume' | 'queue' | 'equal';
+type MapAssetMode = 'stocks' | 'funds';
+type MapQuickFilter = 'all' | 'tse' | 'ifb' | 'base' | 'buyq' | 'sellq' | 'liquid';
 
-const mapColorScale = (val: number | null, metric: MapColorMetric): string => {
-  if (val === null || !Number.isFinite(val)) return 'rgba(100,116,139,0.28)';
-  if (metric === 'chg') {
-    const t = Math.min(Math.abs(val), 4) / 4;
-    const a = (0.24 + t * 0.64).toFixed(2);
-    return val > 0.05 ? `rgba(16,185,129,${a})` : val < -0.05 ? `rgba(239,68,68,${a})` : 'rgba(100,116,139,0.28)';
+function computeRowLastChangePct(r: MarketRow): number | null {
+  if (typeof r.lastChangePct === 'number' && Number.isFinite(r.lastChangePct)) return r.lastChangePct;
+  if (r.prevClose && r.prevClose > 0 && r.last && r.last > 0) return (r.last / r.prevClose - 1) * 100;
+  return Number.isFinite(r.changePct) ? r.changePct : null;
+}
+
+function computeRowLastVsClosePct(r: MarketRow): number | null {
+  if (r.price > 0 && r.last && r.last > 0) return (r.last / r.price - 1) * 100;
+  return null;
+}
+
+function computeRowQueueValue(r: MarketRow): number {
+  return Math.max(Number(r.buyQueueValue ?? 0), Number(r.sellQueueValue ?? 0));
+}
+
+function exchangeLabelOf(r: MarketRow): string {
+  if (r.isFund) return 'صندوق ETF';
+  if (r.subCode === '300') return 'بورس تهران';
+  if (r.subCode === '303') return 'فرابورس';
+  if (r.subCode === '309' || r.subCode === '313') return 'بازار پایه';
+  return 'سهام';
+}
+
+function lerpRgb(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
+  const c = Math.max(0, Math.min(1, t));
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * c),
+    Math.round(a[1] + (b[1] - a[1]) * c),
+    Math.round(a[2] + (b[2] - a[2]) * c),
+  ];
+}
+
+function rgbCss(c: [number, number, number]): string {
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+function getMapColorRange(metric: MapColorMetric): { min: number; mid: number; max: number; invert?: boolean; minLbl: string; midLbl: string; maxLbl: string } {
+  switch (metric) {
+    case 'chg':
+    case 'last_chg':
+      return { min: -4, mid: 0, max: 4, minLbl: '−۴٪', midLbl: '۰٪', maxLbl: '+۴٪' };
+    case 'last_vs_close':
+      return { min: -2.5, mid: 0, max: 2.5, minLbl: '−۲.۵٪', midLbl: '۰٪', maxLbl: '+۲.۵٪' };
+    case 'netflow':
+      return { min: -25, mid: 0, max: 25, minLbl: '−۲۵ م.ت', midLbl: '۰', maxLbl: '+۲۵ م.ت' };
+    case 'depth':
+      return { min: -85, mid: 0, max: 85, minLbl: '−۸۵٪', midLbl: '۰٪', maxLbl: '+۸۵٪' };
+    case 'power':
+      return { min: 0.35, mid: 1, max: 2.2, minLbl: '۰.۳۵×', midLbl: '۱×', maxLbl: '۲.۲×' };
+    case 'pe_diff':
+      return { min: -45, mid: 0, max: 45, invert: true, minLbl: 'گران‌تر (+۴۵٪)', midLbl: 'میانه', maxLbl: 'ارزان‌تر (−۴۵٪)' };
+    case 'bubble':
+      return { min: -6, mid: 0, max: 6, invert: true, minLbl: 'حباب (+۶٪)', midLbl: '۰٪', maxLbl: 'تخفیف (−۶٪)' };
   }
-  if (metric === 'netflow') {
-    const t = Math.min(Math.abs(val), 25) / 25;
-    const a = (0.24 + t * 0.64).toFixed(2);
-    return val > 0.01 ? `rgba(16,185,129,${a})` : val < -0.01 ? `rgba(239,68,68,${a})` : 'rgba(100,116,139,0.28)';
+}
+
+function mapColorTone(val: number | null, metric: MapColorMetric, isDark: boolean): { fill: string; text: string; subText: string; neutral?: boolean } {
+  const negDark: [number, number, number] = [210, 48, 60];
+  const neuDark: [number, number, number] = [44, 54, 68];
+  const posDark: [number, number, number] = [14, 159, 110];
+  const negLight: [number, number, number] = [196, 42, 54];
+  const neuLight: [number, number, number] = [226, 232, 240];
+  const posLight: [number, number, number] = [12, 136, 94];
+
+  if (val === null || !Number.isFinite(val)) {
+    return isDark
+      ? { fill: '#232c38', text: '#cbd5e1', subText: '#94a3b8', neutral: true }
+      : { fill: '#e2e8f0', text: '#334155', subText: '#475569', neutral: true };
   }
-  if (metric === 'depth') {
-    const t = Math.min(Math.abs(val), 85) / 85;
-    const a = (0.24 + t * 0.64).toFixed(2);
-    return val > 4 ? `rgba(16,185,129,${a})` : val < -4 ? `rgba(239,68,68,${a})` : 'rgba(100,116,139,0.28)';
+  const rng = getMapColorRange(metric);
+  let score = 0; // -1..+1 where +1 = positive/green, -1 = negative/red
+  if (val >= rng.mid) {
+    score = (val - rng.mid) / Math.max(rng.max - rng.mid, 1e-6);
+  } else {
+    score = -((rng.mid - val) / Math.max(rng.mid - rng.min, 1e-6));
   }
-  if (metric === 'power') {
-    const delta = val - 1;
-    const t = Math.min(Math.abs(delta), 1.5) / 1.5;
-    const a = (0.24 + t * 0.64).toFixed(2);
-    return delta > 0.05 ? `rgba(16,185,129,${a})` : delta < -0.05 ? `rgba(239,68,68,${a})` : 'rgba(100,116,139,0.28)';
+  if (rng.invert) score = -score;
+  score = Math.max(-1, Math.min(1, score));
+
+  const mag = Math.pow(Math.abs(score), 0.82); // richer differentiation near small moves
+  const rgb = isDark
+    ? (score >= 0 ? lerpRgb(neuDark, posDark, mag) : lerpRgb(neuDark, negDark, mag))
+    : (score >= 0 ? lerpRgb(neuLight, posLight, mag) : lerpRgb(neuLight, negLight, mag));
+  const useLightText = isDark || mag >= 0.42;
+  return {
+    fill: rgbCss(rgb),
+    text: useLightText ? '#f8fafc' : '#0f172a',
+    subText: useLightText ? 'rgba(241,245,249,0.88)' : '#334155',
+    neutral: mag < 0.08,
+  };
+}
+
+const mapColorScale = (val: number | null, metric: MapColorMetric): string =>
+  mapColorTone(val, metric, true).fill;
+
+// ============ موتور Squarified Treemap دو‌سطحی (صنعت + نماد) ============
+interface SqRect { x: number; y: number; w: number; h: number }
+interface SqPlaced<T> { item: T; rect: SqRect }
+
+function layoutSquarified<T>(items: Array<{ item: T; weight: number }>, box: SqRect): Array<SqPlaced<T>> {
+  const valid = items.filter((x) => x.weight > 0 && Number.isFinite(x.weight)).sort((a, b) => b.weight - a.weight);
+  if (!valid.length || box.w <= 0 || box.h <= 0) return [];
+  const totalWeight = valid.reduce((a, b) => a + b.weight, 0);
+  const totalArea = box.w * box.h;
+  const scaled = valid.map((x) => ({ ...x, area: (x.weight / totalWeight) * totalArea }));
+  const out: Array<SqPlaced<T>> = [];
+
+  const worst = (row: typeof scaled, sideLen: number) => {
+    if (!row.length || sideLen <= 0) return Infinity;
+    let sum = 0; let minA = Infinity; let maxA = 0;
+    for (const r of row) {
+      sum += r.area;
+      if (r.area < minA) minA = r.area;
+      if (r.area > maxA) maxA = r.area;
+    }
+    const s2 = sum * sum;
+    const w2 = sideLen * sideLen;
+    return Math.max((w2 * maxA) / Math.max(s2, 1e-6), s2 / Math.max(w2 * minA, 1e-6));
+  };
+
+  let cur = { ...box };
+  let idx = 0;
+  while (idx < scaled.length && cur.w > 0.5 && cur.h > 0.5) {
+    const horizontal = cur.w < cur.h; // place row along shorter edge
+    const side = horizontal ? cur.w : cur.h;
+    const row: typeof scaled = [scaled[idx++]];
+    let bestWorst = worst(row, side);
+    while (idx < scaled.length) {
+      const candidate = scaled[idx];
+      const nextWorst = worst([...row, candidate], side);
+      if (nextWorst <= bestWorst) {
+        row.push(candidate);
+        bestWorst = nextWorst;
+        idx++;
+      } else break;
+    }
+    const rowArea = row.reduce((a, b) => a + b.area, 0);
+    if (horizontal) {
+      const rh = Math.min(cur.h, rowArea / Math.max(cur.w, 1e-6));
+      let cx = cur.x;
+      for (const r of row) {
+        const rw = rowArea > 0 ? (r.area / rowArea) * cur.w : cur.w / row.length;
+        out.push({ item: r.item, rect: { x: cx, y: cur.y, w: rw, h: rh } });
+        cx += rw;
+      }
+      cur = { x: cur.x, y: cur.y + rh, w: cur.w, h: Math.max(0, cur.h - rh) };
+    } else {
+      const rw = Math.min(cur.w, rowArea / Math.max(cur.h, 1e-6));
+      let cy = cur.y;
+      for (const r of row) {
+        const rh = rowArea > 0 ? (r.area / rowArea) * cur.h : cur.h / row.length;
+        out.push({ item: r.item, rect: { x: cur.x, y: cy, w: rw, h: rh } });
+        cy += rh;
+      }
+      cur = { x: cur.x + rw, y: cur.y, w: Math.max(0, cur.w - rw), h: cur.h };
+    }
   }
-  // pe_diff: negative means cheaper than sector median (green!)
-  const t = Math.min(Math.abs(val), 50) / 50;
-  const a = (0.24 + t * 0.64).toFixed(2);
-  return val < -2 ? `rgba(16,185,129,${a})` : val > 2 ? `rgba(239,68,68,${a})` : 'rgba(100,116,139,0.28)';
+  return out;
+}
+
+interface NestedMapTileData {
+  row: MarketRow;
+  weight: number;
+  fill: string;
+  text: string;
+  subText: string;
+  metricText: string;
+  rawColor: number | null;
+  queueTag: 'buy' | 'sell' | null;
+  matched: boolean;
+}
+interface NestedMapGroupData {
+  sector: string;
+  weight: number;
+  changePct: number;
+  metricVal: number | null;
+  metricText: string;
+  count: number;
+  buyQ: number;
+  sellQ: number;
+  hasMatch: boolean;
+  tiles: NestedMapTileData[];
+}
+
+const NestedMarketTreemap: React.FC<{
+  groups: NestedMapGroupData[];
+  zoomedSector: string;
+  hasQuery: boolean;
+  fullscreen: boolean;
+  isDark: boolean;
+  onZoomSector: (sec: string) => void;
+  onSelectRow: (row: MarketRow) => void;
+  num: (v: number | null | undefined, d?: number) => string;
+  pct: (v: number | null | undefined, signed?: boolean) => string;
+}> = ({ groups, zoomedSector, hasQuery, fullscreen, isDark, onZoomSector, onSelectRow, num, pct }) => {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [size, setSize] = useState<{ w: number; h: number }>({ w: 960, h: 520 });
+  const [hover, setHover] = useState<{ row: MarketRow; metricText: string; x: number; y: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 40 && r.height > 40) setSize({ w: Math.floor(r.width), h: Math.floor(r.height) });
+    };
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (ro) ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', measure); };
+  }, [fullscreen, zoomedSector]);
+
+  const placedGroups = useMemo(() => {
+    if (!groups.length || size.w < 40 || size.h < 40) return [];
+    const pad = 2;
+    const outer: SqRect = { x: pad, y: pad, w: size.w - pad * 2, h: size.h - pad * 2 };
+    if (zoomedSector && groups.length === 1) {
+      const g = groups[0];
+      const tiles = layoutSquarified(g.tiles.map((t) => ({ item: t, weight: t.weight })), outer);
+      return [{ group: g, rect: outer, headerH: 0, tiles }];
+    }
+    const gRects = layoutSquarified(groups.map((g) => ({ item: g, weight: g.weight })), outer);
+    return gRects.map(({ item: g, rect }) => {
+      const showHeader = rect.w >= 54 && rect.h >= 34;
+      const headerH = showHeader ? (rect.h >= 72 ? 21 : 17) : 0;
+      const inner: SqRect = {
+        x: rect.x + 1.5,
+        y: rect.y + headerH + 1,
+        w: Math.max(0, rect.w - 3),
+        h: Math.max(0, rect.h - headerH - 2.5),
+      };
+      const tiles = inner.w > 2 && inner.h > 2
+        ? layoutSquarified(g.tiles.map((t) => ({ item: t, weight: t.weight })), inner)
+        : [];
+      return { group: g, rect, headerH, tiles };
+    });
+  }, [groups, size.w, size.h, zoomedSector]);
+
+  const handleMove = (e: React.MouseEvent, row: MarketRow, metricText: string) => {
+    const r = wrapRef.current?.getBoundingClientRect();
+    if (!r) return;
+    setHover({ row, metricText, x: e.clientX - r.left, y: e.clientY - r.top });
+  };
+
+  const borderOuter = isDark ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.18)';
+  const headerBg = isDark ? 'rgba(15,23,36,0.94)' : 'rgba(241,245,249,0.96)';
+  const tileStroke = isDark ? '#0b0e11' : '#ffffff';
+  const accentColor = isDark ? '#f59e0b' : '#0f4c81';
+
+  return (
+    <div
+      ref={wrapRef}
+      dir="ltr"
+      className={`ot-ntm-wrap relative w-full select-none overflow-hidden rounded-[4px] border ${fullscreen ? 'ot-ntm-wrap-full' : ''}`}
+      style={{
+        borderColor: 'var(--term-border-strong)',
+        backgroundColor: 'var(--term-bg)',
+        height: fullscreen ? undefined : 'clamp(420px, 66vh, 680px)',
+      }}
+      onMouseLeave={() => setHover(null)}
+    >
+      <svg width={size.w} height={size.h} viewBox={`0 0 ${size.w} ${size.h}`} className="block w-full h-full">
+        {placedGroups.map(({ group: g, rect, headerH, tiles }) => {
+          const clipHeadId = `ntmh-${Math.round(rect.x)}-${Math.round(rect.y)}-${Math.round(rect.w)}`;
+          const groupDimmed = hasQuery && !g.hasMatch;
+          const showCount = rect.w >= 150;
+          const chgColor = g.changePct > 0.05 ? (isDark ? '#34d399' : '#047857') : g.changePct < -0.05 ? (isDark ? '#fb7185' : '#b91c1c') : 'var(--term-muted)';
+          const maxHeadChars = Math.max(4, Math.floor((rect.w - (showCount ? 64 : 18)) / 6.2));
+          const shortSector = g.sector.length > maxHeadChars ? `${g.sector.slice(0, Math.max(3, maxHeadChars - 1))}…` : g.sector;
+          return (
+            <g key={g.sector} style={{ opacity: groupDimmed ? 0.35 : 1, transition: 'opacity 140ms ease' }}>
+              <rect
+                x={rect.x + 0.5}
+                y={rect.y + 0.5}
+                width={Math.max(rect.w - 1, 1)}
+                height={Math.max(rect.h - 1, 1)}
+                rx={2}
+                fill={isDark ? '#0f141c' : '#f8fafc'}
+                stroke={hasQuery && g.hasMatch ? accentColor : borderOuter}
+                strokeWidth={hasQuery && g.hasMatch ? 1.5 : 1}
+              />
+              {headerH > 0 && (
+                <g
+                  className="ot-ntm-head"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => onZoomSector(g.sector)}
+                >
+                  <defs>
+                    <clipPath id={clipHeadId}>
+                      <rect x={rect.x + 2} y={rect.y + 1} width={Math.max(rect.w - 4, 1)} height={headerH} />
+                    </clipPath>
+                  </defs>
+                  <rect
+                    x={rect.x + 1}
+                    y={rect.y + 1}
+                    width={Math.max(rect.w - 2, 1)}
+                    height={headerH - 0.5}
+                    fill={headerBg}
+                  />
+                  <g clipPath={`url(#${clipHeadId})`}>
+                    <text
+                      x={rect.x + rect.w - 5}
+                      y={rect.y + headerH / 2 + 0.5}
+                      textAnchor="end"
+                      dominantBaseline="central"
+                      fontSize={headerH >= 20 ? 11 : 10}
+                      fontWeight={700}
+                      fill={isDark ? '#e6edf3' : '#0f172a'}
+                      style={{ fontFamily: 'Vazirmatn, Tahoma, sans-serif', direction: 'rtl' }}
+                    >
+                      {shortSector}
+                    </text>
+                    {rect.w >= 115 && (
+                      <text
+                        x={rect.x + 5}
+                        y={rect.y + headerH / 2 + 0.5}
+                        textAnchor="start"
+                        dominantBaseline="central"
+                        fontSize={9.5}
+                        fontWeight={600}
+                        fill={chgColor}
+                        style={{ fontFamily: 'IBM Plex Mono, monospace' }}
+                      >
+                        {`${g.changePct >= 0 ? '+' : ''}${g.changePct.toFixed(1)}%${showCount ? ` · ${g.count}` : ''}`}
+                      </text>
+                    )}
+                  </g>
+                </g>
+              )}
+              {tiles.map(({ item: t, rect: tr }) => {
+                const rw = Math.max(tr.w - 1, 0.5);
+                const rh = Math.max(tr.h - 1, 0.5);
+                const tx = tr.x + 0.5;
+                const ty = tr.y + 0.5;
+                const showSym = rw >= 26 && rh >= 16;
+                const showVal = rw >= 40 && rh >= 32;
+                const showExtra = rw >= 76 && rh >= 52 && t.queueTag !== null;
+                const fontSize = Math.max(9.2, Math.min(16, Math.min(rw / 4.8, rh / 2.6)));
+                const metricSize = Math.max(8.5, Math.min(12, fontSize - 1.5));
+                const maxSymChars = Math.max(2, Math.floor((rw - 5) / (fontSize * 0.62)));
+                const symLabel = t.row.symbol.length > maxSymChars ? t.row.symbol.slice(0, maxSymChars) : t.row.symbol;
+                const dimmed = hasQuery && !t.matched;
+                const queueStroke = t.queueTag === 'buy' ? '#34d399' : t.queueTag === 'sell' ? '#fb7185' : null;
+                const clipId = `ntmt-${Math.round(tx * 2)}-${Math.round(ty * 2)}`;
+                const cy = ty + rh / 2;
+                const symY = showVal ? cy - metricSize * 0.58 - (showExtra ? 5 : 0) : cy;
+                const valY = cy + fontSize * 0.52 - (showExtra ? 5 : 0);
+                return (
+                  <g
+                    key={t.row.insCode || t.row.symbol}
+                    className="ot-tm-tile"
+                    style={{ cursor: 'pointer', opacity: dimmed ? 0.22 : 1, transition: 'opacity 140ms ease' }}
+                    onMouseMove={(e) => handleMove(e, t.row, t.metricText)}
+                    onClick={() => onSelectRow(t.row)}
+                  >
+                    <defs>
+                      <clipPath id={clipId}>
+                        <rect x={tx + 1} y={ty + 1} width={Math.max(rw - 2, 1)} height={Math.max(rh - 2, 1)} />
+                      </clipPath>
+                    </defs>
+                    <rect
+                      x={tx}
+                      y={ty}
+                      width={rw}
+                      height={rh}
+                      rx={1.5}
+                      fill={t.fill}
+                      stroke={hasQuery && t.matched ? accentColor : tileStroke}
+                      strokeWidth={hasQuery && t.matched ? 2 : 0.9}
+                    />
+                    {queueStroke && rw >= 14 && rh >= 14 && (
+                      <rect
+                        x={tx + 1.2}
+                        y={ty + 1.2}
+                        width={Math.max(rw - 2.4, 1)}
+                        height={Math.max(rh - 2.4, 1)}
+                        rx={1}
+                        fill="none"
+                        stroke={queueStroke}
+                        strokeWidth={1.3}
+                        strokeOpacity={0.9}
+                        style={{ pointerEvents: 'none' }}
+                      />
+                    )}
+                    {showSym && (
+                      <g clipPath={`url(#${clipId})`} style={{ pointerEvents: 'none' }}>
+                        <text
+                          x={tx + rw / 2}
+                          y={symY}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fill={t.text}
+                          fontSize={fontSize}
+                          fontWeight={700}
+                          style={{ fontFamily: 'Vazirmatn, Tahoma, sans-serif' }}
+                        >
+                          {symLabel}
+                        </text>
+                        {showVal && (
+                          <text
+                            x={tx + rw / 2}
+                            y={valY}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fill={t.subText}
+                            fontSize={metricSize}
+                            fontWeight={600}
+                            style={{ fontFamily: 'IBM Plex Mono, monospace' }}
+                          >
+                            {t.metricText}
+                          </text>
+                        )}
+                        {showExtra && (
+                          <text
+                            x={tx + rw / 2}
+                            y={valY + metricSize + 2.5}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fill={t.text}
+                            fontSize={9.5}
+                            fontWeight={700}
+                            style={{ fontFamily: 'Vazirmatn, Tahoma, sans-serif' }}
+                          >
+                            {t.queueTag === 'buy' ? 'صف خرید' : 'صف فروش'}
+                          </text>
+                        )}
+                      </g>
+                    )}
+                  </g>
+                );
+              })}
+            </g>
+          );
+        })}
+      </svg>
+
+      {/* Viewport-clamped live hover tooltip */}
+      {hover && (() => {
+        const r = hover.row;
+        const nm = computeRowNetMoney(r);
+        const pw = computeRowPower(r);
+        const dp = computeRowDepthImbalance(r);
+        const lastChg = computeRowLastChangePct(r);
+        const lvc = computeRowLastVsClosePct(r);
+        const tipW = 246;
+        const left = hover.x + 16 + tipW > size.w ? Math.max(8, hover.x - tipW - 14) : hover.x + 16;
+        const top = Math.max(8, Math.min(size.h - 210, hover.y - 14));
+        return (
+          <div
+            dir="rtl"
+            className="ot-tip-static pointer-events-none absolute z-30 text-xs space-y-1 shadow-xl"
+            style={{ left, top, width: tipW }}
+          >
+            <div className="flex items-start justify-between gap-2 border-b pb-1" style={{ borderColor: 'var(--term-border)' }}>
+              <div className="min-w-0">
+                <div className="font-bold truncate" style={{ color: 'var(--term-accent)' }}>{r.symbol}</div>
+                <div className="text-[10.5px] opacity-75 truncate">{r.name}</div>
+              </div>
+              <span className="text-[10px] px-1.5 py-0.5 rounded shrink-0" style={{ background: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                {exchangeLabelOf(r)}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
+              <span style={{ color: 'var(--term-muted)' }}>پایانی:</span>
+              <strong className="font-numeric text-left" style={{ color: r.changePct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                {num(r.price, 0)} ({pct(r.changePct)})
+              </strong>
+              <span style={{ color: 'var(--term-muted)' }}>آخرین معامله:</span>
+              <strong className="font-numeric text-left" style={{ color: (lastChg ?? 0) >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                {r.last ? num(r.last, 0) : '—'} ({lastChg !== null ? pct(lastChg) : '—'})
+              </strong>
+              {lvc !== null && (
+                <>
+                  <span style={{ color: 'var(--term-muted)' }}>اختلاف آخرین/پایانی:</span>
+                  <strong className="font-numeric text-left">{pct(lvc)}</strong>
+                </>
+              )}
+              <span style={{ color: 'var(--term-muted)' }}>ارزش معاملات:</span>
+              <strong className="font-numeric text-left">{num(r.tradeValue / 1e10, 1)} م.ت</strong>
+              {r.volume !== undefined && (
+                <>
+                  <span style={{ color: 'var(--term-muted)' }}>حجم معاملات:</span>
+                  <strong className="font-numeric text-left">{num(r.volume / 1e6, 2)} م</strong>
+                </>
+              )}
+              {nm !== null && (
+                <>
+                  <span style={{ color: 'var(--term-muted)' }}>پول حقیقی:</span>
+                  <strong className="font-numeric text-left" style={{ color: nm >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                    {nm >= 0 ? '+' : ''}{num(nm / 1e10, 1)} م.ت
+                  </strong>
+                </>
+              )}
+              {pw !== null && (
+                <>
+                  <span style={{ color: 'var(--term-muted)' }}>قدرت خریدار:</span>
+                  <strong className="font-numeric text-left">{num(pw, 2)}×</strong>
+                </>
+              )}
+              {dp !== null && (
+                <>
+                  <span style={{ color: 'var(--term-muted)' }}>عدم تعادل عمق:</span>
+                  <strong className="font-numeric text-left" style={{ color: dp >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                    {dp >= 0 ? '+' : ''}{dp.toFixed(0)}%
+                  </strong>
+                </>
+              )}
+              {r.isFund ? (
+                <>
+                  <span style={{ color: 'var(--term-muted)' }}>حباب NAV:</span>
+                  <strong className="font-numeric text-left">{r.bubblePct !== null && r.bubblePct !== undefined ? pct(r.bubblePct) : '—'}</strong>
+                </>
+              ) : r.pe !== null && (
+                <>
+                  <span style={{ color: 'var(--term-muted)' }}>P/E:</span>
+                  <strong className="font-numeric text-left">{num(r.pe, 1)}</strong>
+                </>
+              )}
+            </div>
+            <div className="text-[10.5px] opacity-75 pt-0.5 border-t" style={{ borderColor: 'var(--term-border)' }}>
+              کلیک برای بازکردن خلاصه تابلو و دفتر سفارش ۵ خطی
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+};
+
+// ============ کشوی خلاصه تابلو و دفتر سفارش ۵ خطی روی نقشه ============
+const MarketQuickInspectDrawer: React.FC<{
+  row: MarketRow | null;
+  digitLocale: DigitLocale;
+  watchlisted: boolean;
+  watchlistName: string;
+  onToggleWatchlist?: () => void;
+  onOpenFull: (row: MarketRow) => void;
+  onClose: () => void;
+}> = ({ row, digitLocale, watchlisted, watchlistName, onToggleWatchlist, onOpenFull, onClose }) => {
+  const [ob, setOb] = useState<OrderBookLevel[]>([]);
+  const [obLoading, setObLoading] = useState(false);
+  const [obError, setObError] = useState('');
+
+  const loadOb = useCallback(async (target: MarketRow) => {
+    if (!target.insCode) { setOb([]); setObError('کد نماد برای دریافت دفتر سفارش موجود نیست.'); return; }
+    setObLoading(true);
+    setObError('');
+    try {
+      const res = await trackedFetch(`/api/market/orderflow?insCode=${encodeURIComponent(target.insCode)}&symbol=${encodeURIComponent(target.symbol)}&tradesLimit=0`, undefined, 'MAP_OB');
+      const d = (await res.json()) as { ok?: boolean; orderBook?: OrderBookLevel[]; error?: string };
+      if (d.orderBook && d.orderBook.length > 0) setOb(d.orderBook.slice(0, 5));
+      else { setOb([]); setObError(d.error ?? 'دفتر سفارش فعالی دریافت نشد.'); }
+    } catch {
+      setOb([]);
+      setObError('خطا در دریافت دفتر سفارش زنده.');
+    } finally {
+      setObLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!row) return;
+    void loadOb(row);
+  }, [row, loadOb]);
+
+  if (!row) return null;
+  const num = (v: number | null | undefined, d = 0) => formatNumber(v ?? null, { decimals: d, locale: digitLocale });
+  const pct = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : formatPercent(v, { locale: digitLocale, signed: true }));
+  const nm = computeRowNetMoney(row);
+  const pw = computeRowPower(row);
+  const lastChg = computeRowLastChangePct(row);
+  const lvc = computeRowLastVsClosePct(row);
+  const qBuy = Number(row.buyQueueValue ?? 0);
+  const qSell = Number(row.sellQueueValue ?? 0);
+  const low = row.low ?? 0;
+  const high = row.high ?? 0;
+  const refP = row.last && row.last > 0 ? row.last : row.price;
+  const rangePct = high > low && refP >= low && refP <= high ? ((refP - low) / (high - low)) * 100 : 50;
+  const maxVol = ob.reduce((m, l) => Math.max(m, l.bidVolume || 0, l.askVolume || 0), 1);
+
+  return (
+    <div
+      className="ot-map-drawer-backdrop fixed inset-0 z-[90] flex justify-start sm:justify-start"
+      onClick={onClose}
+      dir="rtl"
+    >
+      <aside
+        className="ot-map-drawer flex flex-col w-full sm:w-[400px] h-full overflow-y-auto border-l"
+        style={{ backgroundColor: 'var(--term-panel)', borderColor: 'var(--term-border-strong)', color: 'var(--term-text)' }}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label={`خلاصه تابلو ${row.symbol}`}
+      >
+        {/* Header */}
+        <div className="p-3.5 border-b flex items-start justify-between gap-2 shrink-0" style={{ borderColor: 'var(--term-border)' }}>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3 className="text-base font-extrabold" style={{ color: 'var(--term-accent)' }}>{row.symbol}</h3>
+              <span className="text-[10.5px] px-1.5 py-0.5 rounded-[3px] border" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}>{exchangeLabelOf(row)}</span>
+              {isBuyQueueRow(row) && <span className="text-[10.5px] px-1.5 py-0.5 rounded-[3px] bg-emerald-500/20 text-emerald-400 font-bold">صف خرید</span>}
+              {isSellQueueRow(row) && <span className="text-[10.5px] px-1.5 py-0.5 rounded-[3px] bg-rose-500/20 text-rose-400 font-bold">صف فروش</span>}
+            </div>
+            <div className="text-xs truncate" style={{ color: 'var(--term-text)' }}>{row.name}</div>
+            <div className="text-[11px]" style={{ color: 'var(--term-muted)' }}>{row.sector}</div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="بستن" className="ot-btn p-1.5 shrink-0">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="p-3.5 space-y-3.5 flex-1">
+          {/* Prices */}
+          <div className="ot-keep-cols grid grid-cols-2 gap-2">
+            <div className="p-2.5 rounded-[4px] border" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+              <div className="text-[10.5px]" style={{ color: 'var(--term-muted)' }}>قیمت پایانی</div>
+              <div className="text-base font-numeric font-extrabold mt-0.5">{num(row.price, 0)}</div>
+              <div className="text-xs font-numeric font-bold" style={{ color: row.changePct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                {pct(row.changePct)}
+              </div>
+            </div>
+            <div className="p-2.5 rounded-[4px] border" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)' }}>
+              <div className="text-[10.5px]" style={{ color: 'var(--term-muted)' }}>آخرین معامله</div>
+              <div className="text-base font-numeric font-extrabold mt-0.5">{row.last ? num(row.last, 0) : '—'}</div>
+              <div className="text-xs font-numeric font-bold" style={{ color: (lastChg ?? 0) >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                {lastChg !== null ? pct(lastChg) : '—'}
+                {lvc !== null && <span className="mr-1.5 text-[10px] opacity-80">(Δ {pct(lvc)})</span>}
+              </div>
+            </div>
+          </div>
+
+          {/* Day Range Bar */}
+          {low > 0 && high > 0 && (
+            <div className="space-y-1">
+              <div className="flex justify-between text-[10.5px] font-numeric" style={{ color: 'var(--term-muted)' }}>
+                <span>کف روز: {num(low, 0)}</span>
+                <span>سقف روز: {num(high, 0)}</span>
+              </div>
+              <div className="relative h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--term-border)' }}>
+                <div
+                  className="absolute top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border"
+                  style={{ right: `calc(${rangePct}% - 5px)`, backgroundColor: 'var(--term-accent)', borderColor: 'var(--term-bg)' }}
+                />
+              </div>
+              {(row.tmin || row.tmax) ? (
+                <div className="flex justify-between text-[10px] font-numeric" style={{ color: 'var(--term-muted)' }}>
+                  <span>آستانه پایین: {row.tmin ? num(row.tmin, 0) : '—'}</span>
+                  <span>آستانه بالا: {row.tmax ? num(row.tmax, 0) : '—'}</span>
+                </div>
+              ) : null}
+            </div>
+          )}
+
+          {/* KPI Grid */}
+          <div className="ot-keep-cols grid grid-cols-2 gap-1.5 text-xs">
+            <div className="p-2 rounded-[4px] border" style={{ borderColor: 'var(--term-border)' }}>
+              <span className="text-[10.5px] block" style={{ color: 'var(--term-muted)' }}>ارزش معاملات</span>
+              <strong className="font-numeric">{num(row.tradeValue / 1e10, 2)} م.ت</strong>
+            </div>
+            <div className="p-2 rounded-[4px] border" style={{ borderColor: 'var(--term-border)' }}>
+              <span className="text-[10.5px] block" style={{ color: 'var(--term-muted)' }}>حجم / تعداد معامله</span>
+              <strong className="font-numeric">{num((row.volume ?? 0) / 1e6, 2)} م · {num(row.trades ?? 0)}</strong>
+            </div>
+            <div className="p-2 rounded-[4px] border" style={{ borderColor: 'var(--term-border)' }}>
+              <span className="text-[10.5px] block" style={{ color: 'var(--term-muted)' }}>خالص پول حقیقی</span>
+              <strong className="font-numeric" style={{ color: nm === null ? 'var(--term-muted)' : nm >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                {nm === null ? '—' : `${nm >= 0 ? '+' : ''}${num(nm / 1e10, 2)} م.ت`}
+              </strong>
+            </div>
+            <div className="p-2 rounded-[4px] border" style={{ borderColor: 'var(--term-border)' }}>
+              <span className="text-[10.5px] block" style={{ color: 'var(--term-muted)' }}>قدرت خریدار حقیقی</span>
+              <strong className="font-numeric">{pw === null ? '—' : `${num(pw, 2)}×`}</strong>
+            </div>
+            {qBuy > 0 || qSell > 0 ? (
+              <div className="p-2 rounded-[4px] border col-span-2" style={{ borderColor: 'var(--term-border)' }}>
+                <span className="text-[10.5px] block" style={{ color: 'var(--term-muted)' }}>{qBuy > 0 ? 'ارزش صف خرید' : 'ارزش صف فروش'}</span>
+                <strong className="font-numeric" style={{ color: qBuy > 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
+                  {num(Math.max(qBuy, qSell) / 1e10, 2)} میلیارد تومان
+                </strong>
+              </div>
+            ) : null}
+            {row.isFund ? (
+              <>
+                <div className="p-2 rounded-[4px] border" style={{ borderColor: 'var(--term-border)' }}>
+                  <span className="text-[10.5px] block" style={{ color: 'var(--term-muted)' }}>NAV ابطال</span>
+                  <strong className="font-numeric">{row.navPrice ? num(row.navPrice, 0) : '—'}</strong>
+                </div>
+                <div className="p-2 rounded-[4px] border" style={{ borderColor: 'var(--term-border)' }}>
+                  <span className="text-[10.5px] block" style={{ color: 'var(--term-muted)' }}>حباب قیمتی</span>
+                  <strong className="font-numeric" style={{ color: (row.bubblePct ?? 0) > 2 ? 'var(--term-negative)' : (row.bubblePct ?? 0) < -0.5 ? 'var(--term-positive)' : 'var(--term-text)' }}>
+                    {row.bubblePct !== null && row.bubblePct !== undefined ? pct(row.bubblePct) : '—'}
+                  </strong>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="p-2 rounded-[4px] border" style={{ borderColor: 'var(--term-border)' }}>
+                  <span className="text-[10.5px] block" style={{ color: 'var(--term-muted)' }}>ارزش بازار</span>
+                  <strong className="font-numeric">{num(row.marketValue / 1e13, 2)} همت</strong>
+                </div>
+                <div className="p-2 rounded-[4px] border" style={{ borderColor: 'var(--term-border)' }}>
+                  <span className="text-[10.5px] block" style={{ color: 'var(--term-muted)' }}>نسبت P/E</span>
+                  <strong className="font-numeric">{row.pe ? num(row.pe, 1) : '—'}</strong>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Live 5-Level Order Book */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-bold">دفتر سفارش ۵ خطی زنده</h4>
+              <button type="button" onClick={() => void loadOb(row)} disabled={obLoading} className="ot-btn py-0.5 px-2 text-[10.5px] inline-flex items-center gap-1">
+                <RefreshCw className={`w-3 h-3 ${obLoading ? 'animate-spin' : ''}`} />
+                به‌روزرسانی
+              </button>
+            </div>
+            {obLoading && ob.length === 0 ? (
+              <div className="space-y-1">
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <div key={i} className="h-6 rounded-[3px] animate-pulse" style={{ backgroundColor: 'var(--term-elevated)' }} />
+                ))}
+              </div>
+            ) : obError && ob.length === 0 ? (
+              <div className="p-2.5 text-[11px] rounded-[4px] border" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}>
+                {obError}
+              </div>
+            ) : (
+              <div className="border rounded-[4px] overflow-hidden text-[10.5px] font-numeric" style={{ borderColor: 'var(--term-border)' }}>
+                <div className="ot-keep-cols grid grid-cols-6 px-1.5 py-1 text-center font-sans font-semibold border-b" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
+                  <span>تعداد</span><span>حجم</span><span>خرید</span><span>فروش</span><span>حجم</span><span>تعداد</span>
+                </div>
+                {ob.map((lv) => (
+                  <div key={lv.rank} className="ot-keep-cols grid grid-cols-6 text-center border-b last:border-b-0" style={{ borderColor: 'var(--term-border)' }}>
+                    <div className="ot-keep-cols relative col-span-3 grid grid-cols-3 py-1 px-1 overflow-hidden">
+                      <div className="absolute inset-y-0 left-0 bg-emerald-500/18 pointer-events-none" style={{ width: `${Math.min(100, ((lv.bidVolume || 0) / maxVol) * 100)}%` }} />
+                      <span className="relative opacity-70">{num(lv.bidCount, 0)}</span>
+                      <span className="relative font-semibold">{formatVolume(lv.bidVolume || 0, digitLocale)}</span>
+                      <span className="relative font-bold text-emerald-500">{lv.bidPrice ? num(lv.bidPrice, 0) : '—'}</span>
+                    </div>
+                    <div className="ot-keep-cols relative col-span-3 grid grid-cols-3 py-1 px-1 overflow-hidden border-r" style={{ borderColor: 'var(--term-border)' }}>
+                      <div className="absolute inset-y-0 right-0 bg-rose-500/18 pointer-events-none" style={{ width: `${Math.min(100, ((lv.askVolume || 0) / maxVol) * 100)}%` }} />
+                      <span className="relative font-bold text-rose-500">{lv.askPrice ? num(lv.askPrice, 0) : '—'}</span>
+                      <span className="relative font-semibold">{formatVolume(lv.askVolume || 0, digitLocale)}</span>
+                      <span className="relative opacity-70">{num(lv.askCount, 0)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Sticky Footer CTA */}
+        <div className="p-3 border-t flex items-center gap-2 shrink-0" style={{ borderColor: 'var(--term-border)', backgroundColor: 'var(--term-panel)' }}>
+          <button
+            type="button"
+            onClick={() => onOpenFull(row)}
+            className="flex-1 py-2 px-3 rounded-[4px] text-xs font-bold cursor-pointer inline-flex items-center justify-center gap-1.5"
+            style={{ backgroundColor: 'var(--term-accent)', color: 'var(--term-bg)' }}
+          >
+            <span>ورود به تحلیل کامل نماد</span>
+            <ArrowLeft className="w-3.5 h-3.5" />
+          </button>
+          {onToggleWatchlist && watchlistName && (
+            <button type="button" onClick={onToggleWatchlist} className="ot-btn py-2 px-2.5 text-xs shrink-0 inline-flex items-center gap-1">
+              <Bookmark className="w-3.5 h-3.5" />
+              {watchlisted ? 'حذف' : 'افزودن'}
+            </button>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
 };
 
 interface TmNodeProps {
@@ -46422,17 +47175,48 @@ const MarketHubPanel: React.FC<{
   onOpen: (row: MarketRow) => void; tab: 'map' | 'sectors';
 }> = ({ stocks, activeSymbol, digitLocale, onOpen, tab }) => {
   const c = useThemeColors();
+  const [isDark, setIsDark] = useState<boolean>(() => typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true);
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const sync = () => setIsDark(document.documentElement.classList.contains('dark'));
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => obs.disconnect();
+  }, []);
+
+  const [assetMode, setAssetMode] = useState<MapAssetMode>(() => {
+    try { return safeStorage.get('boursnegar_market_asset_mode_v1') === 'funds' ? 'funds' : 'stocks'; } catch { return 'stocks'; }
+  });
   const [remote, setRemote] = useState<MarketRow[] | null>(null);
+  const [remoteFunds, setRemoteFunds] = useState<MarketRow[] | null>(null);
   const [fetchedAt, setFetchedAt] = useState('');
+  const [fundsFetchedAt, setFundsFetchedAt] = useState('');
   const [note, setNote] = useState('');
+  const [fundsNote, setFundsNote] = useState('');
   const [loading, setLoading] = useState(false);
+  const [fundsLoading, setFundsLoading] = useState(false);
   const [sector, setSector] = useState('');
   const [lists, setLists] = useState<Record<string, string[]>>(() => loadJson<Record<string, string[]>>(NAMED_LISTS_KEY, {}));
   const [listName, setListName] = useState('');
   const [newName, setNewName] = useState('');
   const [query, setQuery] = useState('');
-  const [colorMetric, setColorMetric] = useState<MapColorMetric>('chg');
-  const [sizeMetric, setSizeMetric] = useState<MapSizeMetric>('mcap');
+  const [quickFilter, setQuickFilter] = useState<MapQuickFilter>('all');
+  const [fundCategory, setFundCategory] = useState<FundCategoryId>('all');
+  const [fullscreen, setFullscreen] = useState(false);
+  const [inspectRow, setInspectRow] = useState<MarketRow | null>(null);
+  const [colorMetric, setColorMetric] = useState<MapColorMetric>(() => {
+    try {
+      const m = safeStorage.get('boursnegar_market_color_v2') as MapColorMetric;
+      return ['chg', 'last_chg', 'last_vs_close', 'netflow', 'power', 'depth', 'pe_diff', 'bubble'].includes(m) ? m : 'chg';
+    } catch { return 'chg'; }
+  });
+  const [sizeMetric, setSizeMetric] = useState<MapSizeMetric>(() => {
+    try {
+      const m = safeStorage.get('boursnegar_market_size_v2') as MapSizeMetric;
+      return ['mcap', 'value', 'volume', 'queue', 'equal'].includes(m) ? m : 'mcap';
+    } catch { return 'mcap'; }
+  });
   const [mapViewMode, setMapViewMode] = useState<'treemap' | 'bubbles' | 'table'>(() => {
     try {
       const m = safeStorage.get('boursnegar_market_map_mode_v1');
@@ -46442,6 +47226,23 @@ const MarketHubPanel: React.FC<{
   const handleMapModeChange = (mode: 'treemap' | 'bubbles' | 'table') => {
     setMapViewMode(mode);
     try { safeStorage.set('boursnegar_market_map_mode_v1', mode); } catch { /* ignore */ }
+  };
+  const handleColorMetricChange = (m: MapColorMetric) => {
+    setColorMetric(m);
+    try { safeStorage.set('boursnegar_market_color_v2', m); } catch { /* ignore */ }
+  };
+  const handleSizeMetricChange = (m: MapSizeMetric) => {
+    setSizeMetric(m);
+    try { safeStorage.set('boursnegar_market_size_v2', m); } catch { /* ignore */ }
+  };
+  const handleAssetModeChange = (mode: MapAssetMode) => {
+    setAssetMode(mode);
+    setSector('');
+    setQuickFilter('all');
+    setFundCategory('all');
+    if (mode === 'funds' && colorMetric === 'pe_diff') handleColorMetricChange('bubble');
+    if (mode === 'stocks' && colorMetric === 'bubble') handleColorMetricChange('pe_diff');
+    try { safeStorage.set('boursnegar_market_asset_mode_v1', mode); } catch { /* ignore */ }
   };
   const [sectorChartMetric, setSectorChartMetric] = useState<'netMoney' | 'changePct' | 'eqChangePct' | 'power' | 'turnoverPct'>('netMoney');
   const [sectorSort, setSectorSort] = useState<{ key: keyof SectorRow; dir: number }>({ key: 'marketValue', dir: -1 });
@@ -46464,29 +47265,144 @@ const MarketHubPanel: React.FC<{
     }
   }, []);
 
+  const loadFunds = useCallback(async (force = false) => {
+    setFundsLoading(true);
+    try {
+      const res = await trackedFetch(force ? '/api/market/funds?enrichNav=1&force=1' : '/api/market/funds?enrichNav=1', undefined, 'MARKET_FUNDS_MAP');
+      const data = (await res.json()) as { ok?: boolean; rows?: LiveFundRow[]; fetchedAt?: string; error?: string };
+      if (data.ok && data.rows?.length) {
+        const mapped: MarketRow[] = data.rows.map((f) => ({
+          insCode: f.insCode,
+          symbol: f.symbol,
+          name: f.name,
+          sector: FUND_CAT_LABELS[f.category] || 'صندوق',
+          subCode: f.subCode,
+          prevClose: f.prevClose,
+          lastChangePct: f.lastChangePct,
+          isFund: true,
+          fundCategory: f.category,
+          navPrice: f.navPrice,
+          bubblePct: f.bubblePct,
+          marketValue: f.marketValue > 0 ? f.marketValue : f.tradeValue,
+          tradeValue: f.tradeValue,
+          price: f.price,
+          last: f.last,
+          changePct: f.changePct,
+          pe: null,
+          volume: f.volume,
+          trades: f.trades,
+          tmax: f.tmax,
+          tmin: f.tmin,
+          buyVolI: null, sellVolI: null, buyCountI: null, sellCountI: null,
+          bidPrice: f.bidPrice, bidQty: f.bidQty,
+          askPrice: f.askPrice, askQty: f.askQty,
+          depthBuyValue: f.depthBuyValue, depthSellValue: f.depthSellValue,
+          buyQueueValue: f.buyQueueValue ?? 0,
+          sellQueueValue: f.sellQueueValue ?? 0,
+        }));
+        // Attach precomputed netMoney/power via fallback fields if present
+        data.rows.forEach((f, idx) => {
+          if (mapped[idx] && (f as unknown as { buyVolI?: number | null }).buyVolI !== undefined) {
+            const rf = f as unknown as { buyVolI: number | null; sellVolI: number | null; buyCountI: number | null; sellCountI: number | null };
+            mapped[idx].buyVolI = rf.buyVolI;
+            mapped[idx].sellVolI = rf.sellVolI;
+            mapped[idx].buyCountI = rf.buyCountI;
+            mapped[idx].sellCountI = rf.sellCountI;
+          }
+        });
+        setRemoteFunds(mapped);
+        setFundsFetchedAt(data.fetchedAt ?? '');
+        setFundsNote('');
+      } else setFundsNote(data.error ?? 'داده‌ای برای صندوق‌ها دریافت نشد.');
+    } catch {
+      setFundsNote('ارتباط برای دریافت صندوق‌ها برقرار نشد.');
+    } finally {
+      setFundsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void load();
     const timer = window.setInterval(() => { if (isTehranMarketOpenClient()) void load(); }, 60_000);
     return () => window.clearInterval(timer);
   }, [load]);
 
+  useEffect(() => {
+    if (assetMode === 'funds' && !remoteFunds && !fundsLoading) void loadFunds();
+  }, [assetMode, remoteFunds, fundsLoading, loadFunds]);
+
+  // Esc closes drawer -> exits fullscreen -> unzooms sector
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (inspectRow) { setInspectRow(null); return; }
+      if (fullscreen) { setFullscreen(false); return; }
+      if (sector) setSector('');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inspectRow, fullscreen, sector]);
+
+  // Prevent body scroll while fullscreen map is open
+  useEffect(() => {
+    if (!fullscreen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [fullscreen]);
+
   const local = useMemo<MarketRow[]>(() => stocks.map((s) => ({
     insCode: s.insCode, symbol: s.symbol, name: s.name, sector: s.sector || 'نامشخص',
+    prevClose: s.prevClosePrice,
     marketValue: s.sharesOutstandingMillions * 1e6 * s.closePrice,
     tradeValue: s.todayValueBillionRial * 1e9,
     price: s.closePrice,
     changePct: s.prevClosePrice > 0 ? (s.closePrice / s.prevClosePrice - 1) * 100 : 0,
+    lastChangePct: s.prevClosePrice > 0 ? (s.closePrice / s.prevClosePrice - 1) * 100 : 0,
+    volume: s.todayVolume,
     pe: s.financials?.length && !s.isHolding ? computeKeyRatios(s).peTtm : null,
     buyVolI: null, sellVolI: null, buyCountI: null, sellCountI: null,
   })), [stocks]);
 
-  const all = remote ?? local;
+  const all = assetMode === 'funds' ? (remoteFunds ?? []) : (remote ?? local);
+  const activeLoading = assetMode === 'funds' ? fundsLoading : loading;
+  const activeNote = assetMode === 'funds' ? fundsNote : note;
+  const activeFetchedAt = assetMode === 'funds' ? fundsFetchedAt : fetchedAt;
   const members = listName ? lists[listName] : undefined;
-  const rows = useMemo(() => {
-    const q = normalizeFaText(fixKeyboardLayout(query)).replace(/\s+/g, '');
-    return all.filter((r) => (!members || members.includes(canonicalSymbolKey(r.symbol)))
-      && (!q || normalizeFaText(`${r.symbol}${r.name}${r.sector}`).replace(/\s+/g, '').includes(q)));
-  }, [all, members, query]);
+  const normQuery = useMemo(() => normalizeFaText(fixKeyboardLayout(query)).replace(/\s+/g, ''), [query]);
+  const isTreemapHighlightMode = tab === 'map' && mapViewMode === 'treemap';
+
+  // Base rows filtered by watchlist + exchange/category/queue/liquidity quick filters
+  const baseFilteredRows = useMemo(() => {
+    let list = all.filter((r) => !members || members.includes(canonicalSymbolKey(r.symbol)));
+    if (assetMode === 'funds' && fundCategory !== 'all') {
+      list = list.filter((r) => r.fundCategory === fundCategory);
+    }
+    if (quickFilter === 'tse') list = list.filter((r) => r.subCode === '300');
+    else if (quickFilter === 'ifb') list = list.filter((r) => r.subCode === '303');
+    else if (quickFilter === 'base') list = list.filter((r) => r.subCode === '309' || r.subCode === '313');
+    else if (quickFilter === 'buyq') list = list.filter(isBuyQueueRow);
+    else if (quickFilter === 'sellq') list = list.filter(isSellQueueRow);
+    else if (quickFilter === 'liquid') {
+      list = [...list].sort((a, b) => b.tradeValue - a.tradeValue).slice(0, 80);
+    }
+    return list;
+  }, [all, members, assetMode, fundCategory, quickFilter]);
+
+  const matchesQuery = useCallback((r: MarketRow) => {
+    if (!normQuery) return true;
+    return normalizeFaText(`${r.symbol}${r.name}${r.sector}`).replace(/\s+/g, '').includes(normQuery);
+  }, [normQuery]);
+
+  // For treemap keep full context and highlight matching tiles; for tables/bubbles/sectors filter strictly
+  const rows = useMemo(
+    () => (isTreemapHighlightMode ? baseFilteredRows : baseFilteredRows.filter(matchesQuery)),
+    [baseFilteredRows, isTreemapHighlightMode, matchesQuery],
+  );
+  const matchedCount = useMemo(
+    () => (normQuery ? baseFilteredRows.filter(matchesQuery).length : baseFilteredRows.length),
+    [baseFilteredRows, normQuery, matchesQuery],
+  );
 
   const sectors = useMemo(() => sectorSummaries(rows), [rows]);
   const sectorPeMap = useMemo(() => new Map(sectors.map((s) => [s.sector, s.pe])), [sectors]);
@@ -46546,32 +47462,116 @@ const MarketHubPanel: React.FC<{
   const num = (v: number | null | undefined, decimals = 0) => formatNumber(v ?? null, { decimals, locale: digitLocale });
   const pct = (v: number | null | undefined, signed = true) => (v === null || v === undefined ? '—' : formatPercent(v, { locale: digitLocale, signed }));
 
+  const rawColorOfRow = useCallback((r: MarketRow): number | null => {
+    const netB = computeRowNetMoney(r);
+    const secPe = sectorPeMap.get(r.sector) ?? null;
+    switch (colorMetric) {
+      case 'chg': return r.changePct;
+      case 'last_chg': return computeRowLastChangePct(r);
+      case 'last_vs_close': return computeRowLastVsClosePct(r);
+      case 'netflow': return netB !== null ? netB / 1e10 : null;
+      case 'power': return computeRowPower(r);
+      case 'depth': return computeRowDepthImbalance(r);
+      case 'bubble': return r.bubblePct ?? null;
+      case 'pe_diff': return r.pe && r.pe > 0 && secPe && secPe > 0 ? ((r.pe - secPe) / secPe) * 100 : null;
+    }
+  }, [colorMetric, sectorPeMap]);
+
+  const rawWeightOfRow = useCallback((r: MarketRow): number => {
+    if (sizeMetric === 'equal') return 1;
+    if (sizeMetric === 'volume') return Math.max(Number(r.volume ?? 0), 1);
+    if (sizeMetric === 'value') return Math.max(r.tradeValue, 1);
+    if (sizeMetric === 'queue') {
+      const q = computeRowQueueValue(r);
+      return q > 0 ? q : 0;
+    }
+    return Math.max(r.marketValue || r.tradeValue, 1);
+  }, [sizeMetric]);
+
+  const metricLabelOf = (val: number | null, m: MapColorMetric) => {
+    if (val === null || !Number.isFinite(val)) return '—';
+    if (m === 'chg' || m === 'last_chg' || m === 'last_vs_close' || m === 'pe_diff' || m === 'depth' || m === 'bubble') {
+      return `${val > 0 ? '+' : ''}${val.toFixed(1)}%`;
+    }
+    if (m === 'netflow') return `${val > 0 ? '+' : ''}${val.toFixed(1)} م`;
+    return `${val.toFixed(2)}×`;
+  };
+
+  // Two-level nested groups for BourseView-style treemap
+  const nestedGroups = useMemo<NestedMapGroupData[]>(() => {
+    const targetRows = sector ? rows.filter((r) => r.sector === sector) : rows;
+    const bySec = new Map<string, MarketRow[]>();
+    for (const r of targetRows) {
+      const key = r.sector || 'نامشخص';
+      const arr = bySec.get(key);
+      if (arr) arr.push(r); else bySec.set(key, [r]);
+    }
+    const groups: NestedMapGroupData[] = [];
+    for (const [secName, list] of bySec.entries()) {
+      const tileItems: NestedMapTileData[] = [];
+      let totalWeight = 0;
+      let hasMatch = false;
+      for (const r of list) {
+        const wRaw = rawWeightOfRow(r);
+        if (sizeMetric === 'queue' && wRaw <= 0) continue;
+        const w = sizeMetric === 'equal' ? 1 : Math.max(Math.pow(wRaw, 0.72), 1);
+        const rc = rawColorOfRow(r);
+        const tone = mapColorTone(rc, colorMetric, isDark);
+        const matched = matchesQuery(r);
+        if (matched && normQuery) hasMatch = true;
+        tileItems.push({
+          row: r,
+          weight: w,
+          fill: tone.fill,
+          text: tone.text,
+          subText: tone.subText,
+          metricText: metricLabelOf(rc, colorMetric),
+          rawColor: rc,
+          queueTag: isBuyQueueRow(r) ? 'buy' : isSellQueueRow(r) ? 'sell' : null,
+          matched,
+        });
+        totalWeight += w;
+      }
+      if (!tileItems.length) continue;
+      // Keep top tiles in big overview sectors so rendering stays ultra crisp & fast
+      const sortedTiles = tileItems.sort((a, b) => b.weight - a.weight);
+      const cappedTiles = sector
+        ? sortedTiles.slice(0, 120)
+        : sortedTiles.filter((t, idx) => idx < 28 || (normQuery && t.matched));
+      const mcapSum = list.reduce((a, r) => a + Math.max(r.marketValue, 1), 0);
+      const wChg = mcapSum > 0
+        ? list.reduce((a, r) => a + Math.max(r.marketValue, 1) * r.changePct, 0) / mcapSum
+        : list.reduce((a, r) => a + r.changePct, 0) / Math.max(list.length, 1);
+      groups.push({
+        sector: secName,
+        weight: totalWeight,
+        changePct: wChg,
+        metricVal: wChg,
+        metricText: `${wChg >= 0 ? '+' : ''}${wChg.toFixed(1)}%`,
+        count: tileItems.length,
+        buyQ: list.filter(isBuyQueueRow).length,
+        sellQ: list.filter(isSellQueueRow).length,
+        hasMatch,
+        tiles: cappedTiles,
+      });
+    }
+    groups.sort((a, b) => b.weight - a.weight);
+    return sector ? groups : groups.filter((g, idx) => idx < 32 || (normQuery && g.hasMatch));
+  }, [rows, sector, sizeMetric, colorMetric, isDark, normQuery, rawColorOfRow, rawWeightOfRow, matchesQuery]);
+
+  // Bubble view data (reuses MarketBubbleCanvas)
   const treemapData = useMemo(() => {
-    const metricLabelOf = (val: number | null, m: MapColorMetric) => {
-      if (val === null || !Number.isFinite(val)) return '—';
-      if (m === 'chg' || m === 'pe_diff' || m === 'depth') return `${val > 0 ? '+' : ''}${val.toFixed(1)}%`;
-      if (m === 'netflow') return `${val > 0 ? '+' : ''}${val.toFixed(1)} م.ت`;
-      return `${val.toFixed(2)}×`;
-    };
     if (sector) {
       return inSector.slice(0, 80).map((r) => {
         const netB = computeRowNetMoney(r);
-        const depthPct = computeRowDepthImbalance(r);
-        const secPe = sectorPeMap.get(r.sector) ?? null;
-        const peDiff = r.pe && r.pe > 0 && secPe && secPe > 0 ? ((r.pe - secPe) / secPe) * 100 : null;
-        const rawColor = colorMetric === 'chg' ? r.changePct
-          : colorMetric === 'netflow' ? (netB !== null ? netB / 1e10 : null)
-            : colorMetric === 'power' ? computeRowPower(r)
-              : colorMetric === 'depth' ? depthPct
-                : peDiff;
-        const rawSize = sizeMetric === 'value' ? Math.max(r.tradeValue, 1) : Math.max(r.marketValue, 1);
+        const rc = rawColorOfRow(r);
+        const rawSize = rawWeightOfRow(r);
+        const tone = mapColorTone(rc, colorMetric, isDark);
         return {
           name: r.symbol,
-          size: Math.max(Math.pow(rawSize, 0.72), 1),
-          tileFill: mapColorScale(rawColor, colorMetric),
-          metricText: colorMetric === 'netflow' && netB !== null
-            ? `${netB >= 0 ? '+' : ''}${(netB / 1e10).toFixed(1)} م`
-            : metricLabelOf(rawColor, colorMetric),
+          size: sizeMetric === 'equal' ? 1 : Math.max(Math.pow(Math.max(rawSize, 1), 0.72), 1),
+          tileFill: tone.fill,
+          metricText: metricLabelOf(rc, colorMetric),
           subText: isBuyQueueRow(r) ? 'صف خرید' : isSellQueueRow(r) ? 'صف فروش' : '',
           rawMarketValue: r.marketValue,
           rawTradeValue: r.tradeValue,
@@ -46588,21 +47588,31 @@ const MarketHubPanel: React.FC<{
       const secBuyD = secRows.reduce((a, rr) => a + (rr.depthBuyValue ?? 0), 0);
       const secSellD = secRows.reduce((a, rr) => a + (rr.depthSellValue ?? 0), 0);
       const secDepthPct = secBuyD + secSellD > 0 ? ((secBuyD - secSellD) / (secBuyD + secSellD)) * 100 : null;
+      const avgLastChg = secRows.length ? secRows.reduce((a, rr) => a + (computeRowLastChangePct(rr) ?? rr.changePct), 0) / secRows.length : s.changePct;
+      const avgLvc = secRows.length ? secRows.reduce((a, rr) => a + (computeRowLastVsClosePct(rr) ?? 0), 0) / secRows.length : 0;
+      const bubbleVals = secRows.map((rr) => rr.bubblePct).filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
+      const avgBubble = bubbleVals.length ? bubbleVals.reduce((a, b) => a + b, 0) / bubbleVals.length : null;
       const rawColor = colorMetric === 'chg' ? s.changePct
-        : colorMetric === 'netflow' ? (s.netMoney !== null ? s.netMoney / 1e11 : null)
-          : colorMetric === 'power' ? s.power
-            : colorMetric === 'depth' ? secDepthPct
-              : s.pe !== null && s.pe > 0 ? ((s.pe - 8) / 8) * 100 : null;
-      const rawSize = sizeMetric === 'value' ? Math.max(s.tradeValue, 1) : Math.max(s.marketValue, 1);
+        : colorMetric === 'last_chg' ? avgLastChg
+          : colorMetric === 'last_vs_close' ? avgLvc
+            : colorMetric === 'netflow' ? (s.netMoney !== null ? s.netMoney / 1e11 : null)
+              : colorMetric === 'power' ? s.power
+                : colorMetric === 'depth' ? secDepthPct
+                  : colorMetric === 'bubble' ? avgBubble
+                    : s.pe !== null && s.pe > 0 ? ((s.pe - 8) / 8) * 100 : null;
+      const rawSize = sizeMetric === 'equal' ? s.count
+        : sizeMetric === 'volume' ? Math.max(secRows.reduce((a, rr) => a + (rr.volume ?? 0), 0), 1)
+          : sizeMetric === 'queue' ? Math.max(secRows.reduce((a, rr) => a + computeRowQueueValue(rr), 0), 1)
+            : sizeMetric === 'value' ? Math.max(s.tradeValue, 1)
+              : Math.max(s.marketValue, 1);
+      const tone = mapColorTone(rawColor, colorMetric, isDark);
       return {
         name: s.sector,
-        size: Math.max(Math.pow(rawSize, 0.68), 1),
-        tileFill: mapColorScale(rawColor, colorMetric),
-        metricText: colorMetric === 'netflow' && s.netMoney !== null
-          ? `${s.netMoney >= 0 ? '+' : ''}${(s.netMoney / 1e10).toFixed(0)} م`
-          : colorMetric === 'pe_diff'
-            ? (s.pe ? `P/E ${s.pe.toFixed(1)}` : '—')
-            : metricLabelOf(rawColor, colorMetric),
+        size: sizeMetric === 'equal' ? Math.max(s.count, 1) : Math.max(Math.pow(rawSize, 0.68), 1),
+        tileFill: tone.fill,
+        metricText: colorMetric === 'pe_diff'
+          ? (s.pe ? `P/E ${s.pe.toFixed(1)}` : '—')
+          : metricLabelOf(rawColor, colorMetric),
         subText: `${num(s.count)} نماد`,
         rawMarketValue: s.marketValue,
         rawTradeValue: s.tradeValue,
@@ -46613,15 +47623,38 @@ const MarketHubPanel: React.FC<{
         fullName: s.sector,
       };
     });
-  }, [sector, inSector, sectors, rows, colorMetric, sizeMetric, sectorPeMap]);
+  }, [sector, inSector, sectors, rows, colorMetric, sizeMetric, isDark, rawColorOfRow, rawWeightOfRow]);
 
   const handleTileClick = (name: string) => {
     if (sector) {
       const found = inSector.find((r) => r.symbol === name);
-      if (found) onOpen(found);
+      if (found) setInspectRow(found);
     } else {
       setSector(name);
     }
+  };
+
+  const handleZoomToMatchedSymbol = () => {
+    if (!normQuery) return;
+    const hit = baseFilteredRows.find((r) => canonicalSymbolKey(r.symbol) === canonicalSymbolKey(query))
+      ?? baseFilteredRows.find(matchesQuery);
+    if (hit) {
+      setSector(hit.sector);
+      setInspectRow(hit);
+    }
+  };
+
+  const colorLegendMeta = getMapColorRange(colorMetric);
+  const legendGradient = isDark
+    ? 'linear-gradient(90deg, rgb(210,48,60) 0%, rgb(44,54,68) 50%, rgb(14,159,110) 100%)'
+    : 'linear-gradient(90deg, rgb(196,42,54) 0%, rgb(226,232,240) 50%, rgb(12,136,94) 100%)';
+
+  const resetAllFilters = () => {
+    setQuery('');
+    setSector('');
+    setQuickFilter('all');
+    setFundCategory('all');
+    setListName('');
   };
 
   const quadrantData = useMemo(() => sectors
@@ -46710,14 +47743,18 @@ const MarketHubPanel: React.FC<{
         </div>
       </div>
 
-      {/* Toolbar: Watchlists, Search, Refresh */}
+      {/* Toolbar: Asset Mode, Watchlists, Search + Zoom, Quick Filters, Refresh, Fullscreen */}
       <div className="ot-panel space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
+          <div className="fw-chips shrink-0" role="group" aria-label="نوع دارایی نقشه">
+            <button type="button" aria-pressed={assetMode === 'stocks'} onClick={() => handleAssetModeChange('stocks')}>سهام</button>
+            <button type="button" aria-pressed={assetMode === 'funds'} onClick={() => handleAssetModeChange('funds')}>صندوق ETF</button>
+          </div>
           <select value={listName} onChange={(e) => { setListName(e.target.value); setSector(''); }} className="ot-input" aria-label="دیده‌بان" data-tip="فیلتر نمایش بر اساس کل بازار یا دیده‌بان شخصی ذخیره‌شده">
-            <option value="">{remote ? 'کل بازار سهام' : 'نمادهای بارگذاری‌شده'}</option>
+            <option value="">{assetMode === 'funds' ? 'کل صندوق‌ها' : remote ? 'کل بازار سهام' : 'نمادهای بارگذاری‌شده'}</option>
             {Object.keys(lists).map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
-          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="نام دیده‌بان جدید…" className="ot-input w-40" />
+          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="نام دیده‌بان…" className="ot-input w-32 sm:w-36" />
           <button type="button" className="ot-btn" onClick={() => {
             const n = newName.trim();
             if (!n) return;
@@ -46734,101 +47771,206 @@ const MarketHubPanel: React.FC<{
               حذف دیده‌بان
             </button>
           )}
-          <div className="flex-1 ot-flex-input-safe">
-            <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setSector(''); }} aria-label="جست‌وجوی نماد یا صنعت" placeholder="جست‌وجوی نماد، شرکت یا صنعت…" className="ot-input w-full" />
+          <div className="flex-1 ot-flex-input-safe flex items-center gap-1">
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && isTreemapHighlightMode) handleZoomToMatchedSymbol(); }}
+              aria-label="جست‌وجوی نماد یا صنعت"
+              placeholder={isTreemapHighlightMode ? 'هایلایت و Enter برای زوم روی نماد…' : 'جست‌وجوی نماد، شرکت یا صنعت…'}
+              className="ot-input w-full"
+            />
+            {isTreemapHighlightMode && normQuery && matchedCount > 0 && (
+              <button type="button" className="ot-btn shrink-0 inline-flex items-center gap-1" onClick={handleZoomToMatchedSymbol} title="بزرگ‌نمایی و بازکردن خلاصه نماد">
+                <ZoomIn className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">زوم</span>
+              </button>
+            )}
           </div>
-          <button type="button" className="ot-btn" onClick={() => void load(true)} disabled={loading} data-tip="دریافت لحظه‌ای جدیدترین تابلوی معاملات از TSETMC (بدون کش)">
-            {loading ? 'در حال دریافت…' : 'تازه‌سازی زنده'}
+          <button
+            type="button"
+            className="ot-btn inline-flex items-center gap-1"
+            onClick={() => (assetMode === 'funds' ? void loadFunds(true) : void load(true))}
+            disabled={activeLoading}
+            data-tip="دریافت لحظه‌ای جدیدترین تابلوی معاملات از TSETMC"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${activeLoading ? 'animate-spin' : ''}`} />
+            <span>{activeLoading ? 'در حال دریافت…' : 'تازه‌سازی'}</span>
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--term-muted)' }}>
-          <span>
-            {remote ? `منبع: TSETMC · آخرین دریافت: ${formatFaDateTime(fetchedAt)}` : 'منبع: نمادهای بارگذاری‌شده محلی (در انتظار یا بدون دسترسی به TSETMC)'}
-            {note ? ` · ${note}` : ''}
-          </span>
-          {sector && (
-            <div className="flex items-center gap-2">
-              <button type="button" className="ot-btn" onClick={() => setSector('')} data-tip="بازگشت به نمای همه صنایع">
-                ← همه صنایع
-              </button>
-              <span className="font-bold" style={{ color: 'var(--term-accent)' }}>{sector} ({num(inSector.length)} نماد)</span>
-            </div>
-          )}
+        {/* Quick Market Filters Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--term-border)' }}>
+          <div className="fw-chips ot-map-filter-strip items-center overflow-x-auto no-scrollbar max-w-full">
+            <span className="text-[11px] ml-1 shrink-0" style={{ color: 'var(--term-muted)' }}>فیلتر سریع:</span>
+            {assetMode === 'stocks' ? (
+              ([
+                ['all', 'همه'],
+                ['tse', 'بورس'],
+                ['ifb', 'فرابورس'],
+                ['base', 'پایه'],
+                ['buyq', 'صف خرید'],
+                ['sellq', 'صف فروش'],
+                ['liquid', 'نقدترین‌ها'],
+              ] as Array<[MapQuickFilter, string]>).map(([id, lbl]) => (
+                <button key={id} type="button" className="shrink-0" aria-pressed={quickFilter === id} onClick={() => { setQuickFilter(id); setSector(''); }}>{lbl}</button>
+              ))
+            ) : (
+              <>
+                {FUND_CATEGORIES.map((cat) => (
+                  <button key={cat.id} type="button" className="shrink-0" aria-pressed={fundCategory === cat.id} onClick={() => { setFundCategory(cat.id); setSector(''); }}>{cat.label}</button>
+                ))}
+                {([
+                  ['buyq', 'صف خرید'],
+                  ['sellq', 'صف فروش'],
+                  ['liquid', 'نقدترین‌ها'],
+                ] as Array<[MapQuickFilter, string]>).map(([id, lbl]) => (
+                  <button key={id} type="button" className="shrink-0" aria-pressed={quickFilter === id} onClick={() => { setQuickFilter((q) => (q === id ? 'all' : id)); setSector(''); }}>{lbl}</button>
+                ))}
+              </>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px]" style={{ color: 'var(--term-muted)' }}>
+            <span>
+              {assetMode === 'funds'
+                ? (remoteFunds ? `صندوق‌های زنده · ${formatFaDateTime(activeFetchedAt)}` : 'در حال دریافت صندوق‌ها…')
+                : (remote ? `TSETMC · ${formatFaDateTime(activeFetchedAt)}` : 'داده محلی')}
+              {activeNote ? ` · ${activeNote}` : ''}
+              {normQuery ? ` · ${num(matchedCount)} نتیجه` : ''}
+            </span>
+            {(quickFilter !== 'all' || fundCategory !== 'all' || normQuery || sector || listName) && (
+              <button type="button" className="ot-btn py-0.5 px-2 text-[11px]" onClick={resetAllFilters}>پاک‌کردن فیلترها</button>
+            )}
+          </div>
         </div>
 
         {tab === 'map' && (
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t" style={{ borderColor: 'var(--term-border)' }}>
-            <div className="fw-chips items-center">
-              <span className="text-[12px] ml-1" style={{ color: 'var(--term-muted)' }}>نمایش:</span>
-              <button type="button" aria-pressed={mapViewMode === 'treemap'} onClick={() => handleMapModeChange('treemap')}>
-                نقشه درختی
-              </button>
-              <button type="button" aria-pressed={mapViewMode === 'bubbles'} onClick={() => handleMapModeChange('bubbles')}>
-                حبابی تعاملی
-              </button>
-              <button type="button" aria-pressed={mapViewMode === 'table'} onClick={() => handleMapModeChange('table')}>
-                جدول زنده
-              </button>
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--term-border)' }}>
+            <div className="fw-chips items-center overflow-x-auto no-scrollbar max-w-full">
+              <span className="text-[11px] ml-1 shrink-0" style={{ color: 'var(--term-muted)' }}>نمایش:</span>
+              <button type="button" className="shrink-0" aria-pressed={mapViewMode === 'treemap'} onClick={() => handleMapModeChange('treemap')}>تودرتو</button>
+              <button type="button" className="shrink-0" aria-pressed={mapViewMode === 'bubbles'} onClick={() => handleMapModeChange('bubbles')}>حبابی</button>
+              <button type="button" className="shrink-0" aria-pressed={mapViewMode === 'table'} onClick={() => handleMapModeChange('table')}>جدول</button>
             </div>
-            <div className="fw-chips items-center">
-              <span className="text-[12px] ml-1" style={{ color: 'var(--term-muted)' }}>رنگ بر اساس:</span>
+            <div className="fw-chips items-center overflow-x-auto no-scrollbar max-w-full">
+              <span className="text-[11px] ml-1 shrink-0" style={{ color: 'var(--term-muted)' }}>رنگ:</span>
               {([
-                ['chg', 'تغییر قیمت', 'رنگ هر خانه درصد تغییر پایانی را نشان می‌دهد (سبز=مثبت، قرمز=منفی)'],
-                ['netflow', 'پول حقیقی', 'رنگ هر خانه خالص ورود یا خروج پول حقیقی را نشان می‌دهد'],
-                ['power', 'قدرت خریدار', 'سبز برای قدرت خریدار بالای ۱ و قرمز برای پایین‌تر از ۱'],
-                ['depth', 'عمق صف', 'عدم تعادل ۵ خط سفارش خرید و فروش (سبز=برتری تقاضا، قرمز=برتری عرضه)'],
-                ['pe_diff', 'ارزانی P/E', 'سبز برای P/E پایین‌تر از میانه صنعت (ارزان‌تر) و قرمز برای گران‌تر'],
+                ['chg', 'پایانی', 'درصد تغییر قیمت پایانی نسبت به دیروز'],
+                ['last_chg', 'آخرین معامله', 'درصد تغییر آخرین معامله نسبت به پایانی دیروز'],
+                ['last_vs_close', 'آخرین−پایانی', 'اختلاف درصدی آخرین معامله با قیمت پایانی (فشار لحظه‌ای)'],
+                ['netflow', 'پول حقیقی', 'خالص ورود یا خروج پول حقیقی'],
+                ['power', 'قدرت خریدار', 'نسبت سرانه خرید به فروش حقیقی'],
+                ['depth', 'عمق صف', 'عدم تعادل ۵ خط سفارش خرید و فروش'],
+                ...(assetMode === 'funds'
+                  ? ([['bubble', 'حباب NAV', 'تفاوت قیمت با NAV ابطال (منفی=تخفیف/سبز، مثبت=حباب/قرمز)']] as const)
+                  : ([['pe_diff', 'ارزانی P/E', 'مقایسه P/E نماد با میانه صنعت (ارزان‌تر=سبز)']] as const)),
               ] as const).map(([id, label, tip]) => (
-                <button key={id} type="button" aria-pressed={colorMetric === id} data-tip={tip} onClick={() => setColorMetric(id)}>{label}</button>
+                <button key={id} type="button" className="shrink-0" aria-pressed={colorMetric === id} data-tip={tip} onClick={() => handleColorMetricChange(id)}>{label}</button>
               ))}
             </div>
-            <div className="fw-chips items-center">
-              <span className="text-[12px] ml-1" style={{ color: 'var(--term-muted)' }}>اندازه:</span>
+            <div className="fw-chips items-center overflow-x-auto no-scrollbar max-w-full">
+              <span className="text-[11px] ml-1 shrink-0" style={{ color: 'var(--term-muted)' }}>اندازه:</span>
               {([
-                ['mcap', 'ارزش بازار', 'بزرگ‌تر یعنی شرکت یا صنعت بزرگ‌تر'],
-                ['value', 'ارزش معاملات', 'بزرگ‌تر یعنی نقدشوندگی و حجم پول معامله‌شده امروز بیشتر'],
+                ['mcap', 'ارزش بازار', 'مساحت متناسب با ارزش بازار'],
+                ['value', 'ارزش معاملات', 'مساحت متناسب با ارزش معاملات امروز'],
+                ['volume', 'حجم معاملات', 'مساحت متناسب با تعداد سهام معامله‌شده'],
+                ['queue', 'ارزش صف', 'فقط نمادهای دارای صف خرید/فروش متناسب با ارزش صف'],
+                ['equal', 'اندازه برابر', 'همه کاشی‌ها هم‌اندازه برای رصد دقیق‌تر سهم‌های کوچک'],
               ] as const).map(([id, label, tip]) => (
-                <button key={id} type="button" aria-pressed={sizeMetric === id} data-tip={tip} onClick={() => setSizeMetric(id)}>{label}</button>
+                <button key={id} type="button" className="shrink-0" aria-pressed={sizeMetric === id} data-tip={tip} onClick={() => handleSizeMetricChange(id)}>{label}</button>
               ))}
             </div>
           </div>
         )}
       </div>
 
-      {rows.length === 0 && (
-        <div className="ot-panel text-xs" style={{ color: 'var(--term-muted)' }}>
-          نمادی پیدا نشد. عبارت جست‌وجو را پاک کنید یا دیده‌بان دیگری انتخاب کنید.
+      {activeLoading && rows.length === 0 ? (
+        <div className="ot-panel space-y-2.5">
+          <div className="h-[420px] rounded-[4px] animate-pulse" style={{ backgroundColor: 'var(--term-elevated)' }} />
         </div>
-      )}
+      ) : rows.length === 0 || (tab === 'map' && mapViewMode === 'treemap' && nestedGroups.length === 0) ? (
+        <div className="ot-panel text-xs flex flex-wrap items-center justify-between gap-2" style={{ color: 'var(--term-muted)' }}>
+          <span>
+            {activeNote
+              ? activeNote
+              : sizeMetric === 'queue'
+                ? 'در حال حاضر نمادی با صف خرید یا فروش فعال در این فیلتر وجود ندارد.'
+                : 'نمادی با فیلتر فعلی پیدا نشد.'}
+          </span>
+          <div className="flex items-center gap-2">
+            <button type="button" className="ot-btn" onClick={resetAllFilters}>پاک‌کردن فیلترها</button>
+            <button type="button" className="ot-btn" onClick={() => (assetMode === 'funds' ? void loadFunds(true) : void load(true))}>تلاش مجدد</button>
+          </div>
+        </div>
+      ) : null}
 
-      {tab === 'map' && rows.length > 0 && (
-        <div className="ot-panel space-y-2.5 ot-view-enter" key={`${mapViewMode}-${sector || 'all'}`}>
+      {tab === 'map' && rows.length > 0 && !(mapViewMode === 'treemap' && nestedGroups.length === 0) && (
+        <div
+          className={`ot-panel space-y-2.5 ot-view-enter ${fullscreen ? 'ot-map-fullscreen' : ''}`}
+          key={`${assetMode}-${mapViewMode}-${fullscreen ? 'fs' : 'norm'}`}
+        >
+          {/* Map Top Breadcrumb & Fullscreen Control */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              {sector ? (
+                <>
+                  <button type="button" className="ot-btn py-1 px-2.5 inline-flex items-center gap-1" onClick={() => setSector('')}>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                    <span>همه {assetMode === 'funds' ? 'دسته‌ها' : 'صنایع'}</span>
+                  </button>
+                  <span className="font-bold" style={{ color: 'var(--term-accent)' }}>{sector} ({num(nestedGroups[0]?.count ?? inSector.length)} نماد)</span>
+                </>
+              ) : (
+                <span className="font-semibold" style={{ color: 'var(--term-text)' }}>
+                  نقشه تودرتوی {assetMode === 'funds' ? 'صندوق‌های ETF' : 'بازار سهام'} · {num(nestedGroups.length)} {assetMode === 'funds' ? 'دسته' : 'صنعت'} · {num(rows.length)} نماد
+                </span>
+              )}
+              {sizeMetric === 'queue' && <span className="text-[11px] px-1.5 py-0.5 rounded-[3px] border" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}>فقط نمادهای صف‌دار</span>}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {fullscreen && (
+                <button type="button" className="ot-btn py-1 px-2.5 text-[11px]" onClick={() => (assetMode === 'funds' ? void loadFunds(true) : void load(true))} disabled={activeLoading}>
+                  تازه‌سازی
+                </button>
+              )}
+              <button
+                type="button"
+                className="ot-btn py-1 px-2.5 text-[11px] inline-flex items-center gap-1"
+                onClick={() => setFullscreen((f) => !f)}
+                title={fullscreen ? 'خروج از تمام‌صفحه (Esc)' : 'حالت تمام‌صفحه نقشه'}
+              >
+                {fullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                <span>{fullscreen ? 'خروج تمام‌صفحه' : 'تمام‌صفحه'}</span>
+              </button>
+            </div>
+          </div>
+
           {mapViewMode === 'table' ? (
-            <div className="overflow-x-auto max-h-[540px] border rounded-[4px]" style={{ borderColor: 'var(--term-border)' }}>
+            <div className="overflow-x-auto border rounded-[4px]" style={{ borderColor: 'var(--term-border)', maxHeight: fullscreen ? 'calc(100dvh - 150px)' : '560px' }}>
               <table className="w-full text-right text-[11.5px] border-collapse">
                 <thead className="sticky top-0 z-10" style={{ backgroundColor: 'var(--term-elevated)', color: 'var(--term-muted)' }}>
                   <tr className="border-b" style={{ borderColor: 'var(--term-border)' }}>
                     <th className="py-2 px-2.5 font-semibold">نماد</th>
-                    <th className="py-2 px-2.5 font-semibold">صنعت</th>
-                    <th className="py-2 px-2.5 font-semibold">قیمت پایانی</th>
-                    <th className="py-2 px-2.5 font-semibold">تغییر (%)</th>
-                    <th className="py-2 px-2.5 font-semibold">ارزش معاملات (م.ت)</th>
-                    <th className="py-2 px-2.5 font-semibold">پول حقیقی (م.ت)</th>
+                    <th className="py-2 px-2.5 font-semibold">{assetMode === 'funds' ? 'دسته' : 'صنعت'}</th>
+                    <th className="py-2 px-2.5 font-semibold">پایانی</th>
+                    <th className="py-2 px-2.5 font-semibold">تغییر پایانی</th>
+                    <th className="py-2 px-2.5 font-semibold">تغییر آخرین</th>
+                    <th className="py-2 px-2.5 font-semibold">ارزش (م.ت)</th>
+                    <th className="py-2 px-2.5 font-semibold">پول حقیقی</th>
                     <th className="py-2 px-2.5 font-semibold">قدرت خریدار</th>
-                    <th className="py-2 px-2.5 font-semibold">عدم تعادل عمق</th>
-                    <th className="py-2 px-2.5 font-semibold">P/E</th>
+                    <th className="py-2 px-2.5 font-semibold">{assetMode === 'funds' ? 'حباب NAV' : 'P/E'}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {(sector ? inSector : [...rows].sort((a, b) => b.tradeValue - a.tradeValue).slice(0, 120)).map((r) => {
+                  {(sector ? inSector : [...rows].sort((a, b) => b.tradeValue - a.tradeValue).slice(0, 150)).map((r) => {
                     const nm = computeRowNetMoney(r);
                     const pw = computeRowPower(r);
-                    const dp = computeRowDepthImbalance(r);
+                    const lc = computeRowLastChangePct(r);
                     return (
                       <tr
                         key={r.insCode || r.symbol}
-                        onClick={() => onOpen(r)}
+                        onClick={() => setInspectRow(r)}
                         className="border-b cursor-pointer transition-colors hover:bg-white/[0.04]"
                         style={{ borderColor: 'var(--term-border)' }}
                       >
@@ -46840,11 +47982,17 @@ const MarketHubPanel: React.FC<{
                         <td className="py-1.5 px-2.5 whitespace-nowrap" style={{ color: 'var(--term-muted)' }}>{r.sector}</td>
                         <td className="py-1.5 px-2.5 font-numeric tabular-nums"><bdi dir="ltr">{num(r.price, 0)}</bdi></td>
                         <td className="py-1.5 px-2.5 font-numeric tabular-nums font-semibold" style={{ color: r.changePct >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}><bdi dir="ltr">{pct(r.changePct)}</bdi></td>
+                        <td className="py-1.5 px-2.5 font-numeric tabular-nums font-semibold" style={{ color: (lc ?? 0) >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}><bdi dir="ltr">{lc !== null ? pct(lc) : '—'}</bdi></td>
                         <td className="py-1.5 px-2.5 font-numeric tabular-nums"><bdi dir="ltr">{num(r.tradeValue / 1e10, 1)}</bdi></td>
                         <td className="py-1.5 px-2.5 font-numeric tabular-nums font-semibold" style={{ color: nm === null ? 'var(--term-muted)' : nm >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}><bdi dir="ltr">{nm === null ? '—' : `${nm >= 0 ? '+' : ''}${num(nm / 1e10, 1)}`}</bdi></td>
                         <td className="py-1.5 px-2.5 font-numeric tabular-nums"><bdi dir="ltr">{pw === null ? '—' : `${num(pw, 2)}×`}</bdi></td>
-                        <td className="py-1.5 px-2.5 font-numeric tabular-nums font-semibold" style={{ color: dp === null ? 'var(--term-muted)' : dp >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}><bdi dir="ltr">{dp === null ? '—' : `${dp >= 0 ? '+' : ''}${dp.toFixed(0)}%`}</bdi></td>
-                        <td className="py-1.5 px-2.5 font-numeric tabular-nums"><bdi dir="ltr">{r.pe ? num(r.pe, 1) : '—'}</bdi></td>
+                        <td className="py-1.5 px-2.5 font-numeric tabular-nums">
+                          <bdi dir="ltr">
+                            {assetMode === 'funds'
+                              ? (r.bubblePct !== null && r.bubblePct !== undefined ? pct(r.bubblePct) : '—')
+                              : (r.pe ? num(r.pe, 1) : '—')}
+                          </bdi>
+                        </td>
                       </tr>
                     );
                   })}
@@ -46860,67 +48008,50 @@ const MarketHubPanel: React.FC<{
               pct={pct}
             />
           ) : (
-            <div dir="ltr" className="w-full" style={{ height: 'clamp(360px, 60vh, 560px)' }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <Treemap
-                  data={treemapData}
-                  dataKey="size"
-                  aspectRatio={16 / 9}
-                  isAnimationActive={false}
-                  content={<TreemapTile onTileClick={handleTileClick} />}
-                >
-                  <Tooltip
-                    content={({ payload }) => {
-                      const p = payload?.[0]?.payload as {
-                        name?: string; fullName?: string; rawChange?: number; rawMarketValue?: number;
-                        rawTradeValue?: number; rawNetMoney?: number | null; rawPower?: number | null; rawPe?: number | null;
-                      } | undefined;
-                      if (!p?.name) return null;
-                      return (
-                        <div dir="rtl" className="ot-tip-static text-xs space-y-1 max-w-[240px]">
-                          <div className="font-bold leading-snug" style={{ color: 'var(--term-accent)' }}>{p.name}{p.fullName && p.fullName !== p.name ? ` · ${p.fullName}` : ''}</div>
-                          <div>تغییر: <strong className="font-numeric" style={{ color: (p.rawChange ?? 0) >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>{pct(p.rawChange)}</strong></div>
-                          <div>ارزش بازار: <strong className="font-numeric">{num((p.rawMarketValue ?? 0) / 1e13, 2)} همت</strong></div>
-                          <div>ارزش معاملات: <strong className="font-numeric">{num((p.rawTradeValue ?? 0) / 1e10, 1)} م.ت</strong></div>
-                          {p.rawNetMoney !== null && p.rawNetMoney !== undefined && (
-                            <div>پول حقیقی: <strong className="font-numeric" style={{ color: p.rawNetMoney >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>{p.rawNetMoney >= 0 ? '+' : ''}{num(p.rawNetMoney / 1e10, 1)} م.ت</strong></div>
-                          )}
-                          {p.rawPower !== null && p.rawPower !== undefined && (
-                            <div>قدرت خریدار: <strong className="font-numeric">{num(p.rawPower, 2)}×</strong></div>
-                          )}
-                          {p.rawPe !== null && p.rawPe !== undefined && (
-                            <div>P/E: <strong className="font-numeric">{num(p.rawPe, 1)}</strong></div>
-                          )}
-                          <div className="text-[11px] opacity-75 pt-0.5">{sector ? 'کلیک برای بازکردن تحلیل نماد' : 'کلیک برای ورود به سهم‌های این صنعت'}</div>
-                        </div>
-                      );
-                    }}
-                  />
-                </Treemap>
-              </ResponsiveContainer>
-            </div>
+            <NestedMarketTreemap
+              groups={nestedGroups}
+              zoomedSector={sector}
+              hasQuery={Boolean(normQuery)}
+              fullscreen={fullscreen}
+              isDark={isDark}
+              onZoomSector={(s) => setSector(s)}
+              onSelectRow={(r) => setInspectRow(r)}
+              num={num}
+              pct={pct}
+            />
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--term-muted)' }}>
+          {/* Continuous Color Scale Legend Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-0.5" style={{ color: 'var(--term-muted)' }}>
             <span>
               {sector
-                ? 'برای تحلیل کامل هر نماد، روی آن کلیک کنید.'
+                ? 'روی هر نماد کلیک کنید تا خلاصه تابلو و دفتر سفارش ۵ خطی باز شود.'
                 : mapViewMode === 'bubbles'
-                  ? 'حباب‌ها را بکشید یا برای ورود به سهم‌های هر صنعت روی حباب کلیک کنید.'
-                  : 'برای دیدن نقشه تک‌تک سهم‌های یک صنعت، روی کادر آن کلیک کنید.'}
+                  ? 'حباب‌ها را بکشید یا برای ورود به سهم‌های هر صنعت کلیک کنید.'
+                  : 'کلیک روی هدر صنعت = بزرگ‌نمایی صنعت · کلیک روی نماد = کشوی خلاصه تابلو و دفتر سفارش ۵ خطی'}
             </span>
-            <div className="flex items-center gap-1.5" dir="ltr">
-              <span>{colorMetric === 'pe_diff' ? 'گران‌تر' : 'منفی'}</span>
-              <span className="inline-block w-4 h-2.5 rounded-xs" style={{ background: 'rgba(239,68,68,0.85)' }} />
-              <span className="inline-block w-4 h-2.5 rounded-xs" style={{ background: 'rgba(239,68,68,0.45)' }} />
-              <span className="inline-block w-4 h-2.5 rounded-xs" style={{ background: 'rgba(100,116,139,0.32)' }} />
-              <span className="inline-block w-4 h-2.5 rounded-xs" style={{ background: 'rgba(16,185,129,0.45)' }} />
-              <span className="inline-block w-4 h-2.5 rounded-xs" style={{ background: 'rgba(16,185,129,0.85)' }} />
-              <span>{colorMetric === 'pe_diff' ? 'ارزان‌تر' : 'مثبت'}</span>
+            <div className="flex items-center gap-2 shrink-0" dir="ltr">
+              <span className="font-numeric text-[11px]">{colorLegendMeta.minLbl}</span>
+              <span
+                className="inline-block w-28 sm:w-40 h-2.5 rounded-[2px] border"
+                style={{ background: legendGradient, borderColor: 'var(--term-border)' }}
+              />
+              <span className="font-numeric text-[11px]">{colorLegendMeta.maxLbl}</span>
             </div>
           </div>
         </div>
       )}
+
+      {/* Quick-Inspect Side Drawer / Mobile Bottom Sheet */}
+      <MarketQuickInspectDrawer
+        row={inspectRow}
+        digitLocale={digitLocale}
+        watchlisted={Boolean(inspectRow && inList(inspectRow.symbol))}
+        watchlistName={listName}
+        onToggleWatchlist={inspectRow && listName ? () => toggle(inspectRow.symbol) : undefined}
+        onOpenFull={(r) => { setInspectRow(null); setFullscreen(false); onOpen(r); }}
+        onClose={() => setInspectRow(null)}
+      />
 
       {tab === 'sectors' && !sector && rows.length > 0 && (
         <div className="space-y-3">
@@ -47157,12 +48288,9 @@ const MarketHubPanel: React.FC<{
   );
 };
 
-// ============ دو سؤال ساده، غربال و کارنامه ============
+// ============ دو سؤال ساده و غربال ============
 type V4Answer = { score: number | null; label: 'بله' | 'تا حدی' | 'خیر' | 'نامشخص' };
-interface V4Row { symbol: string; price: number; day: string; live: boolean; cheap: V4Answer; growth: V4Answer; missing: string[] }
-type V4Snapshot = { day: string; rows: Record<string, { price: number; cheap: number | null; growth: number | null }> };
-const V4_TRACK_KEY = 'boursnegar_v4_track_v1';
-const V4_MIN_DAYS = 5;
+interface V4Row { symbol: string; live: boolean; cheap: V4Answer; growth: V4Answer; missing: string[] }
 
 function v4Percentile(v: number | null, peers: number[]): number | null {
   if (v === null || peers.length < 3) return null;
@@ -47186,7 +48314,6 @@ function v4Rows(stocks: StockProfile[]): V4Row[] {
       pb: r?.pb ?? null,
       mom: from > 0 && last ? last.close / from - 1 : null,
       flow: s.buyerPowerRatio > 0 ? s.buyerPowerRatio : null,
-      day: last?.gregorian.slice(0, 10) ?? '',
     };
   });
   type Key = 'pe' | 'ps' | 'pb' | 'mom' | 'flow';
@@ -47206,8 +48333,6 @@ function v4Rows(stocks: StockProfile[]): V4Row[] {
     if (x.flow === null) missing.push('قدرت خریدار');
     return {
       symbol: x.s.symbol,
-      price: x.s.closePrice,
-      day: x.day,
       live: Boolean(x.s.lastLiveFetchedAt),
       cheap: v4Answer(cheapParts.length ? cheapParts.reduce((a, b) => a + b, 0) / cheapParts.length : null),
       growth: v4Answer(mom !== null && flow !== null ? 0.6 * mom + 0.4 * flow : null),
@@ -47216,33 +48341,12 @@ function v4Rows(stocks: StockProfile[]): V4Row[] {
   });
 }
 
-const V4InsightPanel: React.FC<{ view: 'symbol' | 'filter' | 'screener' | 'track'; stocks: StockProfile[]; activeSymbol: string; digitLocale: DigitLocale; onSelect: (symbol: string) => void }> = ({ view, stocks, activeSymbol, digitLocale, onSelect }) => {
+const V4InsightPanel: React.FC<{ view: 'symbol' | 'filter' | 'screener'; stocks: StockProfile[]; activeSymbol: string; digitLocale: DigitLocale; onSelect: (symbol: string) => void }> = ({ view, stocks, activeSymbol, digitLocale, onSelect }) => {
   const c = useThemeColors();
   const rows = useMemo(() => v4Rows(stocks), [stocks]);
   const [sortBy, setSortBy] = useState<'cheap' | 'growth'>('cheap');
-  const [track, setTrack] = useState<V4Snapshot[]>(() => loadJson<V4Snapshot[]>(V4_TRACK_KEY, []));
   const active = rows.find((r) => r.symbol === activeSymbol);
   const sorted = [...rows].sort((a, b) => (b[sortBy].score ?? -1) - (a[sortBy].score ?? -1));
-  const liveRows = rows.filter((r) => r.live && r.day && r.price > 0);
-  const day = liveRows.reduce((d, r) => (r.day > d ? r.day : d), '');
-  const frozen = track.some((t) => t.day >= day);
-  const freeze = () => {
-    const snap: V4Snapshot = { day, rows: {} };
-    for (const r of liveRows) if (r.day === day) snap.rows[r.symbol] = { price: r.price, cheap: r.cheap.score, growth: r.growth.score };
-    const next = [...track, snap].slice(-120);
-    setTrack(next);
-    safeStorage.set(V4_TRACK_KEY, JSON.stringify(next));
-  };
-  const curve = track.map((snap) => {
-    const avg = (key: 'cheap' | 'growth' | null) => {
-      const returns = Object.entries(track[0].rows).flatMap(([symbol, old]) => {
-        const now = snap.rows[symbol];
-        return now && (key === null || (old[key] ?? -1) >= 60) ? [(now.price / old.price - 1) * 100] : [];
-      });
-      return returns.length ? Math.round((returns.reduce((a, b) => a + b, 0) / returns.length) * 100) / 100 : null;
-    };
-    return { day: snap.day, cheap: avg('cheap'), growth: avg('growth'), all: avg(null) };
-  });
   const points = rows.flatMap((r) => (r.cheap.score === null || r.growth.score === null ? [] : [{ symbol: r.symbol, x: Math.round(r.cheap.score), y: Math.round(r.growth.score) }]));
   const cell = (a: V4Answer) => `${a.label}${a.score === null ? '' : ` · ${formatNumber(a.score, { locale: digitLocale })}`}`;
   const meter = (title: string, a: V4Answer, tip: string) => (
@@ -47317,36 +48421,6 @@ const V4InsightPanel: React.FC<{ view: 'symbol' | 'filter' | 'screener' | 'track
           </div>
         </div>
       )}
-      {view === 'track' && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <span>{formatNumber(track.length, { locale: digitLocale })} روز معاملاتی ثبت شده است.</span>
-            <button type="button" className="ot-btn" onClick={freeze} disabled={!day || frozen}>ثبت امتیازهای آخرین روز معاملاتی</button>
-          </div>
-          {!day && <div style={{ color: 'var(--term-muted)' }}>برای ثبت کارنامه، ابتدا دادهٔ زنده دریافت کنید.</div>}
-          {track.length < V4_MIN_DAYS ? (
-            <div style={{ color: 'var(--term-muted)' }}>تا {formatNumber(V4_MIN_DAYS, { locale: digitLocale })} روز ثبت نشود، نمودار عملکرد نمایش داده نمی‌شود.</div>
-          ) : (
-            <>
-              <div dir="ltr" style={{ height: 300 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={curve}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={c.grid} />
-                    <XAxis dataKey="day" tick={{ fill: c.axis, fontSize: 10 }} />
-                    <YAxis unit="%" tick={{ fill: c.axis, fontSize: 10 }} />
-                    <Tooltip contentStyle={{ background: c.tooltipBg, borderColor: c.tooltipBorder, color: c.tooltipText, fontSize: 12 }} />
-                    <Legend />
-                    <Line dataKey="cheap" name="ارزان‌ها" stroke={c.green} dot={false} strokeWidth={2} />
-                    <Line dataKey="growth" name="رو به رشدها" stroke={c.cyan} dot={false} strokeWidth={2} />
-                    <Line dataKey="all" name="میانگین همه" stroke={c.slate} dot={false} />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-              <div style={{ color: 'var(--term-muted)' }}>قیمت‌ها تعدیل‌نشده‌اند؛ افزایش سرمایه و سود نقدی ممکن است نتیجه را جابه‌جا کند.</div>
-            </>
-          )}
-        </div>
-      )}
       <div className="text-[11px] pt-1 border-t" style={{ borderColor: 'var(--term-border)', color: 'var(--term-muted)' }}>
         امتیازها فقط بین نمادهای بارگذاری‌شده مقایسه می‌شوند و توصیهٔ خرید یا فروش نیستند.
       </div>
@@ -47355,14 +48429,13 @@ const V4InsightPanel: React.FC<{ view: 'symbol' | 'filter' | 'screener' | 'track
 };
 
 // ============ صفحهٔ «بازار و صنعت‌ها» با تب‌های جدا ============
-type MarketTab = 'map' | 'sectors' | 'filter' | 'symbol' | 'screener' | 'track';
+type MarketTab = 'map' | 'sectors' | 'filter' | 'symbol' | 'screener';
 const MARKET_TABS: Array<[MarketTab, string, React.ComponentType<{ className?: string }>]> = [
   ['map', 'نقشهٔ بازار', Grid3x3],
   ['sectors', 'صنعت‌ها', BarChart3],
   ['filter', 'فیلترنویسی', SlidersHorizontal],
   ['screener', 'غربال سهام', SearchCheck],
   ['symbol', 'امتیاز نماد', Star],
-  ['track', 'کارنامه', Clock],
 ];
 const MARKET_TAB_HELP: Record<MarketTab, string> = {
   map: 'نقشه درختی کل بازار و صنایع با انتخاب رنگ (تغییر، پول حقیقی، قدرت خریدار، ارزانی P/E) و اندازه (ارزش بازار یا معاملات).',
@@ -47370,7 +48443,6 @@ const MARKET_TAB_HELP: Record<MarketTab, string> = {
   filter: 'فیلترساز ترکیبی: ساخت شرط بصری بدون کدنویسی یا نوشتن فرمول پیشرفته با توابع روی کل بازار.',
   screener: 'مقایسه هم‌زمان ارزانی نسبی و مومنتوم رشد بین نمادهای بارگذاری‌شده.',
   symbol: 'خلاصهٔ وضعیت نماد انتخاب‌شده در دو معیار ارزانی و رشد.',
-  track: 'ثبت روزانه امتیازها برای بررسی عملکرد واقعی در طول زمان.',
 };
 
 // ============ موتور امن ارزیابی عبارت (مشترک برای بازار، افقی و عمودی) ============
@@ -47863,6 +48935,7 @@ interface LiveFundRow {
   navPrice: number | null; bubblePct: number | null;
   bidPrice: number; bidQty: number; askPrice: number; askQty: number;
   depthBuyValue: number; depthSellValue: number;
+  tmax?: number; tmin?: number; buyQueueValue?: number; sellQueueValue?: number;
 }
 const FUND_CATEGORIES: Array<{ id: FundCategoryId; label: string }> = [
   { id: 'all', label: 'همه صندوق‌ها' },
@@ -56134,17 +57207,6 @@ const QuantLabView: React.FC<QuantLabViewProps> = ({
     }
   };
 
-  // Live Feed ticker items derived ONLY from real computed outputs with clean bidi isolation
-  const feedItems = useMemo<Array<{ key: string; label: string; value: string; tone?: string }>>(() => [
-    { key: 'sym', label: stock.symbol, value: `${liveTick ? formatNumber(liveTick.lastPrice, { decimals: 0, locale: digitLocale }) : formatNumber(stock.lastPrice, { decimals: 0, locale: digitLocale })} ریال`, tone: '#F8FAFC' },
-    { key: 'm04', label: 'سمیت VPIN (M04)', value: m04.ok ? `${(m04.vpin ?? 0).toFixed(3)} · ${(m04.vpin ?? 0) >= 0.6 ? 'جریان تهاجمی' : 'آرام'}` : 'در انتظار تیک', tone: (m04.vpin ?? 0) >= 0.6 ? '#F87171' : '#34D399' },
-    { key: 'm03', label: 'جهش‌ها (M03)', value: m03.ok ? `${m03.jumps.length} مورد · ${qlFmt(m03.jumpVarSharePct, 0)}٪ واریانس` : 'داده ناکافی', tone: '#FBBF24' },
-    { key: 'm05', label: 'مدل آیزینگ (M05)', value: m05.ok ? `T/Tc ${qlFmt(m05.tRatio, 2)} · |M| ${qlFmt(m05.magnetization, 2)}` : '—', tone: '#60A5FA' },
-    { key: 'm06', label: 'هستون (M06)', value: m06.ok ? `${m06.quoteCount} اختیار · RMSE ${qlFmt(m06.rmseVolPt, 2)}` : 'بدون اختیار فعال', tone: '#C084FC' },
-    { key: 'm07', label: 'فاکتور RMT (M07)', value: m07.ok ? `${m07.factorsK} از ${m07.nAssets}` : 'نیاز به ≥۴ نماد', tone: '#A78BFA' },
-    { key: 'm09', label: 'کاپولا (M09)', value: m09.ok ? `λL ${qlFmt(m09.lambdaL, 3)} · ν ${qlFmt(m09.nu, 1)}` : '—', tone: '#38BDF8' },
-  ], [stock.symbol, stock.lastPrice, liveTick, digitLocale, m04, m03, m05, m06, m07, m09]);
-
   const tehranTimeStr = clock.toLocaleTimeString('en-GB', { timeZone: 'Asia/Tehran', hour12: false });
 
   return (
@@ -56181,30 +57243,9 @@ const QuantLabView: React.FC<QuantLabViewProps> = ({
         </div>
       </div>
 
-      {/* Live Feed Ticker + Controls Bar (Fixed RTL/LTR bidi + readable height) */}
-      <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2">
-        <div className="ql-feed flex-1 min-w-0" dir="rtl">
-          <span className="ql-feed-badge">
-            گزارش زنده
-          </span>
-          <div className="ql-feed-viewport">
-            <div className="ql-feed-track">
-              {[0, 1].map((dup) => (
-                <div key={dup} className="ql-feed-group" aria-hidden={dup === 1}>
-                  {feedItems.map((it) => (
-                    <span key={`${dup}-${it.key}`} className="ql-feed-item">
-                      <bdi className="ql-feed-lbl">{it.label}</bdi>
-                      <span className="ql-feed-sep" aria-hidden="true">:</span>
-                      <bdi className="ql-feed-val font-numeric" style={{ color: it.tone ?? '#E2E8F0' }}>{it.value}</bdi>
-                    </span>
-                  ))}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-1 bg-[var(--term-panel)] border border-[var(--term-border)] px-2 py-1 text-[11px] shrink-0">
-          <div className="flex items-center gap-0.5">
+      {/* Controls Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--term-panel)] border border-[var(--term-border)] px-2 py-1 text-[11px]">
+          <div className="flex flex-wrap items-center gap-0.5">
             {([
               ['all', 'همه (۱۰)'],
               ['forecast', 'پیش‌بینی و نوسان'],
@@ -56251,7 +57292,6 @@ const QuantLabView: React.FC<QuantLabViewProps> = ({
             </button>
             <HelpTipButton content={FINANCIAL_TOOLTIPS.ql_live} label="پایش لایو" />
           </div>
-        </div>
       </div>
 
       {/* Multi-Horizon Window Selector */}
@@ -64028,7 +65068,7 @@ async function createServer() {
 
   app.get('/api/market/board', async (req, res) => {
     const force = req.query.force === '1';
-    const cacheKey = 'board:market_board_v3';
+    const cacheKey = 'board:market_board_v4';
     const cached = !force ? getCached(cacheKey) : null;
     if (cached && cached.data && typeof cached.data === 'object') return void res.json(cached.data);
     const read = async (url: string) => {
@@ -64056,10 +65096,12 @@ async function createServer() {
           if (!(price > 0 && prev > 0)) return [];
           const insCode = String(m.insCode ?? '');
           const f = flows.get(insCode);
+          const last = n(m.pdv) || price;
           return [{
             insCode, symbol: normalizeBourseText(String(m.lva ?? '')), name: normalizeBourseText(String(m.lvc ?? '')), sector: 'نامشخص',
-            marketValue: n(m.ztd) * price, tradeValue: n(m.qtc), price, changePct: (price / prev - 1) * 100, pe: eps > 0 ? price / eps : null,
-            last: n(m.pdv) || undefined, first: n(m.pf) || undefined, high: n(m.pmx) || undefined, low: n(m.pmn) || undefined,
+            subCode: String(m.yMarNSC ?? m.flow ?? ''), prevClose: prev,
+            marketValue: n(m.ztd) * price, tradeValue: n(m.qtc), price, changePct: (price / prev - 1) * 100, lastChangePct: (last / prev - 1) * 100, pe: eps > 0 ? price / eps : null,
+            last, first: n(m.pf) || undefined, high: n(m.pmx) || undefined, low: n(m.pmn) || undefined,
             volume: n(m.qtj), trades: n(m.ztt), baseVol: n(m.bv) || undefined,
             buyCountI: f ? Number(f[1]) : null, buyVolI: f ? Number(f[3]) : null, sellCountI: f ? Number(f[5]) : null, sellVolI: f ? Number(f[7]) : null,
           }];
@@ -64077,7 +65119,8 @@ async function createServer() {
     const rows = (sections[2] ?? '').split(';').flatMap((line) => {
       const c = line.split(',');
       // فقط سهام: بورس، فرابورس و بازار پایه
-      if (c.length < 23 || !['300', '303', '309', '313'].includes(c[22].trim())) return [];
+      const subCode = c.length >= 23 ? c[22].trim() : '';
+      if (!['300', '303', '309', '313'].includes(subCode)) return [];
       const price = Number(c[6]);
       const prev = Number(c[13]);
       const eps = Number(c[14]);
@@ -64088,6 +65131,7 @@ async function createServer() {
       const code = c[18].trim().padStart(2, '0');
       const tmax = Number(c[19]) || 0;
       const tmin = Number(c[20]) || 0;
+      const last = Number(c[7]) || price;
       const buyQueueValue = bl && tmax > 0 && bl.bidPrice >= tmax * 0.999 ? bl.bidPrice * bl.bidQty : 0;
       const sellQueueValue = bl && tmin > 0 && bl.askPrice > 0 && bl.askPrice <= tmin * 1.001 ? bl.askPrice * bl.askQty : 0;
       return [{
@@ -64095,12 +65139,15 @@ async function createServer() {
         symbol: normalizeBourseText(c[2]),
         name: normalizeBourseText(c[3]),
         sector: TSE_SECTORS[code] ?? `گروه ${code}`,
+        subCode,
+        prevClose: prev,
         marketValue: Number(c[21]) * price || 0,
         tradeValue: Number(c[10]) || 0,
         price,
         changePct: (price / prev - 1) * 100,
+        lastChangePct: (last / prev - 1) * 100,
         pe: eps > 0 ? price / eps : null,
-        first: Number(c[5]) || 0, last: Number(c[7]) || 0, trades: Number(c[8]) || 0, volume: Number(c[9]) || 0,
+        first: Number(c[5]) || 0, last, trades: Number(c[8]) || 0, volume: Number(c[9]) || 0,
         low: Number(c[11]) || 0, high: Number(c[12]) || 0, baseVol: Number(c[15]) || 0, tmax, tmin,
         buyCountI: f ? Number(f[1]) : null,
         buyVolI: f ? Number(f[3]) : null,
@@ -64145,8 +65192,8 @@ async function createServer() {
   app.get('/api/market/funds', async (req, res) => {
     const force = req.query.force === '1';
     const enrichNav = req.query.enrichNav === '1';
-    const baseKey = 'funds:all_v1';
-    const navKey = 'funds:all_nav_v1';
+    const baseKey = 'funds:all_v2';
+    const navKey = 'funds:all_nav_v2';
     const targetKey = enrichNav ? navKey : baseKey;
     const cached = !force ? getCached(targetKey) : null;
     if (cached && cached.data && typeof cached.data === 'object') {
@@ -64210,9 +65257,13 @@ async function createServer() {
           : null;
         const refP = last > 0 ? last : price;
         const bubblePct = navPrice && navPrice > 0 ? ((refP - navPrice) / navPrice) * 100 : null;
+        const tmax = Number(c[19]) || 0;
+        const tmin = Number(c[20]) || 0;
+        const buyQueueValue = bl && tmax > 0 && bl.bidPrice >= tmax * 0.999 ? bl.bidPrice * bl.bidQty : 0;
+        const sellQueueValue = bl && tmin > 0 && bl.askPrice > 0 && bl.askPrice <= tmin * 1.001 ? bl.askPrice * bl.askQty : 0;
         return [{
           insCode, symbol, name, category: classifyFundCategory(symbol, name), subCode,
-          price, last, prevClose,
+          price, last, prevClose, tmax, tmin,
           changePct: (price / prevClose - 1) * 100,
           lastChangePct: (last / prevClose - 1) * 100,
           volume: Number(c[9]) || 0,
@@ -64224,6 +65275,7 @@ async function createServer() {
           bidPrice: bl?.bidPrice ?? 0, bidQty: bl?.bidQty ?? 0,
           askPrice: bl?.askPrice ?? 0, askQty: bl?.askQty ?? 0,
           depthBuyValue: bl?.depthBuyValue ?? 0, depthSellValue: bl?.depthSellValue ?? 0,
+          buyQueueValue, sellQueueValue,
         }];
       });
     } else {
@@ -68982,6 +70034,164 @@ aside.fixed, .fixed.inset-0 > aside { padding-top: env(safe-area-inset-top); pad
   .ot-nav-page { padding: 0 9px !important; font-size: 11.5px !important; }
   .ot-kpi-cell { padding: 7px 9px !important; }
   .ot-kpi-label { font-size: 11px !important; }
+}
+
+/* ---- Upgraded Market Map (BourseView-inspired nested treemap, fullscreen & drawer) ---- */
+.ot-map-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 85 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  border-radius: 0 !important;
+  border: 0 !important;
+  margin: 0 !important;
+  padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)) !important;
+  background-color: var(--term-bg) !important;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ot-ntm-wrap {
+  border-radius: 4px;
+  min-width: 0;
+  touch-action: manipulation;
+}
+.ot-ntm-wrap-full {
+  flex: 1 1 auto;
+  min-height: 360px !important;
+  height: auto !important;
+}
+.ot-ntm-head rect {
+  transition: filter 0.16s ease;
+}
+.ot-ntm-head:hover rect {
+  filter: brightness(1.1);
+}
+.ot-map-filter-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 5px;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.ot-map-filter-strip::-webkit-scrollbar {
+  display: none;
+}
+.ot-map-filter-strip button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.ot-map-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  justify-content: flex-start;
+  align-items: stretch;
+  background: rgba(2, 6, 14, 0.56);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  animation: otMapFadeIn 0.18s ease-out both;
+}
+@keyframes otMapFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes otMapDrawerIn {
+  from { opacity: 0.4; transform: translate3d(-24px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes otMapSheetIn {
+  from { opacity: 0.5; transform: translate3d(0, 28px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.ot-map-drawer {
+  width: min(400px, 100vw);
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  box-shadow: 12px 0 40px rgba(0, 0, 0, 0.42);
+  animation: otMapDrawerIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.ot-map-drawer .bg-emerald-500\\/18 {
+  background-color: rgba(16, 185, 129, 0.16);
+}
+.ot-map-drawer .bg-rose-500\\/18 {
+  background-color: rgba(244, 63, 94, 0.16);
+}
+.ot-map-drawer .bg-emerald-500\\/20 {
+  background-color: rgba(16, 185, 129, 0.15);
+  color: #047857;
+}
+html.dark .ot-map-drawer .bg-emerald-500\\/20 {
+  background-color: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+.ot-map-drawer .bg-rose-500\\/20 {
+  background-color: rgba(244, 63, 94, 0.15);
+  color: #be123c;
+}
+html.dark .ot-map-drawer .bg-rose-500\\/20 {
+  background-color: rgba(244, 63, 94, 0.2);
+  color: #fda4af;
+}
+html.dark .ot-map-drawer .bg-emerald-500\\/18 {
+  background-color: rgba(0, 230, 118, 0.15);
+}
+html.dark .ot-map-drawer .bg-rose-500\\/18 {
+  background-color: rgba(255, 77, 79, 0.16);
+}
+.ot-map-drawer .p-3\\.5 { padding: 14px; }
+.ot-map-drawer .space-y-3\\.5 > * + * { margin-top: 14px; }
+.ot-map-drawer .w-2\\.5 { width: 10px; }
+.ot-map-drawer .h-2\\.5 { height: 10px; }
+.ot-map-drawer .top-1\\/2 { top: 50%; }
+.ot-map-drawer .-translate-y-1\\/2 { transform: translateY(-50%); }
+.ot-map-drawer .text-emerald-500 { color: var(--term-positive) !important; }
+.ot-map-drawer .text-rose-500 { color: var(--term-negative) !important; }
+.ot-map-drawer .last\\:border-b-0:last-child { border-bottom-width: 0; }
+.ot-map-drawer .animate-pulse,
+.ot-map-pulse {
+  animation: otMapPulse 1.4s ease-in-out infinite;
+}
+@keyframes otMapPulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+.rounded-\\[2px\\] { border-radius: 2px; }
+.rounded-\\[3px\\] { border-radius: 3px; }
+.rounded-\\[4px\\] { border-radius: 4px; }
+@media (max-width: 639px) {
+  .ot-map-drawer-backdrop {
+    align-items: flex-end;
+    justify-content: stretch;
+  }
+  .ot-map-drawer {
+    width: 100%;
+    height: auto;
+    max-height: 86dvh;
+    border-left: 0 !important;
+    border-top: 1px solid var(--term-border-strong) !important;
+    border-radius: 12px 12px 0 0;
+    box-shadow: 0 -14px 40px rgba(0, 0, 0, 0.48);
+    animation: otMapSheetIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .ot-ntm-wrap:not(.ot-ntm-wrap-full) {
+    height: clamp(360px, 60vh, 520px) !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ot-map-drawer-backdrop,
+  .ot-map-drawer,
+  .ot-map-drawer .animate-pulse,
+  .ot-ntm-head rect {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 `;
   const fullCss = `${css}\n${"/* ---- readability: clean Vazirmatn prose + IBM Plex Mono tabular numbers ---- */\nhtml { overflow-x: clip; }\nhtml body { font-family: 'Vazirmatn', 'Vazirmatn RD', Tahoma, system-ui, sans-serif; font-size: 14px; line-height: 1.72; letter-spacing: 0; overflow-x: clip; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }\nbutton, input, select, textarea, label, th, td, h1, h2, h3, h4, p, span, a { font-family: inherit; }\n.font-mono, .font-numeric, code, pre, textarea.font-mono, .ql-mono, .ql-table td.num, .ql-table th.num, .ql-kpi-val, .m3d-stat-val, .m3d-dupont-box strong, .m3d-num { font-family: 'IBM Plex Mono', 'Vazirmatn', ui-monospace, monospace !important; font-variant-numeric: tabular-nums; unicode-bidi: isolate; }\n.ql-table td.num, .ql-table th.num, .ql-formula, .m3d-field-inline .m3d-input { direction: ltr; }\n\n/* ---- dark mode contrast polish ---- */\nhtml.dark { --term-muted: #98ACC2; }\nhtml.dark .dark\\:text-\\[\\#4b6d7a\\], html.dark .dark\\:text-\\[\\#5c7f8c\\], html.dark .dark\\:text-\\[\\#6e93a0\\] { color: #94A8BE !important; }\nhtml.dark .dark\\:text-\\[\\#7da3b0\\] { color: #A6B9CE !important; }\nmain .opacity-60 { opacity: .88 !important; }\n\n/* ---- readable minimum font-size floor ---- */\n.text-\\[8\\.5px\\], .text-\\[9px\\], .text-\\[9\\.5px\\], .text-\\[10px\\], .text-\\[10\\.5px\\], .ql-kpi-label, .ql-table th, .ql-code, .ql-tag, .ql-formula, .m3d-badge, .m3d-stat-label, .m3d-field, .m3d-field-inline, .m3d-legend, .m3d-tooltip, .m3d-guide, .ot-kpi-label { font-size: 12px !important; line-height: 1.55 !important; }\n.text-\\[11px\\], .text-\\[11\\.5px\\], .text-\\[12px\\], .text-xs, .ql-table, .ql-foot, .ql-feed, .m3d-seg button, .m3d-icon-btn, .m3d-reset-btn, .m3d-pill-btn, .m3d-select, .m3d-input, .m3d-alert, .ot-btn, .ot-input, .ot-nav-page, .fw p, .fw summary { font-size: 13px !important; line-height: 1.6 !important; }\n.text-sm, .ot-nav-main { font-size: 13.5px !important; line-height: 1.62 !important; }\n.ql-table td { padding: 5px 8px !important; }\n.ql-table th { padding: 6px 8px !important; }\n.ql-kpi-val { font-size: 15.5px !important; }\n.m3d-stat-val { font-size: 16px !important; }\n\n/* ---- responsive tables & layout safety ---- */\nmain, main * { min-width: 0; }\nmain img, main canvas, main video, main svg { max-width: 100%; }\nmain .overflow-x-auto, .fw-table, .overflow-x-auto { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }\nmain table { display: table; width: 100%; border-collapse: collapse; }\nmain table th, main table td { vertical-align: middle; }\n@media (max-width: 1024px) {\n  main [class*=\"grid-cols-\"]:not([class*=\"grid-cols-1\"]):not([class*=\"grid-cols-2\"]):not(.ot-keep-cols):not(.ot-kpi-strip):not(.ql-kpi-strip) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }\n}\n@media (max-width: 767px) {\n  header { height: auto !important; min-height: 48px !important; max-height: none !important; }\n  .ot-tabs-bar, .ot-glass-tabs { max-height: none !important; overflow-x: auto; }\n  .ot-nav-primary, .ot-nav-pages, .ot-subtabs { -webkit-overflow-scrolling: touch; scrollbar-width: none; }\n  .ot-nav-main { min-height: 42px; padding: 0 12px; font-size: 13px !important; }\n  .ot-nav-page { min-height: 36px; padding: 0 11px; }\n  table { font-size: 12.5px !important; }\n  .m3d-canvas-wrap { height: 280px !important; min-height: 240px !important; }\n}\n@media (max-width: 600px) {\n  main { padding-inline: 10px !important; }\n  input, select, textarea { font-size: 16px !important; }\n  button, select, .ot-btn { min-height: 36px; }\n  .fixed.inset-0.items-center.justify-center { padding: 8px; align-items: flex-end; }\n}\n@media (pointer: coarse) {\n  button, select, .ot-nav-page { min-height: 36px; }\n}\n\n/* ---- Perspective studio ---- */\n.psp-root { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }\n.psp-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--term-border); }\n.psp-tabs { display: flex; overflow-x: auto; max-width: 100%; }\n.psp-tabs button { padding: 10px 14px; font-size: 14px; white-space: nowrap; cursor: pointer; color: var(--term-muted); border-bottom: 2px solid transparent; }\n.psp-tabs button[aria-selected=\"true\"] { color: var(--term-text); font-weight: 700; border-bottom-color: var(--term-accent); }\n.psp-range { display: flex; gap: 8px; align-items: center; font-size: 13px; padding-bottom: 6px; }\n.psp-range select { background: #161a20; color: #e6edf3; border: 1px solid var(--term-border); padding: 4px 8px; }\n.psp-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); }\n.psp-card { border: 1px solid var(--term-border); background: #161a20; color: #e6edf3; min-width: 0; }\n.psp-wide { grid-column: 1 / -1; }\n.psp-card header { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px 0; }\n.psp-card h3 { font-size: 15px; font-weight: 700; margin: 0; }\n.psp-info { width: 28px; height: 28px; border: 1px solid #3a4452; border-radius: 50%; cursor: help; }\n.psp-note { font-size: 12.5px; color: #a8b3c1; padding: 2px 12px 8px; margin: 0; }\n.psp-stage { position: relative; height: clamp(320px, 55vh, 440px); }\n.psp-wide .psp-stage { height: clamp(360px, 65vh, 560px); }\n.psp-host, .psp-host > perspective-viewer { position: absolute; inset: 0; width: 100%; height: 100%; }\n.psp-host text, perspective-viewer text { stroke: none !important; paint-order: normal !important; }\n.psp-state { display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; min-height: 160px; padding: 16px; text-align: center; font-size: 13px; color: #a8b3c1; }\n.psp-over { position: absolute; inset: 0; background: #161a20; }\n.psp-over button { border: 1px solid var(--term-accent); padding: 6px 14px; cursor: pointer; }\n\n/* ---- Opaque sticky market table column (prevents bleed-through) ---- */\n.ot-market-table .ot-sticky-col { position: sticky; right: 0; background-color: var(--term-panel) !important; z-index: 2; box-shadow: -6px 0 12px -6px rgba(0,0,0,0.28); }\n.ot-market-table thead .ot-sticky-col { background-color: var(--term-elevated) !important; z-index: 4; }\n.ot-market-table tbody tr:hover .ot-sticky-col { background-color: var(--term-elevated) !important; }\n\n/* ---- Floating 5s Toast Popup (top-left, non-blocking) ---- */\n@keyframes otToastIn { from { opacity: 0; transform: translate3d(-18px, -14px, 0) scale(0.96); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }\n@keyframes otToastProgress { from { transform: scaleX(1); } to { transform: scaleX(0); } }\n.ot-toast { position: fixed; top: max(18px, env(safe-area-inset-top)); left: max(18px, env(safe-area-inset-left)); bottom: auto; z-index: 1200; width: min(390px, calc(100vw - 24px)); padding: 12px 14px 15px; border-radius: 10px; border: 1px solid var(--term-border); background: rgba(255,255,255,0.96); color: #0f172a; font-size: 13px; box-shadow: 0 18px 40px -12px rgba(2,6,23,0.32); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); overflow: hidden; animation: otToastIn 0.28s cubic-bezier(0.16,1,0.3,1) both; will-change: transform, opacity; }\nhtml.dark .ot-toast { background: rgba(11,17,24,0.94); color: #e2e8f0; border-color: rgba(148,163,184,0.24); box-shadow: 0 20px 44px -10px rgba(0,0,0,0.68); }\n.ot-toast-success { border-color: rgba(16,185,129,0.45) !important; }\n.ot-toast-warning { border-color: rgba(245,158,11,0.45) !important; }\n.ot-toast-info { border-color: rgba(56,189,248,0.45) !important; }\n.ot-toast-close { padding: 2px; border-radius: 6px; opacity: 0.65; cursor: pointer; flex-shrink: 0; transition: opacity 0.15s ease, transform 0.15s ease; }\n.ot-toast-close:hover { opacity: 1; transform: scale(1.08); }\n.ot-toast-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: currentColor; opacity: 0.35; transform-origin: right center; animation: otToastProgress 5s linear forwards; }\n.ot-toast-success .ot-toast-bar { background: #10b981; opacity: 0.85; }\n.ot-toast-warning .ot-toast-bar { background: #f59e0b; opacity: 0.85; }\n.ot-toast-info .ot-toast-bar { background: #38bdf8; opacity: 0.85; }\n.ot-toast-paused .ot-toast-bar { animation-play-state: paused; }\n\n/* ---- GPU-synced smooth animations & hardware containment ---- */\n@keyframes otViewEnter { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }\n.ot-view-enter { animation: otViewEnter 0.26s cubic-bezier(0.16,1,0.3,1) both; }\n.ot-tm-tile rect { transition: filter 0.18s cubic-bezier(0.16,1,0.3,1), stroke 0.18s ease, stroke-width 0.18s ease; }\n.ot-tm-tile:hover rect { filter: brightness(1.16); stroke: #f8fafc; stroke-width: 2.2; }\n.ot-panel, .ql-card, .psp-card { contain: layout style; transition: border-color 0.18s ease, transform 0.2s cubic-bezier(0.16,1,0.3,1); }\n.fw-table tbody tr { content-visibility: auto; contain-intrinsic-size: 42px; transition: background-color 0.14s ease; }\n.ot-btn, .fw-chips button, .psp-tabs button { transition: transform 0.14s cubic-bezier(0.16,1,0.3,1), background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease; }\n.ot-btn:active, .fw-chips button:active { transform: translate3d(0,0,0) scale(0.97); }\n@media (prefers-reduced-motion: reduce) { .ot-view-enter, .ot-toast, .ql-feed-track, .ot-toast-bar { animation: none !important; } .ot-tm-tile rect, .ot-btn, .fw-chips button { transition: none !important; } }\n"}\n${responsiveOverrides}`;
